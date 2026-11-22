@@ -30,6 +30,7 @@ import { lockObject, unlockObject } from './crud.js';
 import { fetchDiscoveryDocument, resolveAcceptType } from './discovery.js';
 import { AdtApiError, AdtError } from './errors.js';
 import type { AdtHttpClient } from './http.js';
+import { encodeObjectNameSegment } from './path-safety.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { parseTableIndexName, TABLE_INDEX_COLLECTION, tableIndexParentUrl } from './table-index.js';
 import type { ServerDrivenObjectResult } from './types.js';
@@ -309,7 +310,7 @@ function sdoEntry(code: string): SdoRegistryEntry {
 /** ADT object URL for a server-driven object: collection href + url-encoded name. */
 export function serverDrivenObjectUrl(code: string, name: string): string {
   if (code === 'TABL/DTI') parseTableIndexName(name);
-  return `${sdoEntry(code).href}/${encodeURIComponent(code === 'TABL/DTI' ? name.toLowerCase() : name)}`;
+  return `${sdoEntry(code).href}/${encodeObjectNameSegment(code === 'TABL/DTI' ? name.toLowerCase() : name)}`;
 }
 
 /**

@@ -50,7 +50,7 @@ const BUDGETS = {
   'src/handlers/tools.ts': 1820, // Combined SHLP/extension guidance and own-method signature selector.
   // +34: SAPTransport released_list inputs and their action-scoping refinements (ADR-0014).
   // +19: SAPTransport import_status enum value and its parameter-scoping refinement (ADR-0017).
-  'src/handlers/schemas.ts': 1654, // Includes service-info validation (#1199) and exact-text edit inputs.
+  'src/handlers/schemas.ts': 1660, // +6: dump/trace id, object name and objectUri path schemas (GHSA-r7hv-jxhp-8xh8).
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.
@@ -82,7 +82,7 @@ const BUDGETS = {
   // -5 after removing the forwarding-only guard factory and its extra import/configuration lines.
   // TABL write-route cache removed (never cache subtype routes for mutations); +9 for refusing TABL
   // mutations whose subtype cannot be verified on 7.50/7.51 (the resolver's error text).
-  'src/adt/client.ts': 1700, // +1: forward the internal pinned-write no-replay policy (#1080).
+  'src/adt/client.ts': 1701, // +1: validate the object URI before the package metadata GET (GHSA-r7hv-jxhp-8xh8).
   // The single live ADT integration suite covers every read/write surface against a real system;
   // it passed the 3000-line default test budget with the ATC check-variant binding cases
   // (docs/research/2026-08-19-atc-default-check-variant.md). Split by domain before raising again.
@@ -94,7 +94,7 @@ const BUDGETS = {
   // +50: bounded same-cookie local-SAML security-session logoff stays beside the owning cookie jar
   // and stateful clone lifecycle; no separate transport or cross-user session pool is introduced.
   // +28: ADR-0011 pinned write barrier (no transient retry, CSRF-only 403 resend, dual request ceiling on corrNr).
-  'src/adt/http.ts': 1644,
+  'src/adt/http.ts': 1645, // Final request-path dot-segment guard for alternate object URL builders.
   'tests/unit/adt/http.test.ts': 3008, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // +21: lastChanged parsing and the K/W request category; released_list lives in transport-history.ts.
