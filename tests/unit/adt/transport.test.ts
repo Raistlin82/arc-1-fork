@@ -788,6 +788,37 @@ describe('Transport Management', () => {
         removeObjectFromTransport(http, enabledSafety, 'DEVK900001', 'R3TR', 'CLAS', 'ZBAR'),
       ).rejects.toThrow(/not in transport/);
     });
+
+    // A transport of copies (type T) records its objects on the request itself, without tasks.
+    const copiesXml = `<tm:root xmlns:tm="http://www.sap.com/cts/transports">
+      <tm:request tm:number="DEVK900009" tm:owner="DEV" tm:desc="Copies" tm:status="D" tm:type="T">
+        <tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000003"/>
+        <tm:abap_object tm:pgmid="R3TR" tm:type="PROG" tm:name="ZKEEP" tm:obj_desc="Program" tm:lock_status="" tm:position="000004"/>
+      </tm:request>
+    </tm:root>`;
+
+    it('removes an object recorded on the request itself (a transport of copies) via a removeobject PUT to the request', async () => {
+      const http = mockHttp(copiesXml);
+      const res = await removeObjectFromTransport(http, enabledSafety, 'DEVK900009', 'R3TR', 'CLAS', 'ZCL_HELD');
+      expect(res.taskId).toBe('DEVK900009');
+      expect(res.object.name).toBe('ZCL_HELD');
+
+      const putCalls = (http.put as ReturnType<typeof vi.fn>).mock.calls;
+      expect(putCalls).toHaveLength(1);
+      expect(putCalls[0]?.[0]).toBe('/sap/bc/adt/cts/transportrequests/DEVK900009');
+      const body = putCalls[0]?.[1] as string;
+      expect(body).toContain('tm:useraction="removeobject"');
+      expect(body).toContain('tm:name="ZCL_HELD"');
+      expect(body).toContain('tm:position="000003"');
+      expect((http.delete as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0);
+    });
+
+    it('still refuses an object a transport of copies does not hold', async () => {
+      const http = mockHttp(copiesXml);
+      await expect(
+        removeObjectFromTransport(http, enabledSafety, 'DEVK900009', 'R3TR', 'CLAS', 'ZBAR'),
+      ).rejects.toThrow(/not in transport/);
+    });
   });
 
   // ─── reassignTransport ────────────────────────────────────────────

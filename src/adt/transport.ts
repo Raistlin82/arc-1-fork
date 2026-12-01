@@ -1094,20 +1094,20 @@ export async function removeObjectFromTransport(
   const wantType = type.trim().toUpperCase();
   const wantName = name.trim().toUpperCase();
 
-  for (const task of transport.tasks) {
-    const match = task.objects.find(
-      (o) =>
-        o.pgmid.toUpperCase() === wantPgmid && o.type.toUpperCase() === wantType && o.name.toUpperCase() === wantName,
-    );
+  const same = (o: TransportObject) =>
+    o.pgmid.toUpperCase() === wantPgmid && o.type.toUpperCase() === wantType && o.name.toUpperCase() === wantName;
+  // The tasks first, then the request itself: a transport of copies (type T) records its objects without tasks.
+  const holders = [...transport.tasks, { id: transportId, objects: transport.requestObjects ?? [] }];
+  for (const holder of holders) {
+    const match = holder.objects.find(same);
     if (match) {
-      checkTransport(safety, task.id, 'RemoveTransportObject', true);
-      await removeTransportObject(http, task.id, match);
-      return { taskId: task.id, object: match };
+      checkTransport(safety, holder.id, 'RemoveTransportObject', true);
+      await removeTransportObject(http, holder.id, match);
+      return { taskId: holder.id, object: match };
     }
   }
-
   throw new Error(
-    `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks).`,
+    `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks and the request).`,
   );
 }
 
