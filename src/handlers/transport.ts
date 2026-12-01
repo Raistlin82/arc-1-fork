@@ -479,7 +479,7 @@ export async function handleSAPTransport(
         objName,
       );
       return textResult(
-        `Removed ${object.pgmid} ${object.type} ${object.name} from task ${taskId} (transport ${id} kept).`,
+        `Removed ${object.pgmid} ${object.type} ${object.name} from ${taskId === id ? 'request' : 'task'} ${taskId} (transport ${id} kept).`,
       );
     }
     case 'reassign': {

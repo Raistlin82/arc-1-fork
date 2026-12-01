@@ -1418,10 +1418,10 @@ export function parseTransportList(xml: string, path: string): TransportRequest[
 
   return requests.map((req) => {
     const tasks: TransportTask[] = findDeepNodes(req, 'task').map((t) => {
-      // Objects are collected per <task>. The ADT transportorganizer XML nests <abap_object>
-      // under <task>, not directly under <request>, so request-level entries (rare, e.g. some
-      // non-workbench request shapes) are not represented here — which is why `removeLockedObjects`
-      // in deleteTransport iterates tasks. `tm:lock_status` is "X" when locked; absent on NW 7.5x.
+      // Objects are collected per <task>. Entries directly under <request> (e.g. a transport of
+      // copies, type T, which has no tasks) are read separately into `requestObjects`; note that
+      // `removeLockedObjects` in deleteTransport still iterates tasks only.
+      // `tm:lock_status` is "X" when locked; absent on NW 7.5x.
       const objects: TransportObject[] = findDeepNodes(t, 'abap_object').map((o) => ({
         pgmid: String(o['@_pgmid'] ?? ''),
         type: String(o['@_type'] ?? ''),

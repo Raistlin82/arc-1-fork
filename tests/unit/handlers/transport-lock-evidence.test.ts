@@ -250,3 +250,22 @@ it.each(['', 'E'])('does not infer no lock from an unacknowledged CTS result %s'
   });
   expect(JSON.parse(result.content[0].text).lockStatusUnknown).toBe(true);
 });
+
+it('says the object left the request itself when a transport of copies holds it (no task)', async () => {
+  const copies =
+    '<tm:root xmlns:tm="http://www.sap.com/cts/transports"><tm:request tm:number="DEVK900009" tm:owner="DEV" tm:desc="Copies" tm:status="D" tm:type="T">' +
+    '<tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000003"/></tm:request></tm:root>';
+  mockFetch.mockResolvedValue(mockResponse(200, copies, { 'x-csrf-token': 'T' }));
+  const config = { ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: true };
+  const result = await handleToolCall(createClient(), config, 'SAPTransport', {
+    action: 'remove_object',
+    id: 'DEVK900009',
+    pgmid: 'R3TR',
+    type: 'CLAS',
+    name: 'ZCL_HELD',
+  });
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0].text).toBe(
+    'Removed R3TR CLAS ZCL_HELD from request DEVK900009 (transport DEVK900009 kept).',
+  );
+});
