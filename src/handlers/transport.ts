@@ -470,7 +470,7 @@ export async function handleSAPTransport(
             '(e.g. COMM is valid under both R3OB and LIMU), so all three are needed.',
         );
       }
-      const { taskId, object } = await removeObjectFromTransport(
+      const { object, removedFrom } = await removeObjectFromTransport(
         client.http,
         client.safety,
         id,
@@ -479,7 +479,7 @@ export async function handleSAPTransport(
         objName,
       );
       return textResult(
-        `Removed ${object.pgmid} ${object.type} ${object.name} from ${taskId === id ? 'request' : 'task'} ${taskId} (transport ${id} kept).`,
+        `Removed ${object.pgmid} ${object.type} ${object.name} from ${removedFrom.map((h) => `${h === id ? 'request' : 'task'} ${h}`).join(' and ')} (transport ${id} kept).`,
       );
     }
     case 'reassign': {

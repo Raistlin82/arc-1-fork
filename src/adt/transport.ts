@@ -1082,7 +1082,7 @@ export async function removeObjectFromTransport(
   pgmid: string,
   type: string,
   name: string,
-): Promise<{ taskId: string; object: TransportObject }> {
+): Promise<{ taskId: string; object: TransportObject; removedFrom: string[] }> {
   checkTransport(safety, transportId, 'RemoveTransportObject', true);
 
   const transport = await getTransport(http, safety, transportId);
@@ -1096,19 +1096,17 @@ export async function removeObjectFromTransport(
 
   const same = (o: TransportObject) =>
     o.pgmid.toUpperCase() === wantPgmid && o.type.toUpperCase() === wantType && o.name.toUpperCase() === wantName;
-  // The tasks first, then the request itself: a transport of copies (type T) records its objects without tasks.
+  // Every task, then the request itself (a transport of copies, type T, has no tasks): removed wherever it is recorded.
   const holders = [...transport.tasks, { id: transportId, objects: transport.requestObjects ?? [] }];
-  for (const holder of holders) {
-    const match = holder.objects.find(same);
-    if (match) {
-      checkTransport(safety, holder.id, 'RemoveTransportObject', true);
-      await removeTransportObject(http, holder.id, match);
-      return { taskId: holder.id, object: match };
-    }
+  const found = holders.flatMap((h) => h.objects.filter(same).map((object) => ({ id: h.id, object })));
+  if (!found.length) {
+    throw new Error(
+      `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks and the request).`,
+    );
   }
-  throw new Error(
-    `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks and the request).`,
-  );
+  for (const f of found) checkTransport(safety, f.id, 'RemoveTransportObject', true);
+  for (const f of found) await removeTransportObject(http, f.id, f.object);
+  return { taskId: found[0].id, object: found[0].object, removedFrom: found.map((f) => f.id) };
 }
 
 /** Reassign a transport request to a new owner */

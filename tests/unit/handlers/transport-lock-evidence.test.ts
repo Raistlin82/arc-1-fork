@@ -269,3 +269,23 @@ it('says the object left the request itself when a transport of copies holds it 
     'Removed R3TR CLAS ZCL_HELD from request DEVK900009 (transport DEVK900009 kept).',
   );
 });
+
+it('names both the task and the request when the object was recorded in both', async () => {
+  const both =
+    '<tm:root xmlns:tm="http://www.sap.com/cts/transports"><tm:request tm:number="DEVK900010" tm:owner="DEV" tm:desc="Both" tm:status="D" tm:type="K">' +
+    '<tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000001"/>' +
+    '<tm:task tm:number="DEVK900011" tm:owner="DEV" tm:desc="Task" tm:status="D">' +
+    '<tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000002"/></tm:task></tm:request></tm:root>';
+  mockFetch.mockResolvedValue(mockResponse(200, both, { 'x-csrf-token': 'T' }));
+  const config = { ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: true };
+  const result = await handleToolCall(createClient(), config, 'SAPTransport', {
+    action: 'remove_object',
+    id: 'DEVK900010',
+    pgmid: 'R3TR',
+    type: 'CLAS',
+    name: 'ZCL_HELD',
+  });
+  expect(result.content[0].text).toBe(
+    'Removed R3TR CLAS ZCL_HELD from task DEVK900011 and request DEVK900010 (transport DEVK900010 kept).',
+  );
+});

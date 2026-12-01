@@ -813,6 +813,27 @@ describe('Transport Management', () => {
       expect((http.delete as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0);
     });
 
+    it('removes an object recorded both in a task and on the request from both, the task first', async () => {
+      const both = `<tm:root xmlns:tm="http://www.sap.com/cts/transports">
+        <tm:request tm:number="DEVK900010" tm:owner="DEV" tm:desc="Both" tm:status="D" tm:type="K">
+          <tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000001"/>
+          <tm:task tm:number="DEVK900011" tm:owner="DEV" tm:desc="Task" tm:status="D">
+            <tm:abap_object tm:pgmid="R3TR" tm:type="CLAS" tm:name="ZCL_HELD" tm:obj_desc="Class" tm:lock_status="" tm:position="000002"/>
+          </tm:task>
+        </tm:request>
+      </tm:root>`;
+      const http = mockHttp(both);
+      const res = await removeObjectFromTransport(http, enabledSafety, 'DEVK900010', 'R3TR', 'CLAS', 'ZCL_HELD');
+      expect(res.taskId).toBe('DEVK900011');
+      expect(res.removedFrom).toEqual(['DEVK900011', 'DEVK900010']);
+      const putCalls = (http.put as ReturnType<typeof vi.fn>).mock.calls;
+      expect(putCalls.map((c) => c[0])).toEqual([
+        '/sap/bc/adt/cts/transportrequests/DEVK900011',
+        '/sap/bc/adt/cts/transportrequests/DEVK900010',
+      ]);
+      expect(putCalls[1]?.[1] as string).toContain('tm:position="000001"');
+    });
+
     it('still refuses an object a transport of copies does not hold', async () => {
       const http = mockHttp(copiesXml);
       await expect(
