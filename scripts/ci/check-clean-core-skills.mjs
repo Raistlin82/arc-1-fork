@@ -1033,6 +1033,20 @@ for (const file of walkMarkdown(SKILLS_DIR)) {
   }
 }
 
+// The Clean Core assessment (estimate mode) always proposes A or B, never C or D, except retirement; a doubt is
+// `to_confirm`, the ATC/dataset disagreement is a `conflict` with both sources (NOVA product owner, 2026-12-04)
+const ATC_SKILL_MD = join(SKILLS_DIR, 'sap-clean-core-atc', 'SKILL.md');
+if (existsSync(SKILL_MD)) {
+  const skill = readText(SKILL_MD);
+  for (const required of ['## Assessment target', 'to_confirm', 'never C or D', 'field map', 'no SAPTransport call'])
+    if (!skill.includes(required)) fail(`${SKILL_MD} assessment rule is missing «${required}»`);
+}
+if (existsSync(ATC_SKILL_MD)) {
+  const atc = readText(ATC_SKILL_MD);
+  for (const required of ['ABAP_CLEAN_CORE_DEVELOPMENT', 'conflict', '3627152', 'Simplification Item', 'syntax check of every D', 'only the Clean Core findings'])
+    if (!atc.includes(required)) fail(`${ATC_SKILL_MD} is missing «${required}»`);
+}
+
 if (errors.length) {
   console.error(`check-clean-core-skills: ${errors.length} violation(s)\n`);
   for (const error of errors) console.error(`  - ${error}`);

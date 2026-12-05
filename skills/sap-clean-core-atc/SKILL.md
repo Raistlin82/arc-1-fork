@@ -81,8 +81,13 @@ Use `ABAP_CLOUD_READINESS` once step 1 confirmed it exists on this system:
 SAPDiagnose(action="atc", type="CLAS", name="ZCL_EXAMPLE", variant="ABAP_CLOUD_READINESS", resultFormat="structured")
 ```
 
-If unavailable, run the system's configured assessment/default variant, record its exact name and
-mark Level A evidence degraded. Do not claim equivalent coverage without comparing the checks.
+If unavailable, use the Clean Core variant registered for the program or system, else the SAP standard
+`ABAP_CLEAN_CORE_DEVELOPMENT` after checking with `SAPDiagnose(action="atc_variants")` that the system has it. A
+customer variant (Z, Y or a namespace) only when its check list is documented beside the analysis; never the system
+default variant silently. Record the exact name and mark Level A evidence degraded when the variant is not the
+readiness one. Do not claim equivalent coverage without comparing the checks. In the volumes and in the levels count
+only the Clean Core findings (Usage of APIs, API release, Critical Statements, Allowed SAP Enhancement Technologies,
+modifications, deprecated objects), not the extended program check, performance or system-configuration messages.
 
 If `SAP_DENY_ACTIONS` blocks `SAPDiagnose.atc` (the shipped single-basic BTP profile denies it), the
 ATC gate is blocked, not passed: set `atc.degraded=true` and `classificationStatus=incomplete`, and use
@@ -132,6 +137,16 @@ Record:
 - release state and contract/extension-point status;
 - successor and source URL/date;
 - conflicting live versus external evidence.
+
+**ATC and dataset disagree.** The live ATC (for example «Usage of classic API», B) and the release dataset (read for
+another edition, C) can disagree. Read the dataset for the edition and release of the system (`on_premise` or
+`private_cloud`) and the state on the system of SAP Note 3627152 (the classification of classic APIs). If they still
+disagree, record `conflict` with both sources and both levels; never take the worse level in silence.
+
+**Simplification Items and D.** Check the Simplification Items of the SAP tables used (for example KONV, VBUK and VBUP,
+MSEG and MKPF, KNKK, NAST, BSID and BSAK) and run the syntax check of every D object (the syntax
+diagnosis of ARC-1). Each piece of evidence has its link, SAP Note, version and date; keep the original
+output of the research beside the analysis, not only its summary.
 
 Do not classify from object-name familiarity. User/customer exits may have SAP Note-specific
 exceptions; unresolved exceptions are Unknown.

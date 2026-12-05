@@ -57,6 +57,8 @@ Reuse the accepted discovery evidence and remain read-only.
 
 Review clusters, current A/B/C/D/Unknown evidence, unused candidates, effort ranges and confidence.
 `Unknown` is an evidence gap, never an automatic D classification.
+The estimate proposes for every unit a target A or B, never C or D (except retirement); a doubt is `to_confirm` at that
+target, with the open point ([SKILL.md, Assessment target](./SKILL.md#assessment-target)).
 
 ### 3. Produce the read-only plan
 
