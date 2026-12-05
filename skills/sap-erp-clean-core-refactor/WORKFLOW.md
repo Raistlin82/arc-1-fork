@@ -67,6 +67,10 @@ Use $sap-erp-clean-core-refactor on ZSD_CUSTOM in plan mode.
 Landscape s4-private-cloud, domain auto, report dossier, no SAP writes.
 ```
 
+When the units come from an assessment already made (its dossier in `docs/analysis/`), the plan starts from it: a fact
+of the assessment with its source is a fact, and only the points it left `to_confirm` are researched again
+([SKILL.md, Inherited assessment](./SKILL.md#inherited-assessment)).
+
 The plan must resolve standard-first and AEM before selecting a Clean Core action. Populate every
 required fact in [`aem-model.json`](./aem-model.json); do not set `selectedDomain` as a substitute for
 the questionnaire. For every logical unit, review the business owner, source level, derived target
@@ -104,7 +108,8 @@ For `embedded_abap_cloud_on_stack` Level A, the plan must additionally prove all
 
 ATC success alone is not proof of the object language version. If current ARC-1 metadata coverage
 cannot prove the language version for an object type, attach verified ADT/package evidence manually.
-Without that evidence, retain `research_required` and do not declare Level A.
+Without that evidence, retain `research_required` and do not declare Level A. Evidence carried by an inherited
+assessment with its source counts as evidence here.
 
 For every side-by-side Level A target on BTP, the plan must prove:
 
@@ -477,7 +482,7 @@ definitions is written only after the target definition is verified, whichever r
 | `remove_unused` | ARC-1 after evidence and owner approval | Final references check immediately before delete |
 | `adjust_ddic_in_place` | ARC-1 after the DDIC classification | Only `no_db_change` and `add_columns`; DDIC objects are never written through a parent's generic write |
 | `ddic_database_handoff` | Developer plus Basis or DBA, manual | Database plan per system and retention approval; the unit's writes wait for the verified target definition |
-| `research_required` | Read-only research | Never converted to D without evidence |
+| `research_required` | Read-only research | Never converted to D without evidence; never set again for a fact an inherited assessment proves with its source |
 
 ## Wrapper workflow
 

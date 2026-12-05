@@ -280,6 +280,22 @@ never C or D, except retirement:
   versions on a sample per package, not object by object; it reuses the local source mirror and the perimeter reads
   instead of reading them again; ATC/dataset disagreements follow `sap-clean-core-atc` (recorded as `conflict`).
 
+## Inherited assessment
+
+When the refactoring starts from a Clean Core assessment already made (Nova copies its dossier into `docs/analysis/`: the
+outcome of the logical units with the chosen option, the unit cards, the diagrams and the ATC solutions of the finding
+groups), `plan` and `apply` start from it and never redo its research:
+
+- **A fact of the assessment with its source is a fact.** Levels, findings, touchpoints, released successors, field maps,
+  usage and the chosen option enter `unit-facts.json` with `source: "analysis:<path in docs/analysis/>"`; the resolver
+  takes them as evidence, and they never become `research_required` again because this run did not read them itself.
+- **Only what the assessment left open is researched.** A unit or a point with `targetStatus: "to_confirm"` keeps its open
+  point and what verifies it; that, and only that, is read again on the system before the plan decides.
+- **A fact that changed on the system wins, and is said.** When a live read contradicts the assessment (an object changed
+  after it, a successor no longer released), record the conflict with both sources; never silently keep the older fact.
+- **The unit dossier is updated, never rewritten.** `apply` adds what it changed and verified to the unit's dossier from
+  the assessment.
+
 ## Confidence policy
 
 | Change | Confidence | Automation |
