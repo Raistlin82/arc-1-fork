@@ -65,6 +65,11 @@ modules:
       SAP_ALLOW_WRITES: "true"
       SAP_ALLOWED_PACKAGES: "*"
       SAP_ALLOW_TRANSPORT_WRITES: "true"
+      # WOLF never releases a change request (decision of the Nova product owner
+      # of 6/12/2026): the people release in SAP (SE09/SE10), WOLF prepares,
+      # checks and reads the release. An administrator may take this line away
+      # only when a team wants to release from its own Claude Code.
+      SAP_DENY_ACTIONS: "SAPTransport.release,SAPTransport.release_recursive"
       SAP_ALLOW_GIT_WRITES: "true"
       # data preview and freestyle SQL: on by default (decision of the Nova
       # product owner); the agent access of the Nova configurator for this
