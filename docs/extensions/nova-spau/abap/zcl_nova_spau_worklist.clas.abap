@@ -58,6 +58,15 @@ ENDCLASS.
 CLASS zcl_nova_spau_worklist IMPLEMENTATION.
 
   METHOD if_oo_adt_classrun~main.
+    DATA lv_own_package TYPE devclass.
+    SELECT SINGLE devclass FROM tadir INTO @lv_own_package
+      WHERE pgmid = 'R3TR' AND object = 'CLAS' AND obj_name = @c_this_class.
+    IF lv_own_package <> c_local_package.
+      out->write( header( iv_outcome = `refused` iv_total = 0 iv_truncated = abap_false
+                          iv_message = `this class is not in its local package` ) ).
+      out->write( `NOVA-SPAU|E|0` ).
+      RETURN.
+    ENDIF.
     IF c_collector_verified = abap_false.
       out->write( header( iv_outcome = `refused` iv_total = 0 iv_truncated = abap_false
                           iv_message = `SPAU worklist reader not yet verified on this release (VERIFY LIVE)` ) ).

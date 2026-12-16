@@ -2,7 +2,7 @@
 
 **Status:** Accepted for the fork, pending live qualification (2026-12-16)
 **Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
-[ADR-0012](0012-sap-note-download-through-a-local-extension-service.md) (sibling extension, same local-package model),
+ADR-0012 (sibling extension `nova-sap-notes`, same local-package model; on branch `feat/nova-sap-notes` until merged),
 [extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-spau.md),
 [SPAU research](../research/2026-05-08-spau-programmatic-access.md), roadmap [FEAT-104](../../docs_page/roadmap.md#feat-104)
 
@@ -41,14 +41,20 @@ which **cannot pass selection parameters or variants** (also noted in ADR-0012).
      check-mode parameter = `'X'`, `AND RETURN EXPORTING LIST TO MEMORY`, and prints the list.
 3. **SAP's report is never run directly.** With `programRun` its own defaults would apply, which may
    adjust. The check-mode value is fixed in the wrapper's source, not in a request.
-4. **Unverified SAP interfaces refuse.** The wrapper ships with the check-mode parameter name set to
+4. **The wrapper is compared, not screened.** Its active code (comments, blank lines, indentation
+   and keyword case aside) must have the fingerprint of the published sample, with only the report
+   name, the local package and the check parameter filled in; the first two must equal the
+   configuration, the third must equal `NOVA_SPAU_CHECK_PARAMETER`, which the operator sets only
+   after Basis verified it. A changed value, statement, comment-hidden copy or dynamic access is
+   refused before anything runs.
+5. **Unverified SAP interfaces refuse.** The wrapper ships with the check-mode parameter name set to
    the placeholder `VERIFY_ME`; the extension refuses before running while the active source holds
-   it, and the wrapper itself submits nothing. Before submitting, the wrapper checks that the report
+   it or the setting is unset, and the wrapper itself submits nothing. Before submitting, the wrapper checks that the report
    exists and is executable (`TRDIR`) and that the verified name is a parameter of its selection
    screen (SUBMIT silently ignores unknown names). The worklist reader ships as a refusing
    placeholder (`c_collector_verified = abap_false`) because the `SPAU_PUBLIC` method signatures are
    not verified.
-5. **The ABAP objects are customer code in the local package `$ZNOVA`** of the development system,
+6. **The ABAP objects are customer code in the local package `$ZNOVA`** of the development system,
    published only as documentation (`docs/extensions/nova-spau/abap/`). ARC-1 never creates,
    installs, generates or deletes them.
 
@@ -62,13 +68,16 @@ which **cannot pass selection parameters or variants** (also noted in ADR-0012).
 | `SAP_DENY_ACTIONS=Custom_NovaSpauAutoAdjustCheck` (and/or `Custom_NovaSpauWorklist`) | dispatcher | emergency switch by name |
 | object in the configured `$` package (`NOVA_SPAU_PACKAGE`, default `$ZNOVA`) | extension, before every run (ADT read) and on every output (`servicePackage`) | fail-closed: a missing object or a transportable package stops the call before any execution |
 | customer names only (`Z*`, `Y*`, `/NS/`) for the class and the wrapper | extension config (load time) | an SAP-delivered object can never be configured as the target |
-| source screen of the active class/wrapper | extension, before every run | refuses SUBMIT (except the one fixed check form), COMMIT WORK, database changes, jobs, RFC, dynamic calls, SPAU processor/decision/activation APIs, note implementation and transport APIs; the wrapper must keep the fixed report, `'X'` and the single selection row |
+| canonical fingerprint of the active wrapper + `NOVA_SPAU_CHECK_PARAMETER` | extension, before every run | any code other than the published sample with the three filled-in values is refused; unset setting or placeholder refuses |
+| screen of the active class (main, local definitions/implementations, macros) | extension, before every run | refuses SUBMIT, PERFORM, INCLUDE, COMMIT, database changes (incl. dynamic/short forms), EML, AMDP, kernel calls, jobs, RFC, dynamic calls/access, SPAU processor/decision/activation APIs, note implementation and transport APIs |
+| source unchanged after the run | extension | the result is refused if the active source changed while it ran |
+| no ABAP writes in the Nova instance: `SAP_DENY_ACTIONS` on `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`, `SAP_ALLOWED_PACKAGES` not matching `$ZNOVA` | operator (the extension cannot see server config) | `SAP_ALLOW_WRITES=true` would otherwise let the model rewrite the class and run it |
 | `RSUPG_AUTO_ADJ_SPAU` exists on the release | extension (ADT) and wrapper (`TRDIR`) | otherwise `not_available`, nothing run |
 | check mode confirmed in the output | extension | an `ok` output without `checkMode: true` is refused |
 | SAP authorization of the calling user (PP) | SAP | final backstop: ADT execute, `S_DEVELOP`, SPAU display authorizations |
 
-The source screen is a tripwire against an object edited after installation, not a proof: ABAP can
-hide intent (for example in a called Z class). The local package, SAP authorizations and Basis
+The class screen is a tripwire against an object edited after installation, not a proof: ABAP can
+hide intent (for example in a called Z class or function module, which is not read). The local package, SAP authorizations and Basis
 ownership remain the real boundary. Every call is audited by ARC-1 as a plugin tool call.
 
 ## Why this respects ADR-0009
@@ -92,6 +101,8 @@ ownership remain the real boundary. Every call is audited by ARC-1 as a plugin t
 
 - **`programRun` of `RSUPG_AUTO_ADJ_SPAU` directly:** no parameters, so its defaults would apply.
 - **A tool parameter for the check flag:** a request could then ask for an adjustment run.
+- **A pattern screen of the wrapper** (the first draft): the independent review found comment-hidden
+  copies and dynamic access that passed it; a fixed, fingerprinted text is simpler and stronger.
 - **A variant of SAP's report:** `programRun` cannot select one, and a variant can be changed in SAP
   without any trace in the wrapper's source.
 - **An ICF service like ADR-0012:** a second HTTP surface is not needed for a fixed, argument-free

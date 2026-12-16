@@ -14,6 +14,9 @@ export interface NovaSpauConfig {
   readonly worklistClass: string;
   /** Wrapper report that submits RSUPG_AUTO_ADJ_SPAU in check mode only, run with ctx.run.programRun. */
   readonly checkReport: string;
+  /** Check-mode parameter of RSUPG_AUTO_ADJ_SPAU that Basis verified on this release. Unset: the check
+   *  tool refuses. Must equal the wrapper's c_check_parameter and the parameter its output reports. */
+  readonly checkParameter?: string;
 }
 
 export const DEFAULT_CONFIG: NovaSpauConfig = {
@@ -26,6 +29,8 @@ export const DEFAULT_CONFIG: NovaSpauConfig = {
 const LOCAL_PACKAGE = /^\$[A-Z0-9_]{1,29}$/;
 // Customer namespace only (Z/Y or a /NAMESPACE/): the extension never runs an SAP-delivered object.
 const CUSTOMER_CLASS = /^(?:\/[A-Z0-9_]{1,10}\/[A-Z0-9_]{1,19}|[ZY][A-Z0-9_]{0,29})$/;
+// A selection-screen parameter name: at most 8 characters.
+const PARAMETER_NAME = /^[A-Z][A-Z0-9_]{0,7}$/;
 const CUSTOMER_REPORT = /^(?:\/[A-Z0-9_]{1,10}\/[A-Z0-9_]{1,29}|[ZY][A-Z0-9_]{0,39})$/;
 
 function pick(env: Record<string, string | undefined>, key: string): string | undefined {
@@ -56,5 +61,13 @@ export function readConfig(env: Record<string, string | undefined>): NovaSpauCon
       `nova-spau: NOVA_SPAU_CHECK_REPORT must be a customer report (Z, Y or /NAMESPACE/); got '${checkReport}'.`,
     );
   }
-  return { localPackage, worklistClass, checkReport };
+  const rawParameter = pick(env, 'NOVA_SPAU_CHECK_PARAMETER');
+  const checkParameter = rawParameter?.toUpperCase();
+  if (checkParameter !== undefined && !PARAMETER_NAME.test(checkParameter)) {
+    throw new Error(
+      `nova-spau: NOVA_SPAU_CHECK_PARAMETER must be a selection parameter name (letter, then up to 7 letters, ` +
+        `digits or '_'); got '${rawParameter}'.`,
+    );
+  }
+  return { localPackage, worklistClass, checkReport, ...(checkParameter ? { checkParameter } : {}) };
 }

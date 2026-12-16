@@ -4,8 +4,13 @@
 "! the development system, see docs_page/nova-spau.md. The nova-spau extension runs it with
 "! ctx.run.programRun (which cannot pass selection parameters), so the check-mode value is fixed HERE.
 "!
+"! INSTALL IT VERBATIM. The only change Basis makes is the value of c_check_parameter. The extension
+"! compares the active code (comments, blank lines and indentation aside) with this canonical text
+"! and refuses to run anything else.
+"!
 "! Refuses (prints outcome "refused", submits nothing) when:
 "!  - c_check_parameter is still the placeholder VERIFY_ME (Basis has not verified it on this release);
+"!  - this report is not in the local package c_local_package;
 "!  - RSUPG_AUTO_ADJ_SPAU is not an executable report on this release (outcome "not_available");
 "!  - the verified parameter is not a PARAMETER of the report's selection screen.
 "! The only SUBMIT passes exactly one selection row: the check-mode parameter = 'X'.
@@ -51,6 +56,7 @@ FORM refuse USING iv_outcome TYPE string iv_message TYPE string.
 ENDFORM.
 
 FORM main.
+  DATA lv_own_package TYPE devclass.
   DATA lv_subc TYPE subc.
   DATA lt_info TYPE STANDARD TABLE OF rsel_info WITH EMPTY KEY.
   DATA lt_list TYPE STANDARD TABLE OF abaplist WITH EMPTY KEY.
@@ -59,6 +65,13 @@ FORM main.
 
   IF c_check_parameter = 'VERIFY_ME'.
     PERFORM refuse USING `refused` `check-mode parameter not verified on this release (VERIFY_ME)`.
+    RETURN.
+  ENDIF.
+
+  SELECT SINGLE devclass FROM tadir INTO @lv_own_package
+    WHERE pgmid = 'R3TR' AND object = 'PROG' AND obj_name = @c_this_report.
+  IF lv_own_package <> c_local_package.
+    PERFORM refuse USING `refused` `this report is not in its local package`.
     RETURN.
   ENDIF.
 
@@ -97,19 +110,24 @@ FORM main.
     EXCEPTIONS
       not_found  = 1
       OTHERS     = 2.
-  IF sy-subrc = 0.
-    CALL FUNCTION 'LIST_TO_ASCI'
-      TABLES
-        listasci   = lt_ascii
-        listobject = lt_list
-      EXCEPTIONS
-        OTHERS     = 1.
-    CALL FUNCTION 'LIST_FREE_MEMORY'
-      TABLES
-        listobject = lt_list.
-  ELSE.
+  IF sy-subrc <> 0.
     " VERIFY LIVE: whether the report writes a classic list at all (ALV or application log otherwise).
-    lv_message = `no classic list captured: the report may write ALV output or an application log`.
+    PERFORM refuse USING `no_list` `the check ran but no classic list was captured (ALV or log output?)`.
+    RETURN.
+  ENDIF.
+  CALL FUNCTION 'LIST_TO_ASCI'
+    TABLES
+      listasci   = lt_ascii
+      listobject = lt_list
+    EXCEPTIONS
+      OTHERS     = 1.
+  DATA(lv_ascii_rc) = sy-subrc.
+  CALL FUNCTION 'LIST_FREE_MEMORY'
+    TABLES
+      listobject = lt_list.
+  IF lv_ascii_rc <> 0.
+    PERFORM refuse USING `no_list` `the check ran but its list could not be converted to text`.
+    RETURN.
   ENDIF.
 
   PERFORM header USING `ok` lv_message abap_true.

@@ -22,7 +22,14 @@ import {
   type ToolContext,
 } from '../../public/index.js';
 import { type NovaSpauConfig, SAP_AUTO_ADJUST_REPORT } from './config.js';
-import { type Header, MAX_CHECK_LINES, parseOutput, screenSource, type WorklistItem } from './contract.js';
+import {
+  checkReportFacts,
+  type Header,
+  MAX_CHECK_LINES,
+  parseOutput,
+  screenSource,
+  type WorklistItem,
+} from './contract.js';
 
 export const WORKLIST_MARKER = '"! nova-spau worklist contract 1';
 export const CHECK_MARKER = '"! nova-spau auto-adjust-check contract 1';
@@ -80,29 +87,59 @@ function countBy(items: readonly WorklistItem[], key: 'category' | 'adjustmentSt
   return counts;
 }
 
-/** Wrapper-specific source checks on top of the generic screen (see contract.ts). */
-export function screenCheckReport(source: string, label: string): void {
-  screenSource(source, label, {
-    contractMarker: CHECK_MARKER,
-    allowedSubmit:
-      /^SUBMIT \(C_ADJUST_REPORT\) WITH SELECTION-TABLE LT_SELECTION AND RETURN EXPORTING LIST TO MEMORY\.$/,
-  });
-  const fixed: [RegExp, string][] = [
-    [
-      /c_adjust_report\s+TYPE\s+progname\s+VALUE\s+'RSUPG_AUTO_ADJ_SPAU'\s*,?/i,
-      'c_adjust_report is not RSUPG_AUTO_ADJ_SPAU',
-    ],
-    [/c_check_value\s+TYPE\s+c\s+LENGTH\s+1\s+VALUE\s+'X'\s*\./i, "c_check_value is not 'X'"],
-    [
-      /lt_selection\s*=\s*VALUE\s*#\(\s*\(\s*selname\s*=\s*c_check_parameter\s+kind\s*=\s*'P'\s+sign\s*=\s*'I'\s+option\s*=\s*'EQ'\s+low\s*=\s*c_check_value\s*\)\s*\)\s*\./i,
-      'the selection table is not the single check-mode row',
-    ],
-  ];
-  const problems = fixed.filter(([pattern]) => !pattern.test(source)).map(([, message]) => message);
-  // Declaration, the single VALUE assignment and the SUBMIT: nothing else may touch the selection.
-  const uses = source.match(/\blt_selection\b/gi)?.length ?? 0;
-  if (uses !== 3) problems.push(`lt_selection is used ${uses} times, expected 3`);
-  if (problems.length > 0) throw new Error(`${label}: ${problems.join('; ')}`);
+/**
+ * sha256 fingerprint of the canonical wrapper (comments stripped, slots masked), i.e. of
+ * docs/extensions/nova-spau/abap/znova_spau_auto_adj_check.prog.abap. Changing the sample requires
+ * updating this value in the same change (tests/unit/extensions/nova-spau-abap.test.ts).
+ */
+export const CANONICAL_CHECK_REPORT_FINGERPRINT = '9bbd6c17b041cb9fa48d2c43c3a39400bd67b903fba0b2db023c2d8857d5ce18';
+
+/**
+ * The wrapper's active code must be the canonical sample with only the report name, the local package
+ * and the verified check parameter filled in, and those must match the configuration. Returns the
+ * check parameter; throws with the reason otherwise.
+ */
+export function verifyCheckReport(source: string, config: NovaSpauConfig, label: string): string {
+  let facts: ReturnType<typeof checkReportFacts>;
+  try {
+    facts = checkReportFacts(source);
+  } catch (error) {
+    throw new Error(`${label}: ${(error as Error).message}`);
+  }
+  if (!source.includes(CHECK_MARKER)) throw new Error(`${label}: contract marker '${CHECK_MARKER}' missing`);
+  if (facts.fingerprint !== CANONICAL_CHECK_REPORT_FINGERPRINT) {
+    throw new Error(`${label}: the code differs from the canonical nova-spau wrapper (install it verbatim)`);
+  }
+  if (facts.reportName !== config.checkReport) {
+    throw new Error(`${label}: REPORT name '${facts.reportName}' is not ${config.checkReport}`);
+  }
+  if (facts.localPackage !== config.localPackage) {
+    throw new Error(`${label}: c_local_package '${facts.localPackage}' is not ${config.localPackage}`);
+  }
+  if (facts.checkParameter === PARAMETER_PLACEHOLDER) {
+    throw new Error(`${label}: the check-mode parameter is still the placeholder ${PARAMETER_PLACEHOLDER}`);
+  }
+  if (facts.checkParameter !== config.checkParameter) {
+    throw new Error(
+      `${label}: c_check_parameter '${facts.checkParameter}' is not the verified NOVA_SPAU_CHECK_PARAMETER ` +
+        `'${config.checkParameter ?? ''}'`,
+    );
+  }
+  return facts.checkParameter;
+}
+
+/** Class parts classrun can execute: global main plus local definitions/implementations and macros. */
+const CLASS_INCLUDES = 'main,definitions,implementations,macros';
+
+/** Re-read after the run: a source changed between screen and run makes the result untrustworthy. */
+async function assertUnchanged(read: () => Promise<{ source: string }>, before: string, label: string): Promise<void> {
+  const after = await readSource(read, label);
+  if (after !== before) {
+    throw new AdtSafetyError(
+      `nova-spau: ${label} changed while it ran; result refused. Inspect the object and the system before ` +
+        'any further run (ADR-0013).',
+    );
+  }
 }
 
 async function readSource(read: () => Promise<{ source: string }>, label: string): Promise<string> {
@@ -150,7 +187,9 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
       const { limit = 200, offset = 0, objectType } = args as { limit?: number; offset?: number; objectType?: string };
       const classUrl = `/sap/bc/adt/oo/classes/${encodeURIComponent(config.worklistClass.toLowerCase())}`;
       await verifyLocalPackage(ctx, config, classUrl, classLabel);
-      const source = await readSource(() => ctx.client.getClass(config.worklistClass), classLabel);
+      // The ACTIVE version is what classrun executes; local-class includes are screened too.
+      const readClass = () => ctx.client.getClass(config.worklistClass, CLASS_INCLUDES, { version: 'active' });
+      const source = await readSource(readClass, classLabel);
       try {
         screenSource(source, classLabel, { contractMarker: WORKLIST_MARKER });
       } catch (error) {
@@ -159,7 +198,9 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
         );
       }
 
-      const parsed = parseOutput(await ctx.run.classRun(config.worklistClass), 'worklist');
+      const output = await ctx.run.classRun(config.worklistClass);
+      await assertUnchanged(readClass, source, classLabel);
+      const parsed = parseOutput(output, 'worklist');
       assertServicePackage(parsed.header, config);
       const { header } = parsed;
       ctx.logger.info('nova-spau worklist', { outcome: header.outcome, items: parsed.items.length });
@@ -224,34 +265,40 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
         );
       }
 
-      // 2. The wrapper must be local, screened, and its check parameter verified by Basis.
-      const reportUrl = `/sap/bc/adt/programs/programs/${encodeURIComponent(config.checkReport.toLowerCase())}`;
-      await verifyLocalPackage(ctx, config, reportUrl, reportLabel);
-      const source = await readSource(() => ctx.client.getProgram(config.checkReport), reportLabel);
-      if (
-        new RegExp(`c_check_parameter\\s+TYPE\\s+rsscr_name\\s+VALUE\\s+'${PARAMETER_PLACEHOLDER}'`, 'i').test(source)
-      ) {
+      // 2. The verified parameter must be configured, the wrapper local and canonical.
+      if (!config.checkParameter) {
         throw new AdtSafetyError(
-          `nova-spau: the check-mode parameter of ${SAP_AUTO_ADJUST_REPORT} is not yet verified in ` +
-            `${config.checkReport} (placeholder ${PARAMETER_PLACEHOLDER}); nothing was run. Basis must confirm it on ` +
-            'this release first (docs_page/nova-spau.md, live checks).',
+          `nova-spau: the check-mode parameter of ${SAP_AUTO_ADJUST_REPORT} is not yet verified ` +
+            '(NOVA_SPAU_CHECK_PARAMETER is not set); nothing was run. Basis must confirm it on this release first ' +
+            '(docs_page/nova-spau.md, live checks).',
         );
       }
+      const reportUrl = `/sap/bc/adt/programs/programs/${encodeURIComponent(config.checkReport.toLowerCase())}`;
+      await verifyLocalPackage(ctx, config, reportUrl, reportLabel);
+      const readReport = () => ctx.client.getProgram(config.checkReport, { version: 'active' });
+      const source = await readSource(readReport, reportLabel);
+      let checkParameter: string;
       try {
-        screenCheckReport(source, reportLabel);
+        checkParameter = verifyCheckReport(source, config, reportLabel);
       } catch (error) {
-        throw new AdtSafetyError(
-          `nova-spau: source check refused ${(error as Error).message}; report not run (ADR-0013).`,
-        );
+        throw new AdtSafetyError(`nova-spau: ${(error as Error).message}; nothing was run (ADR-0013).`);
       }
 
       // 3. Run the wrapper (never SAP's report directly) and accept only a check-mode answer.
-      const parsed = parseOutput(await ctx.run.programRun(config.checkReport), 'auto_adjust_check');
+      const output = await ctx.run.programRun(config.checkReport);
+      await assertUnchanged(readReport, source, reportLabel);
+      const parsed = parseOutput(output, 'auto_adjust_check');
       assertServicePackage(parsed.header, config);
       const { header } = parsed;
       if (header.report !== SAP_AUTO_ADJUST_REPORT) {
         throw new AdtSafetyError(
           `nova-spau: the wrapper reports '${header.report ?? ''}', not ${SAP_AUTO_ADJUST_REPORT}.`,
+        );
+      }
+      if (header.checkParameter !== undefined && header.checkParameter !== checkParameter) {
+        throw new AdtSafetyError(
+          `nova-spau: the wrapper reports check parameter '${header.checkParameter}', not ${checkParameter}; ` +
+            'result refused (ADR-0013).',
         );
       }
       if (header.outcome === 'ok' && header.checkMode !== true) {
@@ -267,8 +314,13 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
             operation: 'auto_adjust_check',
             outcome: header.outcome,
             report: SAP_AUTO_ADJUST_REPORT,
-            executed: false,
+            executed: header.outcome === 'no_list',
             message: header.message ?? '',
+            ...(header.outcome === 'no_list'
+              ? {
+                  warning: 'No list was captured: this is NOT evidence that there is nothing to adjust. Check in SPAU.',
+                }
+              : {}),
           },
           header.outcome === 'refused',
         );
@@ -279,13 +331,17 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
         outcome: 'ok',
         report: SAP_AUTO_ADJUST_REPORT,
         mode: 'check',
-        adjusted: false,
-        checkParameter: header.checkParameter,
+        checkModeConfirmedByWrapper: true,
+        checkParameter,
         sapRelease: header.sapRelease,
+        ...(header.message ? { message: header.message } : {}),
+        linesNote: 'Untrusted SAP list text, shown as data.',
         lines: cut ? parsed.lines.slice(0, MAX_CHECK_LINES) : parsed.lines,
         ...(cut ? { truncated: true, totalLines: parsed.lines.length } : {}),
         decisions:
-          'Resetting objects to standard or adjusting notes stays with a person (SPAU, SE95, SNOTE); this run changed nothing.',
+          `The wrapper ran ${SAP_AUTO_ADJUST_REPORT} with only ${checkParameter}='X' (check mode, per SAP's ` +
+          'documented semantics verified by Basis). Resetting objects to standard or adjusting notes stays with a ' +
+          'person (SPAU, SE95, SNOTE).',
       });
     },
   });

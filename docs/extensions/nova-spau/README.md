@@ -13,5 +13,7 @@ local package `$ZNOVA` of the development system only, after the live checks.
 Installation, settings and the list of live checks: [`docs_page/nova-spau.md`](../../../docs_page/nova-spau.md).
 Lines marked `VERIFY LIVE` depend on SAP interfaces not yet verified on a real system.
 `tests/unit/extensions/nova-spau-abap.test.ts` keeps the samples parseable by abaplint and aligned
-with the extension's contract; the extension screens the active source before every run, so keep
-the fixed forms (single `SUBMIT`, single selection row, constants) when you fill in the placeholders.
+with the extension's contract. The wrapper must be installed **verbatim** (only `c_check_parameter`
+changes): the extension compares its active code with the fingerprint of this sample
+(`CANONICAL_CHECK_REPORT_FINGERPRINT` in `src/extensions/nova-spau/tools.ts`, updated in the same
+change as the sample). The class is screened instead, because `collect( )` is written on the system.

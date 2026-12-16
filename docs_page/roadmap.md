@@ -952,7 +952,7 @@ and the `nova-spau` extension (read-only SPAU worklist through `ctx.run.classRun
 `ctx.run.programRun`) are covered by unit tests and an abaplint parse only. Both ABAP samples refuse
 until verified: the check-mode parameter of `RSUPG_AUTO_ADJ_SPAU` is the placeholder `VERIFY_ME`, and
 the worklist reader on `SPAU_PUBLIC` is not implemented. Unverified: the report's existence per
-release (incl. the customer's ECC), the parameter name and its check-only semantics, list capture
+release (incl. the customer's ECC), the parameter name, its kind (checkbox or radio button) and check-only semantics, list capture
 from an ADT `programrun`, `RS_REPORTSELECTIONS_INFO`, the `SPAU_PUBLIC` classes and methods, ADT
 classrun/programrun and `IF_OO_ADT_CLASSRUN` on ECC/7.50, console line format, and display-only
 authorizations. `ctx.run` has no parameters (FEAT-76), which is why the check value lives in the

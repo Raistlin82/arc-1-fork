@@ -3,9 +3,15 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdtHttpClient } from '../../../src/adt/http.js';
 import { defaultSafetyConfig, type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
-import { DEFAULT_CONFIG, readConfig, SAP_AUTO_ADJUST_REPORT } from '../../../src/extensions/nova-spau/config.js';
+import {
+  DEFAULT_CONFIG,
+  type NovaSpauConfig,
+  readConfig,
+  SAP_AUTO_ADJUST_REPORT,
+} from '../../../src/extensions/nova-spau/config.js';
 import {
   CONTRACT_VERSION,
+  checkReportFacts,
   MAX_CHECK_LINES,
   normalizeAbap,
   parseOutput,
@@ -13,7 +19,12 @@ import {
   screenSource,
 } from '../../../src/extensions/nova-spau/contract.js';
 import plugin, { createNovaSpauPlugin } from '../../../src/extensions/nova-spau/index.js';
-import { createNovaSpauTools, screenCheckReport, WORKLIST_MARKER } from '../../../src/extensions/nova-spau/tools.js';
+import {
+  CANONICAL_CHECK_REPORT_FINGERPRINT,
+  createNovaSpauTools,
+  verifyCheckReport,
+  WORKLIST_MARKER,
+} from '../../../src/extensions/nova-spau/tools.js';
 import { AdtApiError, AdtSafetyError, type PluginToolDefinition, type ToolContext } from '../../../src/public/index.js';
 import { createMockToolContext } from '../../../src/public/testing.js';
 import { createPluginRunOps } from '../../../src/server/safe-http-client.js';
@@ -27,8 +38,11 @@ const verifiedReport = sampleReport.replace(
   "c_check_parameter TYPE rsscr_name VALUE 'P_CHECK'",
 );
 
-function tool(name: string): PluginToolDefinition {
-  const found = createNovaSpauTools(DEFAULT_CONFIG).find((t) => t.name === name);
+/** The configuration after Basis verified the parameter (NOVA_SPAU_CHECK_PARAMETER=P_CHECK). */
+const VERIFIED_CONFIG: NovaSpauConfig = { ...DEFAULT_CONFIG, checkParameter: 'P_CHECK' };
+
+function tool(name: string, config: NovaSpauConfig = VERIFIED_CONFIG): PluginToolDefinition {
+  const found = createNovaSpauTools(config).find((t) => t.name === name);
   if (!found) throw new Error(`missing ${name}`);
   return found;
 }
@@ -66,7 +80,9 @@ function checkOutput(lines: string[], extra: Record<string, unknown> = {}): stri
 interface CtxOptions {
   packages?: Record<string, string | Error>;
   classSource?: string;
+  classSourceAfter?: string;
   reportSource?: string;
+  reportSourceAfter?: string;
   classRunOutput?: string;
   programRunOutput?: string;
 }
@@ -84,8 +100,11 @@ function mockCtx(o: CtxOptions = {}) {
     if (value === undefined) throw new Error(`unexpected package lookup ${url}`);
     return value;
   });
-  const getClass = vi.fn(async () => ({ source: o.classSource ?? sampleClass }));
-  const getProgram = vi.fn(async () => ({ source: o.reportSource ?? verifiedReport }));
+  // A second element simulates an object edited while it ran (re-read after the run).
+  const classSources = [o.classSource ?? sampleClass, o.classSourceAfter ?? o.classSource ?? sampleClass];
+  const reportSources = [o.reportSource ?? verifiedReport, o.reportSourceAfter ?? o.reportSource ?? verifiedReport];
+  const getClass = vi.fn(async () => ({ source: classSources.shift() ?? '' }));
+  const getProgram = vi.fn(async () => ({ source: reportSources.shift() ?? '' }));
   const ctx = createMockToolContext({
     client: { resolveObjectPackage, getClass, getProgram } as unknown as ToolContext['client'],
     classRunOutput: o.classRunOutput ?? worklistOutput([]),
@@ -121,6 +140,9 @@ describe('nova-spau: configuration', () => {
     ['NOVA_SPAU_CHECK_REPORT', 'RSUPG_AUTO_ADJ_SPAU'],
     ['NOVA_SPAU_CHECK_REPORT', 'SPAU_UI_START'],
     ['NOVA_SPAU_CHECK_REPORT', 'Z/../X'],
+    ['NOVA_SPAU_CHECK_PARAMETER', 'VERIFY_ME'],
+    ['NOVA_SPAU_CHECK_PARAMETER', 'P CHECK'],
+    ['NOVA_SPAU_CHECK_PARAMETER', '1ABC'],
   ])('refuses %s=%j at load time', (key, value) => {
     expect(() => readConfig({ [key]: value })).toThrow(/nova-spau/);
   });
@@ -201,7 +223,7 @@ describe('nova-spau: source screen', () => {
 
   it('accepts the shipped samples', () => {
     expect(() => screenSource(sampleClass, 'class', { contractMarker: WORKLIST_MARKER })).not.toThrow();
-    expect(() => screenCheckReport(verifiedReport, 'report')).not.toThrow();
+    expect(verifyCheckReport(verifiedReport, VERIFIED_CONFIG, 'report')).toBe('P_CHECK');
   });
 
   it.each([
@@ -219,6 +241,19 @@ describe('nova-spau: source screen', () => {
     ['dynamic call', "PERFORM x IN PROGRAM ('ZX')."],
     ['RFC destination', "CALL FUNCTION 'Z' DESTINATION 'NONE'."],
     ['transport change', "CALL FUNCTION 'TR_INSERT_REQUEST_WITH_TASKS'."],
+    // Review B2: indirection and execution paths.
+    ['PERFORM', 'PERFORM main_form(rsupg_auto_adj_spau).'],
+    ['INCLUDE', 'INCLUDE znova_evil.'],
+    ['kernel call', "CALL 'SYSTEM' ID 'COMMAND' FIELD lv."],
+    ['dynamic database change', 'UPDATE (lv_tab) SET x = y.'],
+    ['dynamic access', 'DATA(lo) = NEW (lv_class)( ).'],
+    ['dynamic access', "ASSIGN ('LT_SEL' && 'ECTION') TO <t>."],
+    ['EML', 'MODIFY ENTITIES OF zi_x ENTITY x UPDATE FIELDS ( a ) WITH lt.'],
+    ['short-form database change', 'MODIFY ztab.'],
+    ['COMMIT', "CALL FUNCTION 'DB_COMMIT'."],
+    ['COMMIT', 'COMMIT CONNECTION default.'],
+    ['AMDP', 'METHOD x BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.'],
+    ['the SAP adjustment report', "DATA(lv) = 'RSUPG_AUTO_ADJ_SPAU'."],
     ['template expression', "x = |{ zcl=>run( ) }{ cl_x=>y( ) }|. CALL FUNCTION 'SPAU_OBJECTS_ACTIVATION'."],
   ])('refuses a worklist class with %s', (label, statement) => {
     const source = sampleClass.replace('CLEAR rt_items.', `CLEAR rt_items.\n    ${statement}`);
@@ -233,29 +268,69 @@ describe('nova-spau: source screen', () => {
     ).toThrow(/contract marker/);
   });
 
+  it('fingerprints the shipped wrapper and ignores comments, blank lines, indentation and keyword case', () => {
+    expect(checkReportFacts(sampleReport).fingerprint).toBe(CANONICAL_CHECK_REPORT_FINGERPRINT);
+    const reformatted = verifiedReport
+      .split('\n')
+      .map((line) => (line.startsWith('"') ? line : `  ${line.replace(/\bTYPE\b/g, 'type')}`))
+      .join('\n\n');
+    expect(verifyCheckReport(`* note\n${reformatted}`, VERIFIED_CONFIG, 'report')).toBe('P_CHECK');
+  });
+
   it.each([
     ['another report', ["VALUE 'RSUPG_AUTO_ADJ_SPAU'", "VALUE 'RSUPG_AUTO_ADJ_SPAX'"]],
+    ['check value not X', ["LENGTH 1 VALUE 'X'.", "LENGTH 1 VALUE ' '."]],
+    ['check value lower-case x', ["LENGTH 1 VALUE 'X'.", "LENGTH 1 VALUE 'x'."]],
+    // Review B1: the old screen accepted these because it matched comments.
     [
-      'check value not X',
-      ["c_check_value     TYPE c LENGTH 1 VALUE 'X'", "c_check_value     TYPE c LENGTH 1 VALUE ' '"],
+      'check value not X behind a comment copy',
+      [
+        "  c_check_value     TYPE c LENGTH 1 VALUE 'X'.",
+        "  c_check_value     TYPE c LENGTH 1 VALUE ' '.\n* c_check_value TYPE c LENGTH 1 VALUE 'X'.",
+      ],
+    ],
+    [
+      'a dynamic second selection row',
+      [
+        '  SUBMIT (c_adjust_report)',
+        "  FIELD-SYMBOLS <t> TYPE STANDARD TABLE.\n  ASSIGN ('LT_SEL' && 'ECTION') TO <t>.\n  APPEND VALUE rsparams( selname = 'P_TEST' kind = 'P' low = ' ' ) TO <t>.\n  SUBMIT (c_adjust_report)",
+      ],
     ],
     ['a second selection row', ['low = c_check_value ) )', "low = c_check_value ) ( selname = 'P_ADJ' ) )"]],
-    [
-      'an extra selection use',
-      ['  SUBMIT (c_adjust_report)', "  APPEND VALUE #( selname = 'X' ) TO lt_selection.\n  SUBMIT (c_adjust_report)"],
-    ],
     ['a job', ['AND RETURN EXPORTING', 'VIA JOB lv_job NUMBER lv_count AND RETURN EXPORTING']],
-    [
-      'a second SUBMIT',
-      ["  CALL FUNCTION 'LIST_FROM_MEMORY'", "  SUBMIT zother AND RETURN.\n  CALL FUNCTION 'LIST_FROM_MEMORY'"],
-    ],
     [
       'a static parameter',
       ['WITH SELECTION-TABLE lt_selection', 'WITH p_test = space WITH SELECTION-TABLE lt_selection'],
     ],
+    ['an extra statement', ['  PERFORM main.', '  PERFORM main.\n  PERFORM x(rsupg_auto_adj_spau).']],
+    ['an INCLUDE', ['START-OF-SELECTION.', 'INCLUDE znova_evil.\nSTART-OF-SELECTION.']],
+    ['a removed refusal', ['  IF lv_own_package <> c_local_package.', '  IF 1 = 2.']],
+    ['a mismatching c_this_report', ["VALUE 'ZNOVA_SPAU_AUTO_ADJ_CHECK'", "VALUE 'ZOTHER'"]],
+    [
+      'a duplicated parameter slot',
+      [
+        '  c_check_value     TYPE c',
+        "  c_check_parameter TYPE rsscr_name VALUE 'P_CHECK',\n  c_check_value     TYPE c",
+      ],
+    ],
   ])('refuses a wrapper with %s', (_label, [from, to]) => {
     expect(verifiedReport).toContain(from);
-    expect(() => screenCheckReport(verifiedReport.replace(from, to), 'report')).toThrow(/report:/);
+    expect(() => verifyCheckReport(verifiedReport.replace(from, to), VERIFIED_CONFIG, 'report')).toThrow(/report:/);
+  });
+
+  it('refuses a wrapper whose filled-in values differ from the configuration', () => {
+    expect(() => verifyCheckReport(verifiedReport, { ...VERIFIED_CONFIG, checkParameter: 'P_TEST' }, 'r')).toThrow(
+      /not the verified NOVA_SPAU_CHECK_PARAMETER/,
+    );
+    expect(() => verifyCheckReport(verifiedReport, { ...VERIFIED_CONFIG, localPackage: '$ZOTHER' }, 'r')).toThrow(
+      /c_local_package/,
+    );
+    expect(() => verifyCheckReport(verifiedReport, { ...VERIFIED_CONFIG, checkReport: 'ZOTHER' }, 'r')).toThrow(
+      /REPORT name/,
+    );
+    expect(() => verifyCheckReport(sampleReport, { ...VERIFIED_CONFIG, checkParameter: 'VERIFY_ME' }, 'r')).toThrow(
+      /placeholder/,
+    );
   });
 });
 
@@ -269,7 +344,10 @@ describe('nova-spau: Custom_NovaSpauWorklist', () => {
     const { ctx, resolveObjectPackage, getClass } = mockCtx({ classRunOutput: worklistOutput(items, { total: 3 }) });
     const res = parse(await worklist().handler({ objectType: 'prog', limit: 1 }, ctx));
     expect(resolveObjectPackage).toHaveBeenCalledWith('/sap/bc/adt/oo/classes/zcl_nova_spau_worklist');
-    expect(getClass).toHaveBeenCalledWith('ZCL_NOVA_SPAU_WORKLIST');
+    expect(getClass).toHaveBeenCalledWith('ZCL_NOVA_SPAU_WORKLIST', 'main,definitions,implementations,macros', {
+      version: 'active',
+    });
+    expect(getClass).toHaveBeenCalledTimes(2); // screened before, compared after the run
     expect(ctx.classRunCalls).toEqual(['ZCL_NOVA_SPAU_WORKLIST']);
     expect(ctx.programRunCalls).toEqual([]);
     expect(ctx.httpCalls).toEqual([]);
@@ -310,6 +388,11 @@ describe('nova-spau: Custom_NovaSpauWorklist', () => {
     expect(ctx.classRunCalls).toEqual([]);
   });
 
+  it('refuses the result when the class changed while it ran', async () => {
+    const { ctx } = mockCtx({ classSourceAfter: `${sampleClass}\n` });
+    await expect(worklist().handler({}, ctx)).rejects.toThrow(/changed while it ran/);
+  });
+
   it('refuses before running when the source fails the screen', async () => {
     const { ctx } = mockCtx({ classSource: sampleClass.replace('CLEAR rt_items.', 'COMMIT WORK.') });
     await expect(worklist().handler({}, ctx)).rejects.toThrow(/source check refused.*COMMIT WORK/);
@@ -333,14 +416,16 @@ describe('nova-spau: Custom_NovaSpauAutoAdjustCheck', () => {
       '/sap/bc/adt/programs/programs/rsupg_auto_adj_spau',
       '/sap/bc/adt/programs/programs/znova_spau_auto_adj_check',
     ]);
-    expect(getProgram).toHaveBeenCalledWith('ZNOVA_SPAU_AUTO_ADJ_CHECK');
+    expect(getProgram).toHaveBeenCalledWith('ZNOVA_SPAU_AUTO_ADJ_CHECK', { version: 'active' });
+    expect(getProgram).toHaveBeenCalledTimes(2);
     expect(ctx.programRunCalls).toEqual(['ZNOVA_SPAU_AUTO_ADJ_CHECK']);
     expect(ctx.programRunCalls).not.toContain(SAP_AUTO_ADJUST_REPORT);
     expect(ctx.classRunCalls).toEqual([]);
     expect(res).toMatchObject({
       outcome: 'ok',
       mode: 'check',
-      adjusted: false,
+      checkModeConfirmedByWrapper: true,
+      checkParameter: 'P_CHECK',
       report: SAP_AUTO_ADJUST_REPORT,
       lines: ['Obsolete notes: 2', '0002267308  obsolete'],
     });
@@ -367,15 +452,45 @@ describe('nova-spau: Custom_NovaSpauAutoAdjustCheck', () => {
 
   it('refuses while the check parameter is the VERIFY_ME placeholder (the shipped sample)', async () => {
     const { ctx } = mockCtx({ reportSource: sampleReport });
-    await expect(check().handler({}, ctx)).rejects.toThrow(/not yet verified.*VERIFY_ME/);
+    await expect(check().handler({}, ctx)).rejects.toThrow(/placeholder VERIFY_ME; nothing was run/);
     expect(ctx.programRunCalls).toEqual([]);
+  });
+
+  it('refuses while NOVA_SPAU_CHECK_PARAMETER is not configured', async () => {
+    const { ctx, getProgram } = mockCtx();
+    await expect(tool('Custom_NovaSpauAutoAdjustCheck', DEFAULT_CONFIG).handler({}, ctx)).rejects.toThrow(
+      /NOVA_SPAU_CHECK_PARAMETER is not set/,
+    );
+    expect(getProgram).not.toHaveBeenCalled();
+    expect(ctx.programRunCalls).toEqual([]);
+  });
+
+  it('refuses the result when the wrapper changed while it ran', async () => {
+    const { ctx } = mockCtx({ reportSourceAfter: `${verifiedReport}\n  WRITE / 'x'.` });
+    await expect(check().handler({}, ctx)).rejects.toThrow(/changed while it ran/);
+  });
+
+  it('refuses the result when the reported check parameter differs', async () => {
+    const { ctx } = mockCtx({ programRunOutput: checkOutput(['x'], { checkParameter: 'P_OTHER' }) });
+    await expect(check().handler({}, ctx)).rejects.toThrow(/reports check parameter 'P_OTHER'/);
+  });
+
+  it('reports "no_list" as executed but not as evidence of an empty result', async () => {
+    const out = [
+      header({ operation: 'auto_adjust_check', outcome: 'no_list', report: SAP_AUTO_ADJUST_REPORT, checkMode: false }),
+      'NOVA-SPAU|E|0',
+    ].join('\n');
+    const { ctx } = mockCtx({ programRunOutput: out });
+    const res = parse(await check().handler({}, ctx));
+    expect(res).toMatchObject({ outcome: 'no_list', executed: true });
+    expect(String(res.warning)).toMatch(/NOT evidence/);
   });
 
   it('refuses before running when the wrapper is not local or fails the screen', async () => {
     const a = mockCtx({ packages: { '/sap/bc/adt/programs/programs/znova_spau_auto_adj_check': 'ZUPG' } });
     await expect(check().handler({}, a.ctx)).rejects.toBeInstanceOf(AdtSafetyError);
     const b = mockCtx({ reportSource: verifiedReport.replace("VALUE 'X'.", "VALUE ' '.") });
-    await expect(check().handler({}, b.ctx)).rejects.toThrow(/source check refused/);
+    await expect(check().handler({}, b.ctx)).rejects.toThrow(/differs from the canonical/);
     expect([...a.ctx.programRunCalls, ...b.ctx.programRunCalls]).toEqual([]);
   });
 

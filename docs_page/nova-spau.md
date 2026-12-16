@@ -30,7 +30,7 @@ WOLF procedure ──► Nova ARC-1 (ARC1_PLUGINS=…/nova-spau)
 | Tool | Arguments | Scope | What it does |
 |---|---|---|---|
 | `Custom_NovaSpauWorklist` | `limit` (≤ 1000), `offset`, `objectType` | `write` | Worklist items with counts by category and status. Read only. |
-| `Custom_NovaSpauAutoAdjustCheck` | none | `write` | The list of `RSUPG_AUTO_ADJ_SPAU` in check mode, or `not_available` when the report does not exist on the release. |
+| `Custom_NovaSpauAutoAdjustCheck` | none | `write` | The list of `RSUPG_AUTO_ADJ_SPAU` in check mode, `not_available` when the report does not exist on the release, or `no_list` when it ran but no list was captured (not evidence of an empty result). |
 
 `ARC-1` requires the `write` scope for any `ctx.run` execution, even though both objects only read.
 Both tools are on-premise only: they are not listed when ARC-1 knows it is connected to SAP BTP ABAP
@@ -45,19 +45,29 @@ arguments at all.
 
 1. reads the package of the Nova object through ADT and refuses unless it is the configured local
    `$` package;
-2. reads the object's active source and refuses it when it contains statements that do not belong in
-   a read-only or check-only object (SUBMIT other than the one fixed check form, `COMMIT WORK`,
-   database changes, background jobs, RFC destinations, dynamic calls, SPAU processor, decision or
-   activation APIs, note implementation or transport APIs). For the wrapper it also requires the
-   fixed report name, the check value `'X'` and the single selection row, and refuses while the check
-   parameter is still the placeholder `VERIFY_ME`.
+2. reads the object's **active** source (what ADT executes; for the class also its local
+   definitions, implementations and macros):
+    - the **wrapper report** must be the canonical sample: its code, with comments, blank lines,
+      indentation and keyword case set aside, must have the published fingerprint, with only three
+      values filled in — the report name, the local package (both equal to the configuration) and the
+      check parameter, which must equal `NOVA_SPAU_CHECK_PARAMETER`. While that setting is unset or
+      the source still holds the placeholder `VERIFY_ME`, the tool refuses and runs nothing;
+    - the **worklist class** is screened, because `collect( )` is written on the system: it is
+      refused when its code (comments and literals set aside) contains SUBMIT, PERFORM, INCLUDE,
+      COMMIT, database changes (also dynamic or short forms), EML, AMDP, kernel calls, background
+      jobs, RFC destinations, dynamic calls or access, SPAU processor, decision or activation APIs,
+      note implementation or transport APIs.
 
+After the run the extension reads the source again and refuses the result if it changed meanwhile.
 The output must carry `"service":"nova-spau","contractVersion":1`, the configured `servicePackage`,
 a header and an end record with the right record count; the check output must confirm
-`"checkMode":true`. Anything else is refused, and only the documented fields reach the model.
+`"checkMode":true` and report the configured check parameter. Anything else is refused, and only the
+documented fields reach the model. List lines are untrusted SAP text, at most 500 lines of 1,000
+characters.
 
-The source screen is a tripwire against an object edited after installation, not a proof that the
-code is harmless. The local package, SAP authorizations and Basis ownership are the boundary.
+The class screen is a tripwire, not a proof that the code is harmless: code the class calls (another
+Z class, a function module) is not read. The local package, SAP authorizations and Basis ownership
+are the boundary, and **the Nova instance must not be able to write ABAP** (next section).
 
 ## Enabling it in a Nova ARC-1 instance
 
@@ -71,10 +81,15 @@ use freely.
 | `SAP_ALLOW_WRITES` | `true` | Core treats ABAP execution as a mutation vector. |
 | `NOVA_SPAU_PACKAGE` | default `$ZNOVA` | Local package that must own both objects; must start with `$`. Change it together with the ABAP constants `c_local_package`. |
 | `NOVA_SPAU_WORKLIST_CLASS` | default `ZCL_NOVA_SPAU_WORKLIST` | Customer class (`Z`, `Y` or `/NS/`). Change it together with `c_this_class`. |
-| `NOVA_SPAU_CHECK_REPORT` | default `ZNOVA_SPAU_AUTO_ADJ_CHECK` | Customer report (`Z`, `Y` or `/NS/`). Change it together with `c_this_report`. |
+| `NOVA_SPAU_CHECK_REPORT` | default `ZNOVA_SPAU_AUTO_ADJ_CHECK` | Customer report (`Z`, `Y` or `/NS/`). Change it together with the `REPORT` statement and `c_this_report`. |
+| `NOVA_SPAU_CHECK_PARAMETER` | unset (check tool refuses) | The check-mode parameter of `RSUPG_AUTO_ADJ_SPAU` that Basis verified on this release; must equal `c_check_parameter` in the wrapper. |
+| `SAP_DENY_ACTIONS` | at least `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit` | **Required.** `SAP_ALLOW_WRITES=true` would otherwise let the model rewrite the Nova class and then run it. |
+| `SAP_ALLOWED_PACKAGES` | must not match `$ZNOVA` (keep the default `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package. |
 
 An invalid value stops server start. `SAP_ALLOW_PLUGIN_EXECUTE` also opens `ctx.run` for every other
-loaded extension with a `write`-scoped tool: load only the extensions you need in this instance.
+loaded extension with a `write`-scoped tool: load only the extensions you need in this instance. The
+extension cannot see the server configuration, so it cannot check the two write barriers itself:
+they are an operator obligation of this instance.
 
 **Emergency switch.** `SAP_DENY_ACTIONS=Custom_NovaSpauAutoAdjustCheck` refuses the check run;
 add `Custom_NovaSpauWorklist` to refuse the worklist too. Removing the path from `ARC1_PLUGINS`
@@ -91,14 +106,14 @@ ARC-1 never installs it.
 2. In the **development system only**, use (or create) the local package `$ZNOVA` (no transport
    layer, software component `LOCAL`). Never create it in quality or production systems, and never
    move its objects to a transportable package.
-3. Create the wrapper report `ZNOVA_SPAU_AUTO_ADJ_CHECK` from the sample. Replace `VERIFY_ME` in
-   `c_check_parameter` with the verified check-mode (test run) parameter of `RSUPG_AUTO_ADJ_SPAU` on
-   this release. Keep every other line of the fixed form: the extension refuses a wrapper that
-   changes the report name, the value `'X'`, the single selection row or the single `SUBMIT`.
+3. Create the wrapper report `ZNOVA_SPAU_AUTO_ADJ_CHECK` from the sample, **verbatim** (the
+   pretty printer is fine). Replace `VERIFY_ME` in `c_check_parameter` with the verified check-mode
+   (test run) parameter of `RSUPG_AUTO_ADJ_SPAU` on this release, and set the same name in
+   `NOVA_SPAU_CHECK_PARAMETER`. Any other code change makes the extension refuse the wrapper.
 4. Create the class `ZCL_NOVA_SPAU_WORKLIST` (with its test class include). Implement `collect( )`
    with the verified `SPAU_PUBLIC` reader, read only, and only then set `c_collector_verified` to
-   `abap_true`. Keep the forbidden statements out of the code (see above); the screen ignores
-   comments and literals, so they may mention them.
+   `abap_true`. Keep the forbidden statements out of the code (see above); the class screen ignores
+   comments and literals (except for forbidden SAP names such as function modules).
 5. Activate, run the ABAP Unit tests, and run ATC with the system's default variant.
 6. Give the users who call it (the per-user SAP identities of WOLF's procedures): ADT execution of
    classes and reports (`S_ADT_RES`, `S_DEVELOP` display/execute for `CLAS` and `PROG` in `$ZNOVA`),
@@ -123,6 +138,7 @@ the ECC release of the customer).
 | Whether the report needs a dialog or a background context, and what `SUBMIT … AND RETURN` from an ADT `programrun` does | ADT runs it without a GUI. |
 | Output: classic list (captured by `LIST_FROM_MEMORY` / `LIST_TO_ASCI`) or ALV / application log | Without a classic list the wrapper reports "no classic list captured". |
 | `RS_REPORTSELECTIONS_INFO` and the fields `NAME`/`KIND` of `RSEL_INFO` | Used to prove the parameter exists before SUBMIT. |
+| Whether the check parameter is a checkbox or a radio button (radio buttons also report `kind P`; setting one through SUBMIT has group semantics) | A radio-button group may need a different selection row; then the canonical wrapper changes in a reviewed fork change. |
 | `SPAU_PUBLIC` reader: classes and methods (`CL_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_SET_DETAILS` or others), read-only use, field mapping to the record | The class ships with a refusing placeholder. |
 | ADT `oo/classrun` and `programs/programrun` available (and `IF_OO_ADT_CLASSRUN` on ECC/7.50) | The extension's only execution paths. |
 | Console output format of `out->write( )` and list output of `programrun`: one record per line, no wrapping | The record parser needs whole lines. |

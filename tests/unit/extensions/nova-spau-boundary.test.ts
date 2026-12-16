@@ -35,7 +35,8 @@ describe('nova-spau boundary (ADR-0013)', () => {
     for (const file of files) {
       const specifiers = [...readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
       for (const spec of specifiers) {
-        const allowed = spec === 'zod' || spec.startsWith('./') || spec === '../../public/index.js';
+        const allowed =
+          spec === 'zod' || spec === 'node:crypto' || spec.startsWith('./') || spec === '../../public/index.js';
         expect(allowed, `${relative(SRC, file)} imports ${spec}`).toBe(true);
       }
     }
