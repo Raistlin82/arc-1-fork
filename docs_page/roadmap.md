@@ -961,7 +961,10 @@ wrapper.
 **Resume with.** A disposable test system after a support package with a non-empty SPAU worklist,
 where Basis installs the samples in `$ZNOVA`, fills in the verified values, runs both tools, and
 records every check in [the operator guide](nova-spau.md#live-checks-before-first-use); then fix the
-samples and the contract in the same change.
+samples and the contract in the same change. Hardening follow-ups from the independent review: check
+the wrapper's program attributes (executable, no logical database) through ADT metadata; refuse a
+class include that is absent instead of reading SAP's placeholder text; replace the class screen with
+an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
 <a id="feat-34"></a>
 ### FEAT-34 — Translation workflows beyond text symbols

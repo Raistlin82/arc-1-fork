@@ -295,9 +295,12 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
           `nova-spau: the wrapper reports '${header.report ?? ''}', not ${SAP_AUTO_ADJUST_REPORT}.`,
         );
       }
-      if (header.checkParameter !== undefined && header.checkParameter !== checkParameter) {
+      if (
+        (header.outcome === 'ok' || header.checkParameter !== undefined) &&
+        header.checkParameter !== checkParameter
+      ) {
         throw new AdtSafetyError(
-          `nova-spau: the wrapper reports check parameter '${header.checkParameter}', not ${checkParameter}; ` +
+          `nova-spau: the wrapper reports check parameter '${header.checkParameter ?? '(none)'}', not ${checkParameter}; ` +
             'result refused (ADR-0013).',
         );
       }

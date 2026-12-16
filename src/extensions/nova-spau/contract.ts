@@ -161,6 +161,9 @@ export function normalizeAbap(source: string, keepLiterals = false): string {
           continue;
         }
         if (embedded) {
+          if (ch === "'" || ch === '`' || ch === '|' || ch === '"' || ch === '{') {
+            throw new Error('unsupported string-template expression (literal, comment or nesting inside { })');
+          }
           if (ch === '}') {
             embedded = false;
             out += ' ';
@@ -186,6 +189,7 @@ export function normalizeAbap(source: string, keepLiterals = false): string {
         }
         out += ch;
       }
+      if (quote || embedded) throw new Error('a literal or string template is not closed on its line');
       return out;
     })
     .join(' ')
@@ -213,6 +217,12 @@ const FORBIDDEN_STATEMENTS: readonly [RegExp, string][] = [
   ],
   [/\bINSERT INTO [A-Z0-9_/]+ VALUES\b|\bINSERT [A-Z0-9_/]+ FROM\b/, 'database insert'],
   [/\bUPDATE [A-Z0-9_/]+ (?:SET|FROM)\b/, 'database update'],
+  [
+    /\b(?:INSERT|UPDATE|MODIFY|DELETE)(?: FROM| INTO)? [A-Z0-9_/]+ (?:USING CLIENT|CLIENT SPECIFIED|CONNECTION)\b/,
+    'database change',
+  ],
+  [/\bCONNECTION\b/, 'secondary database connection'],
+  [/\bCALL BADI\b|\bGET BADI\b/, 'BAdI call'],
   [/\bMODIFY [A-Z0-9_/]+ FROM\b/, 'database modify'],
   [/\bDELETE FROM\b|\bDELETE [A-Z0-9_/]+ FROM\b/, 'database delete'],
   [/\bVIA JOB\b/, 'background job'],
@@ -234,7 +244,7 @@ const FORBIDDEN_STATEMENTS: readonly [RegExp, string][] = [
 /** Names no Nova SPAU object may mention, even as a literal (matched with literal contents kept). */
 const FORBIDDEN_NAMES: readonly [RegExp, string][] = [
   [/\bCL_SQL_STATEMENT\b|\bCL_SQL_CONNECTION\b/, 'ADBC'],
-  [/\bDB_COMMIT\b|\bBAPI_TRANSACTION_COMMIT\b|\bCL_OS_TRANSACTION\b/, 'COMMIT'],
+  [/\bDB_COMMIT\b|\bBAPI_TRANSACTION_COMMIT\b|\bCL_OS_TRANSACTION\b|\bCL_OS_SYSTEM\b/, 'COMMIT'],
   [/\bRSUPG_AUTO_ADJ_SPAU\b/, 'the SAP adjustment report'],
   [/\bJOB_OPEN\b|\bJOB_CLOSE\b|\bJOB_SUBMIT\b|\bBP_JOB_/, 'background job'],
   [/\bSPAU_CORRECTION_INSERT\b|\bSPAU_OBJECTS_ACTIVATION\b|\bSPAU_PROPOSE_/, 'SPAU decision function'],
@@ -283,6 +293,9 @@ export function canonicalAbap(source: string): string {
           continue;
         }
         if (embedded) {
+          if (ch === "'" || ch === '`' || ch === '|' || ch === '"' || ch === '{') {
+            throw new Error('unsupported string-template expression (literal, comment or nesting inside { })');
+          }
           if (ch === '}') embedded = false;
           out += ch === '}' ? ch : ch.toUpperCase();
           continue;
@@ -298,6 +311,7 @@ export function canonicalAbap(source: string): string {
         if (ch === "'" || ch === '`' || ch === '|') quote = ch;
         out += quote ? ch : ch.toUpperCase();
       }
+      if (quote || embedded) throw new Error('a literal or string template is not closed on its line');
       return out;
     })
     .join(' ')

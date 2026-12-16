@@ -11,6 +11,7 @@ import {
 } from '../../../src/extensions/nova-spau/config.js';
 import {
   CONTRACT_VERSION,
+  canonicalAbap,
   checkReportFacts,
   MAX_CHECK_LINES,
   normalizeAbap,
@@ -254,12 +255,30 @@ describe('nova-spau: source screen', () => {
     ['COMMIT', 'COMMIT CONNECTION default.'],
     ['AMDP', 'METHOD x BY DATABASE PROCEDURE FOR HDB LANGUAGE SQLSCRIPT.'],
     ['the SAP adjustment report', "DATA(lv) = 'RSUPG_AUTO_ADJ_SPAU'."],
+    // Second review (SEGUITO 3): clauses between table and SET/FROM, OS commits, BAdIs.
+    ['database change', "UPDATE zt USING CLIENT '100' SET f = 1."],
+    ['database change', 'UPDATE zt CLIENT SPECIFIED SET f = 1.'],
+    ['database change', 'DELETE zt USING CLIENT @lv FROM TABLE @lt.'],
+    ['secondary database connection', 'UPDATE zt CONNECTION r3 SET f = 1.'],
+    ['COMMIT', 'cl_os_system=>get_transaction_manager( ).'],
+    ['BAdI call', 'CALL BADI lo_badi->run.'],
     ['template expression', "x = |{ zcl=>run( ) }{ cl_x=>y( ) }|. CALL FUNCTION 'SPAU_OBJECTS_ACTIVATION'."],
   ])('refuses a worklist class with %s', (label, statement) => {
     const source = sampleClass.replace('CLEAR rt_items.', `CLEAR rt_items.\n    ${statement}`);
     expect(() => screenSource(source, 'class', { contractMarker: WORKLIST_MARKER })).toThrow(
       new RegExp(label === 'template expression' ? 'SPAU decision function' : label),
     );
+  });
+
+  it('refuses string templates it cannot parse safely (second review, SEGUITO 1)', () => {
+    const smuggled = `DATA(x) = |{ '}|" ' }|. SUBMIT rsupg_auto_adj_spau AND RETURN.`;
+    expect(() => canonicalAbap(smuggled)).toThrow(/string-template expression/);
+    expect(() => normalizeAbap(smuggled)).toThrow(/string-template expression/);
+    expect(() => canonicalAbap('x = |a{ b\n}|.')).toThrow(/not closed on its line/);
+    const wrapper = verifiedReport.replace('  PERFORM main.', `  PERFORM main.\n  ${smuggled}`);
+    expect(() => verifyCheckReport(wrapper, VERIFIED_CONFIG, 'report')).toThrow(/report:/);
+    const cls = sampleClass.replace('CLEAR rt_items.', `CLEAR rt_items.\n    ${smuggled}`);
+    expect(() => screenSource(cls, 'class', { contractMarker: WORKLIST_MARKER })).toThrow(/string-template/);
   });
 
   it('refuses a class without the contract marker', () => {
@@ -468,6 +487,11 @@ describe('nova-spau: Custom_NovaSpauAutoAdjustCheck', () => {
   it('refuses the result when the wrapper changed while it ran', async () => {
     const { ctx } = mockCtx({ reportSourceAfter: `${verifiedReport}\n  WRITE / 'x'.` });
     await expect(check().handler({}, ctx)).rejects.toThrow(/changed while it ran/);
+  });
+
+  it('refuses an ok result that does not report its check parameter', async () => {
+    const { ctx } = mockCtx({ programRunOutput: checkOutput(['x'], { checkParameter: undefined }) });
+    await expect(check().handler({}, ctx)).rejects.toThrow(/reports check parameter '\(none\)'/);
   });
 
   it('refuses the result when the reported check parameter differs', async () => {

@@ -159,4 +159,5 @@ the ECC release of the customer).
 | Console output format of `out->write( )` and list output of `programrun`: one record per line, no wrapping | The record parser needs whole lines. |
 | `cl_abap_format=>e_json_string` available | JSON escaping of the records. |
 | Least-privilege authorizations for display-only SPAU use | The SAP-side backstop. |
+| Program attributes of the wrapper: executable report, no logical database (an LDB program would run unscreened) | The fingerprint covers the source only; an attribute check through ADT metadata is a follow-up (FEAT-104). |
 | On S/4HANA Cloud Private Edition, who may create the objects in `$ZNOVA` (SAP ECS) | Ownership. |
