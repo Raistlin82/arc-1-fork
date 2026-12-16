@@ -31,9 +31,11 @@ import {
 const JSON_HEADERS = { Accept: 'application/json' } as const;
 
 function requestHeaders(ctx: ToolContext): Record<string, string> {
-  // Correlates the service's application log with ARC-1's audit; restricted to a safe header value.
-  const requestId = ctx.requestId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
-  return requestId ? { ...JSON_HEADERS, 'X-Nova-Request-Id': requestId } : { ...JSON_HEADERS };
+  // Correlates the service's log with ARC-1's audit; restricted to a safe header value. Always sent:
+  // the service requires it (with Content-Type application/json) on POST as a CSRF barrier, because a
+  // browser cannot add a custom header to a cross-site "simple" request.
+  const requestId = ctx.requestId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64) || 'nova';
+  return { ...JSON_HEADERS, 'X-Nova-Request-Id': requestId };
 }
 
 /**
@@ -57,6 +59,23 @@ export async function verifyLocalServicePackage(ctx: ToolContext, config: NovaSa
         `not in the local package ${config.localPackage}; call refused (ADR-0012).`,
     );
   }
+}
+
+/** The service reports the package of its own handler class; it must be the configured local one. */
+function assertServicePackage(reported: string, config: NovaSapNotesConfig, operation: string): void {
+  if (reported.toUpperCase() !== config.localPackage) {
+    throw new AdtSafetyError(
+      `nova-sap-notes: the ${operation} answer comes from a service in package '${reported}', not in ` +
+        `${config.localPackage}; result refused (ADR-0012).`,
+    );
+  }
+}
+
+/** Cut at `max` UTF-16 units without splitting a surrogate pair. */
+function cutText(text: string, max: number): string {
+  const cut = text.slice(0, max);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 function jsonResult(payload: unknown) {
@@ -100,6 +119,7 @@ export function createNovaSapNotesTools(config: NovaSapNotesConfig): PluginToolD
         requestHeaders(ctx),
       );
       const parsed = parseServiceResponse(res.body, downloadResponseSchema, 'download');
+      assertServicePackage(parsed.servicePackage, config, 'download');
       const returned = parsed.results.map((r) => r.note);
       assertSubset(returned, notes, 'download');
       const unconfirmed = notes.filter((n) => !returned.includes(n));
@@ -135,6 +155,7 @@ export function createNovaSapNotesTools(config: NovaSapNotesConfig): PluginToolD
       await verifyLocalServicePackage(ctx, config);
       const res = await ctx.http.get(`${config.servicePath}/status?notes=${notes.join(',')}`, requestHeaders(ctx));
       const parsed = parseServiceResponse(res.body, statusResponseSchema, 'status');
+      assertServicePackage(parsed.servicePackage, config, 'status');
       assertSubset(
         parsed.notes.map((n) => n.note),
         notes,
@@ -157,6 +178,7 @@ export function createNovaSapNotesTools(config: NovaSapNotesConfig): PluginToolD
       await verifyLocalServicePackage(ctx, config);
       const res = await ctx.http.get(`${config.servicePath}/text?note=${note}`, requestHeaders(ctx));
       const parsed = parseServiceResponse(res.body, textResponseSchema, 'text');
+      assertServicePackage(parsed.servicePackage, config, 'text');
       if (parsed.note !== note) {
         throw new Error(`nova-sap-notes: the text answer is for note ${parsed.note}, not ${note}.`);
       }
@@ -168,7 +190,7 @@ export function createNovaSapNotesTools(config: NovaSapNotesConfig): PluginToolD
         language: parsed.language,
         title: parsed.title,
         format: parsed.format,
-        text: truncated ? parsed.text.slice(0, MAX_TEXT_CHARS) : parsed.text,
+        text: truncated ? cutText(parsed.text, MAX_TEXT_CHARS) : parsed.text,
         ...(truncated ? { truncated: true, totalChars: parsed.text.length } : {}),
       });
     },

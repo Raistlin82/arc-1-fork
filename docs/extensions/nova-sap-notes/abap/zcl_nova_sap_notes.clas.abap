@@ -76,6 +76,9 @@ CLASS zcl_nova_sap_notes DEFINITION PUBLIC FINAL CREATE PUBLIC.
       IMPORTING iv_list         TYPE string
       RETURNING VALUE(rt_notes) TYPE ty_notes.
 
+    "! Package of the handler class as recorded in TADIR (filled by check_environment).
+    DATA mv_service_package TYPE devclass READ-ONLY.
+
     "! Returns an empty string when the service may run here, else the refusal reason.
     METHODS check_environment RETURNING VALUE(rv_reason) TYPE string.
 
@@ -95,6 +98,9 @@ CLASS zcl_nova_sap_notes DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS schedule_one
       IMPORTING iv_note          TYPE ty_note
       RETURNING VALUE(rs_result) TYPE ty_download_result.
+    METHODS delete_job
+      IMPORTING iv_job_name  TYPE btcjob
+                iv_job_count TYPE btcjobcnt.
     METHODS read_jobs
       IMPORTING iv_note        TYPE ty_note
       RETURNING VALUE(rt_jobs) TYPE ty_jobs.
@@ -148,10 +154,18 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
       RETURN.
     ENDIF.
     " 2. The service code itself must sit in the local, never-transported package.
-    SELECT SINGLE devclass FROM tadir INTO @DATA(lv_package)
+    SELECT SINGLE devclass FROM tadir INTO @mv_service_package
       WHERE pgmid = 'R3TR' AND object = 'CLAS' AND obj_name = @c_handler_class.
-    IF sy-subrc <> 0 OR lv_package <> c_local_package.
+    IF sy-subrc <> 0 OR mv_service_package <> c_local_package.
       rv_reason = |service class is not in the local package { c_local_package }|.
+      RETURN.
+    ENDIF.
+    " 3. SAP authorization backstop: Open SQL SELECTs check no table authorization, so the caller must
+    "    be allowed to use SNOTE. VERIFY LIVE: the right object/values for "download, not implement"
+    "    on this release (S_TCODE SNOTE at least; S_CTS_ADMI/S_DEVELOP as SAP documents for SNOTE).
+    AUTHORITY-CHECK OBJECT 'S_TCODE' ID 'TCD' FIELD 'SNOTE'.
+    IF sy-subrc <> 0.
+      rv_reason = `no authorization for transaction SNOTE`.
       RETURN.
     ENDIF.
   ENDMETHOD.
@@ -175,9 +189,10 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
       rs_result-message = |report { c_download_report } not found|.
       RETURN.
     ENDIF.
-    " One job per note; never a second one while the first is still planned or running.
+    " One job per note; never a second one while the first is released, ready or running. Status 'P'
+    " (scheduled, not released) is not counted: a failed scheduling deletes its job below.
     DATA(lv_job_name) = CONV btcjob( |{ c_job_prefix }{ iv_note }| ).
-    SELECT COUNT(*) FROM tbtco WHERE jobname = @lv_job_name AND status IN ('P','S','Y','Z','R').
+    SELECT COUNT(*) FROM tbtco WHERE jobname = @lv_job_name AND status IN ('S','Y','Z','R').
     IF sy-dbcnt > 0.
       rs_result-outcome = `refused`.
       rs_result-message = `a download job for this note is already planned or running`.
@@ -200,24 +215,43 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
     SUBMIT (c_download_report) WITH SELECTION-TABLE lt_params
       VIA JOB lv_job_name NUMBER lv_job_count AND RETURN.
     IF sy-subrc <> 0.
+      delete_job( iv_job_name = lv_job_name iv_job_count = lv_job_count ).
       rs_result-outcome = `failed`.
       rs_result-message = `SUBMIT VIA JOB failed`.
       RETURN.
     ENDIF.
 
+    DATA lv_released TYPE btcchar1.
     CALL FUNCTION 'JOB_CLOSE'
-      EXPORTING jobname   = lv_job_name
-                jobcount  = lv_job_count
-                strtimmed = abap_true
-      EXCEPTIONS OTHERS   = 1.
-    IF sy-subrc <> 0.
+      EXPORTING jobname          = lv_job_name
+                jobcount         = lv_job_count
+                strtimmed        = abap_true
+      IMPORTING job_was_released = lv_released
+      EXCEPTIONS OTHERS          = 1.
+    IF sy-subrc <> 0 OR lv_released IS INITIAL.
+      " Without S_BTCH_JOB RELE the job is closed but never released: do not leave it behind.
+      delete_job( iv_job_name = lv_job_name iv_job_count = lv_job_count ).
       rs_result-outcome = `failed`.
-      rs_result-message = `JOB_CLOSE failed`.
+      rs_result-message = COND #( WHEN sy-subrc <> 0 THEN `JOB_CLOSE failed`
+                                  ELSE `job not released (missing release authorization?)` ).
       RETURN.
     ENDIF.
     rs_result-outcome = `scheduled`.
     rs_result-job_name = lv_job_name.
     rs_result-job_count = lv_job_count.
+  ENDMETHOD.
+
+  METHOD delete_job.
+    " VERIFY LIVE: BP_JOB_DELETE parameters on this release.
+    CALL FUNCTION 'BP_JOB_DELETE'
+      EXPORTING jobname    = iv_job_name
+                jobcount   = iv_job_count
+                forcedmode = abap_true
+      EXCEPTIONS OTHERS    = 1.
+    IF sy-subrc <> 0.
+      " Nothing else to do: the duplicate check ignores 'P' jobs, so a leftover does not block a retry.
+      RETURN.
+    ENDIF.
   ENDMETHOD.
 
   METHOD read_jobs.
@@ -234,14 +268,16 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
 
   METHOD read_status.
     " VERIFY LIVE (SE11): the CWB* field names below (NUMM, VERSNO, LANGU, STEXT, PRSTATUS, NTSTATUS).
+    " LANGU is the 1-character SAP language key, not ISO.
     LOOP AT it_notes INTO DATA(lv_note).
       DATA(ls_status) = VALUE ty_status( note = lv_note jobs = read_jobs( lv_note ) ).
       SELECT versno FROM cwbnthead WHERE numm = @lv_note
         ORDER BY versno DESCENDING INTO TABLE @DATA(lt_versions) UP TO 1 ROWS.
       IF lt_versions IS NOT INITIAL.
         ls_status-downloaded = abap_true.
-        ls_status-version = lt_versions[ 1 ]-versno.
-        SELECT langu, stext FROM cwbntstxt WHERE numm = @lv_note AND versno = @lt_versions[ 1 ]-versno
+        DATA(lv_versno) = lt_versions[ 1 ]-versno.
+        ls_status-version = lv_versno.
+        SELECT langu, stext FROM cwbntstxt WHERE numm = @lv_note AND versno = @lv_versno
           INTO TABLE @DATA(lt_titles) UP TO 1 ROWS.
         IF lt_titles IS NOT INITIAL.
           ls_status-language = lt_titles[ 1 ]-langu.
@@ -268,7 +304,7 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
     " the short text and the long-text table). This is the only note-text reader the plan names.
     DATA ls_note TYPE bcwbn_note.
     rs_text-note = iv_note.
-    rs_text-format = `html`.
+    rs_text-format = `html`. " VERIFY LIVE: html or ITF/plain lines; set `text` if plain.
     ls_note-key-numm = iv_note.
     CALL FUNCTION 'SCWB_NOTE_READ'
       EXPORTING  iv_read_short_text = abap_true

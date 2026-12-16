@@ -31,16 +31,19 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
     TYPES: BEGIN OF ty_download_answer,
              service          TYPE string,
              contract_version TYPE i,
+             service_package  TYPE devclass,
              results          TYPE zcl_nova_sap_notes=>ty_download_results,
            END OF ty_download_answer,
            BEGIN OF ty_status_answer,
              service          TYPE string,
              contract_version TYPE i,
+             service_package  TYPE devclass,
              notes            TYPE zcl_nova_sap_notes=>ty_statuses,
            END OF ty_status_answer,
            BEGIN OF ty_text_answer,
              service          TYPE string,
-             contract_version TYPE i.
+             contract_version TYPE i,
+             service_package  TYPE devclass.
              INCLUDE TYPE zcl_nova_sap_notes=>ty_text.
     TYPES: END OF ty_text_answer.
     DATA ls_text_answer TYPE ty_text_answer.
@@ -49,7 +52,7 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
     DATA(lo_logic) = NEW zcl_nova_sap_notes( ).
     DATA(lv_reason) = lo_logic->check_environment( ).
     IF lv_reason IS NOT INITIAL.
-      refuse( io_server = server iv_status = 403 iv_reason = lv_reason ).
+      refuse( io_server = server iv_status = 409 iv_reason = lv_reason ).
       RETURN.
     ENDIF.
 
@@ -58,6 +61,14 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
 
     CASE |{ lv_method } { lv_path }|.
       WHEN `POST /download`.
+        " CSRF barrier: a cross-site browser "simple" request can carry neither this content type nor
+        " a custom header. The extension always sends both.
+        IF to_lower( server->request->get_header_field( 'content-type' ) ) NS `application/json`
+            OR server->request->get_header_field( 'x-nova-request-id' ) IS INITIAL.
+          refuse( io_server = server iv_status = 415
+                  iv_reason = `expected Content-Type application/json and X-Nova-Request-Id` ).
+          RETURN.
+        ENDIF.
         DATA(lt_notes) = zcl_nova_sap_notes=>parse_download_request( server->request->get_cdata( ) ).
         IF lt_notes IS INITIAL.
           refuse( io_server = server iv_status = 400
@@ -65,6 +76,7 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
           RETURN.
         ENDIF.
         DATA(ls_download) = VALUE ty_download_answer( service = c_service contract_version = c_contract_version
+                                                      service_package = lo_logic->mv_service_package
                                                       results = lo_logic->schedule_downloads( lt_notes ) ).
         reply( io_server = server iv_status = 200 ir_data = REF #( ls_download ) ).
 
@@ -75,6 +87,7 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
           RETURN.
         ENDIF.
         DATA(ls_status) = VALUE ty_status_answer( service = c_service contract_version = c_contract_version
+                                                  service_package = lo_logic->mv_service_package
                                                   notes = lo_logic->read_status( lt_notes ) ).
         reply( io_server = server iv_status = 200 ir_data = REF #( ls_status ) ).
 
@@ -92,6 +105,7 @@ CLASS zcl_nova_sap_notes_http IMPLEMENTATION.
         MOVE-CORRESPONDING ls_text TO ls_text_answer.
         ls_text_answer-service = c_service.
         ls_text_answer-contract_version = c_contract_version.
+        ls_text_answer-service_package = lo_logic->mv_service_package.
         reply( io_server = server iv_status = 200 ir_data = REF #( ls_text_answer ) ).
 
       WHEN OTHERS.

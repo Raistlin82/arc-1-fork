@@ -26,14 +26,15 @@ WOLF procedure ──► Nova ARC-1 (ARC1_PLUGINS=…/nova-sap-notes) ──► 
 | `Custom_NovaSapNotesStatus` | `GET <service>/status?notes=…` | `data` | Downloaded version, title, processing and implementation status (`CWBNTHEAD`, `CWBNTSTXT`, `CWBNTCUST`, `CWBPRSTATT`), counts from `CWBNTVALID` and `CWBCIOBJ`, and the download jobs. |
 | `Custom_NovaSapNotesText` | `GET <service>/text?note=…` | `data` | The text of one downloaded note, cut at 100,000 characters. |
 
-All three tools are on-premise only and are hidden on SAP BTP ABAP Environment and S/4HANA Cloud
-Public Edition, where SNOTE does not apply.
+All three tools are on-premise only: they are not listed when ARC-1 knows it is connected to SAP BTP
+ABAP Environment or S/4HANA Cloud Public Edition, where SNOTE does not apply.
 
 Before every call the extension reads the package of the service's handler class through ADT and
 refuses the call unless it is the configured local `$` package. A missing class, a transportable
 package or an unreadable answer stops the call before the service is reached. Every answer must
-carry `"service":"nova-sap-notes","contractVersion":1`; anything else is refused, and only the
-documented fields reach the model.
+carry `"service":"nova-sap-notes","contractVersion":1` and a `servicePackage` equal to the configured
+package; anything else is refused, and only the documented fields reach the model. The extension
+cannot prove that the ICF path routes to that class: Basis owns that binding.
 
 ## Enabling it in a Nova ARC-1 instance
 
@@ -45,16 +46,16 @@ use freely.
 | `ARC1_PLUGINS` | `/home/vcap/app/dist/extensions/nova-sap-notes/index.js` (buildpack) or the absolute path of `dist/extensions/nova-sap-notes/index.js` | Loads the extension; without it nothing here is reachable. |
 | `SAP_ALLOW_WRITES` | `true` | Server write ceiling; the download is a mutation. |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` | `true` | Allows a plugin `POST` to a non-ADT (ICF) path. |
-| `NOVA_SAP_NOTES_SERVICE_PATH` | default `/sap/bc/http/sap/znova_sap_notes` | ICF path of the HTTP node; never under `/sap/bc/adt/`. |
-| `NOVA_SAP_NOTES_PACKAGE` | default `$ZNOVA` | Local package that must own the handler class; must start with `$`. |
-| `NOVA_SAP_NOTES_HANDLER_CLASS` | default `ZCL_NOVA_SAP_NOTES_HTTP` | Class whose package is checked. |
+| `NOVA_SAP_NOTES_SERVICE_PATH` | default `/sap/bc/znova_sap_notes` | ICF path of the HTTP node; never under `/sap/bc/adt/`. |
+| `NOVA_SAP_NOTES_PACKAGE` | default `$ZNOVA` | Local package that must own the handler class; must start with `$`. Change it together with the ABAP constant `c_local_package`. |
+| `NOVA_SAP_NOTES_HANDLER_CLASS` | default `ZCL_NOVA_SAP_NOTES_HTTP` | Class whose package is checked. Change it together with the ABAP constant `c_handler_class`. |
 | `NOVA_SAP_NOTES_MAX_PER_CALL` | default `20` | Notes per call; can be lowered, never raised above 20. |
 
 An invalid value stops server start. The user needs the `write` scope for the download and the
 `data` scope for status and text, plus the SAP authorizations below.
 
 **Emergency switch.** `SAP_DENY_ACTIONS=Custom_NovaSapNotesDownload` refuses the download and keeps
-the reads; removing the path from `ARC1_PLUGINS` unloads everything. Both need a restart (on CF,
+the reads. Over stdio no scopes apply. Removing the path from `ARC1_PLUGINS` unloads everything. Both need a restart (on CF,
 `cf restart` after `cf set-env`, or the next deploy).
 
 **Limits of the core gates.** `SAP_ALLOWED_PACKAGES` does not apply to ICF paths; the `$`-package
@@ -77,14 +78,17 @@ ARC-1 never installs it.
    particular set `c_note_parameter` to the real selection parameter of the download report.
    Until then the service refuses every download.
 4. Activate, run the ABAP Unit tests, and run ATC with the system's default variant.
-5. Create the HTTP node: on S/4HANA and ECC in SICF, a service node (for example
-   `/sap/bc/http/sap/znova_sap_notes` or a customer path under `/sap/bc/`) with handler
+5. Create the HTTP node in SICF (S/4HANA and ECC), a service node such as `/sap/bc/znova_sap_notes`
+   (any customer path; set `NOVA_SAP_NOTES_SERVICE_PATH` to it) with handler
    `ZCL_NOVA_SAP_NOTES_HTTP`, logon through the normal SAP logon procedure (no stored user), and
    `S_ICF` authorization on the node.
 6. Give the users who call it (the per-user SAP identities of WOLF's procedures): `S_ICF` for the
-   node, the SNOTE authorization to **download** notes (not to implement them), background job
-   authorization to schedule their own jobs, and table read for `CWBNT*`, `CWBCIOBJ`,
-   `CWBPRSTATT` and `TBTCO` as the service reads them in their name.
+   node; `S_TCODE` `SNOTE` (the service checks it) and the SNOTE authorization to **download** notes,
+   not to implement them; `S_BTCH_JOB` to schedule **and release** their own jobs (without release
+   the service deletes the job and reports `failed`); and ADT read of the handler class
+   (`S_ADT_RES`, `S_DEVELOP` display for `CLAS` in `$ZNOVA`), which the extension needs for its
+   package check. The service's `SELECT`s on `CWBNT*`, `CWBCIOBJ`, `CWBPRSTATT` and `TBTCO` check no
+   table authorization: the `S_ICF` and `SNOTE` checks are the gates for the reads.
 7. Make sure the client role of the development client is the one the service accepts
    (`T000-CCCATEGORY` = `C`); the service refuses other clients.
 8. Set the extension settings above and restart the Nova ARC-1 instance.
@@ -106,5 +110,8 @@ None of these points has been verified on a SAP system. Record the result for ea
 | Interface of `SCWB_NOTE_READ` and type `BCWBN_NOTE` (key, short text, long-text table, HTML or plain text) | The text answer depends on it. |
 | `/UI2/CL_JSON` is available | JSON serialization. |
 | Client role check (`T000-CCCATEGORY`) matches how the customer marks the development client | Avoid refusing the right client or accepting a wrong one. |
-| Authorizations for download-only (no implementation) | Least privilege. |
+| Authorizations for download-only (no implementation), and whether `S_TCODE SNOTE` is the right check | Least privilege; the service's only explicit check. |
+| `JOB_CLOSE` `job_was_released` and `BP_JOB_DELETE` behave as the sample assumes | Failed scheduling must not leave jobs behind. |
+| Default ICF path and node creation (`IF_HTTP_EXTENSION` handler in SICF) | The path is configurable; confirm the customer's naming. |
+| Note language key is the 1-character SAP key (`E`), text format (HTML or ITF lines) | Shape of the status and text answers. |
 | On S/4HANA Cloud Private Edition, who may configure SNOTE and HTTP nodes (SAP ECS) | Ownership. |

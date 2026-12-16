@@ -17,7 +17,7 @@ import { createMockToolContext } from '../../../src/public/testing.js';
 import { createSafeHttpClient } from '../../../src/server/safe-http-client.js';
 
 const SERVICE = DEFAULT_CONFIG.servicePath;
-const env = { service: SERVICE_ID, contractVersion: CONTRACT_VERSION };
+const env = { service: SERVICE_ID, contractVersion: CONTRACT_VERSION, servicePackage: '$ZNOVA' };
 
 function tool(name: string, config = DEFAULT_CONFIG): PluginToolDefinition {
   const found = createNovaSapNotesTools(config).find((t) => t.name === name);
@@ -89,6 +89,7 @@ describe('nova-sap-notes: configuration', () => {
 
   it.each([
     ['NOVA_SAP_NOTES_SERVICE_PATH', '/sap/bc/adt/oo/classrun/zx'],
+    ['NOVA_SAP_NOTES_SERVICE_PATH', '/sap/bc/ADT'],
     ['NOVA_SAP_NOTES_SERVICE_PATH', '/sap/bc/../adt/x'],
     ['NOVA_SAP_NOTES_SERVICE_PATH', 'https://evil.example/sap/x'],
     ['NOVA_SAP_NOTES_SERVICE_PATH', '/sap/x?y=1'],
@@ -174,6 +175,13 @@ describe('nova-sap-notes: download', () => {
     await expect(download().handler({ notes: ['1'] }, ctx)).rejects.toThrow(error);
   });
 
+  it('refuses an answer from a service that reports another package', async () => {
+    const { ctx } = mockCtx({
+      [`${SERVICE}/download`]: { ...env, servicePackage: 'ZTRANSPORTABLE', results: [] },
+    });
+    await expect(download().handler({ notes: ['1'] }, ctx)).rejects.toThrow(/package 'ZTRANSPORTABLE'/);
+  });
+
   it('refuses an oversized answer before parsing', async () => {
     const { ctx } = mockCtx({ [`${SERVICE}/download`]: 'x'.repeat(MAX_RESPONSE_BYTES + 1) });
     await expect(download().handler({ notes: ['1'] }, ctx)).rejects.toThrow(/exceeds/);
@@ -242,6 +250,13 @@ describe('nova-sap-notes: download through the real ctx.http gates', () => {
     expect([path, body, contentType]).toEqual([`${SERVICE}/download`, '{"notes":["0000000001"]}', 'application/json']);
     expect(headers).toEqual({ Accept: 'application/json', 'X-Nova-Request-Id': 'test-request' });
   });
+
+  it('always sends the correlation header the service requires on POST (CSRF barrier)', async () => {
+    const { ctx, post } = gatedCtx(unrestrictedSafetyConfig(), true);
+    await download().handler({ notes: ['1'] }, { ...ctx, requestId: '\r\n' });
+    const headers = (post.mock.calls[0] as unknown as [string, string, string, Record<string, string>])[3];
+    expect(headers['X-Nova-Request-Id']).toBe('nova');
+  });
 });
 
 describe('nova-sap-notes: status and text', () => {
@@ -284,6 +299,15 @@ describe('nova-sap-notes: status and text', () => {
     expect((out.text as string).length).toBe(MAX_TEXT_CHARS);
     expect(out.truncated).toBe(true);
     expect(out.totalChars).toBe(MAX_TEXT_CHARS + 5);
+  });
+
+  it('does not split a surrogate pair at the cut', async () => {
+    const body = `${'a'.repeat(MAX_TEXT_CHARS - 1)}😀tail`;
+    const { ctx } = mockCtx({
+      [`${SERVICE}/text?note=0000000001`]: { ...env, note: '0000000001', format: 'text', text: body },
+    });
+    const out = parse(await text().handler({ note: '1' }, ctx));
+    expect(out.text).toBe('a'.repeat(MAX_TEXT_CHARS - 1));
   });
 
   it('refuses a text answer for another note', async () => {

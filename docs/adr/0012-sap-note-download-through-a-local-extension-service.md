@@ -29,7 +29,7 @@ and which an extension of this fork calls.
    report-run or job action. Core never imports the extension (guarded by
    `tests/unit/extensions/nova-sap-notes-boundary.test.ts`). The 12 built-in tools are untouched.
 2. **The extension `nova-sap-notes`** (FEAT-61 code plugin, source `src/extensions/nova-sap-notes/`)
-   ships in the fork's build but is inert until an operator lists
+   ships in the fork's build output (`dist/`, so also in an npm pack of the fork) but is inert until an operator lists
    `dist/extensions/nova-sap-notes/index.js` in `ARC1_PLUGINS`. It is meant for the Nova ARC-1
    instances that run WOLF's fixed procedures, not for the instances that agents use freely. It
    provides three on-premise tools:
@@ -44,8 +44,11 @@ and which an extension of this fork calls.
    HTTP node created once by Basis. Its source is published only as documentation
    (`docs/extensions/nova-sap-notes/abap/`); ARC-1 never creates, installs, generates or deletes it.
    It schedules one background job per note running `SCWN_NOTE_DOWNLOAD`, and nothing else.
-   It refuses any other request key, any non-digit note, more than 20 notes, and any client whose
-   role is not development/customizing.
+   It refuses any other request key, any non-digit note, more than 20 notes, a POST without
+   `Content-Type: application/json` and `X-Nova-Request-Id` (CSRF barrier), a caller without SNOTE
+   authorization, and any client whose role (`T000-CCCATEGORY`) is not customizing/development. This
+   is a client-role check, not a proof of the system's role: installing the service only in the
+   development system remains a Basis obligation.
 4. **Download only.** Neither the extension nor the service implements, deimplements, resets or
    deletes a note, and neither exposes a generic report, job, class or function-module dispatcher.
 
@@ -57,10 +60,10 @@ and which an extension of this fork calls.
 | `SAP_ALLOW_PLUGIN_RAW_WRITES=true` **and** `SAP_ALLOW_WRITES=true` | core `ctx.http.post` | download refused otherwise (default off) |
 | `write` scope (download) / `data` scope (status, text) | dispatcher | per-user scope check, audited |
 | `SAP_DENY_ACTIONS=Custom_NovaSapNotesDownload` | dispatcher | emergency switch: refuses the download, keeps the reads |
-| handler class in a `$` package (`NOVA_SAP_NOTES_PACKAGE`, default `$ZNOVA`) | extension, before every call | fail-closed: a missing class or a transportable package stops the call before the service is reached |
+| handler class in a `$` package (`NOVA_SAP_NOTES_PACKAGE`, default `$ZNOVA`) | extension, before every call (ADT read) and on every answer (`servicePackage`) | fail-closed: a missing class or a transportable package stops the call before the service is reached; an answer reporting another package is refused |
 | ≤ 20 notes (`NOVA_SAP_NOTES_MAX_PER_CALL` may only lower it), digits only | extension and service | refused before any SAP call |
 | ICF path only, never `/sap/bc/adt/` | extension config (load time) and core raw-write gate | server start refused for an invalid path |
-| SAP authorization of the calling user (PP) for the ICF node and the note download | SAP | final backstop |
+| SAP authorization of the calling user (PP): `S_ICF` on the node, SNOTE (`S_TCODE` checked by the service), `S_BTCH_JOB` release, ADT read of the handler class | SAP | final backstop; the service's `SELECT`s check no table authorization |
 | Development client role | service | refused in other clients |
 
 Every call is a plugin tool call, so ARC-1's audit records it (`tool_call_start`/end with the
@@ -72,11 +75,16 @@ outside this fork.
 SNOTE data (`CWBNT*`), not repository objects, and the ICF path carries no package, so core's
 allowlist cannot apply (as documented for all raw ICF writes). The extension's equivalent guard is
 the `$`-package check above: it only talks to a service whose code cannot leave the development
-system on a transport. The extension adds no object write.
+system on a transport. The extension adds no object write. What it cannot prove is that the
+configured ICF path really routes to that class: the node→handler binding is created and owned by
+Basis, and the `servicePackage` echo is the service's own statement, not an independent proof.
 
 **Data-preview flag.** Core's runtime gates for a plugin `GET` are the read ceiling and scope; the
 `SAP_ALLOW_DATA_PREVIEW` flag is not enforced on plugin GETs (FEAT-61 v1 limit). The read tools
-therefore declare `data` scope, and an operator who wants them off denies them by name.
+therefore declare `data` scope, and an operator who wants them off denies them by name. Over stdio
+no scopes apply, so a stdio instance with the extension loaded exposes the reads to its local user.
+`availableOn: 'onprem'` only removes the tools from the listing on systems known to be cloud; it is
+not a call-time gate.
 
 ## Why this respects ADR-0009
 

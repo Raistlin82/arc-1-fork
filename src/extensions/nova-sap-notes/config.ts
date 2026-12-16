@@ -8,9 +8,10 @@
 export const MAX_NOTES_PER_CALL = 20;
 
 export interface NovaSapNotesConfig {
-  /** ICF path of the Nova note service, e.g. `/sap/bc/http/sap/znova_sap_notes`. Never an ADT path. */
+  /** ICF path of the Nova note service, e.g. `/sap/bc/znova_sap_notes`. Never an ADT path. */
   readonly servicePath: string;
-  /** Local (non-transportable) package that must own the service's handler class, e.g. `$ZNOVA`. */
+  /** Local (non-transportable) package that must own the service's handler class, e.g. `$ZNOVA`.
+   *  Must match the ABAP constant `c_local_package` of the installed service. */
   readonly localPackage: string;
   /** Handler class of the service; its package is verified before every call. */
   readonly handlerClass: string;
@@ -19,7 +20,7 @@ export interface NovaSapNotesConfig {
 }
 
 export const DEFAULT_CONFIG: NovaSapNotesConfig = {
-  servicePath: '/sap/bc/http/sap/znova_sap_notes',
+  servicePath: '/sap/bc/znova_sap_notes',
   localPackage: '$ZNOVA',
   handlerClass: 'ZCL_NOVA_SAP_NOTES_HTTP',
   maxNotesPerCall: MAX_NOTES_PER_CALL,
@@ -42,7 +43,7 @@ function pick(env: Record<string, string | undefined>, key: string): string | un
  */
 export function readConfig(env: Record<string, string | undefined>): NovaSapNotesConfig {
   const servicePath = pick(env, 'NOVA_SAP_NOTES_SERVICE_PATH') ?? DEFAULT_CONFIG.servicePath;
-  if (!SERVICE_PATH.test(servicePath) || servicePath.toLowerCase().startsWith('/sap/bc/adt/')) {
+  if (!SERVICE_PATH.test(servicePath) || `${servicePath}/`.toLowerCase().startsWith('/sap/bc/adt/')) {
     throw new Error(
       `nova-sap-notes: NOVA_SAP_NOTES_SERVICE_PATH must be an ICF path under /sap/ (letters, digits, '_' segments, ` +
         `no ADT path); got '${servicePath}'.`,

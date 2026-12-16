@@ -8,7 +8,8 @@ import { z } from 'zod';
 
 export const SERVICE_ID = 'nova-sap-notes';
 export const CONTRACT_VERSION = 1;
-/** Largest service answer the extension parses (bytes of the JSON body). */
+/** Largest service answer the extension parses (bytes of the JSON body). The HTTP client has already
+ *  buffered the body at this point: this bounds parsing and what reaches the model, not memory. */
 export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 /** Largest note text returned to the model; longer texts are cut with an explicit marker. */
 export const MAX_TEXT_CHARS = 100_000;
@@ -37,7 +38,13 @@ export function normalizeNoteList(raw: readonly string[], max: number): string[]
   return notes;
 }
 
-const envelope = { service: z.literal(SERVICE_ID), contractVersion: z.literal(CONTRACT_VERSION) };
+// `servicePackage` is the package the service reports for its own handler class (TADIR); the
+// extension compares it with the configured local package, a second check beside the ADT lookup.
+const envelope = {
+  service: z.literal(SERVICE_ID),
+  contractVersion: z.literal(CONTRACT_VERSION),
+  servicePackage: z.string().max(30),
+};
 const shortText = z.string().max(2000);
 const note10 = z.string().regex(/^[0-9]{10}$/);
 
@@ -61,7 +68,6 @@ const jobSchema = z.object({
   jobName: z.string().max(32),
   jobCount: z.string().max(8),
   status: z.string().max(1).optional(),
-  statusText: shortText.optional(),
   startedAt: z.string().max(32).optional(),
 });
 
@@ -80,7 +86,6 @@ export const statusResponseSchema = z.object({
         processingStatus: z.string().max(10).optional(),
         processingStatusText: shortText.optional(),
         implementationStatus: z.string().max(10).optional(),
-        implementationStatusText: shortText.optional(),
         // CWBNTVALID / CWBCIOBJ (counts only: the content stays in SAP)
         validityRanges: z.number().int().min(0).optional(),
         correctionObjects: z.number().int().min(0).optional(),
