@@ -125,6 +125,21 @@ ARC-1 never installs it.
 the check parameter and the reader. **To remove it,** delete the two objects (or the package
 `$ZNOVA` if nothing else uses it).
 
+## What SAP documentation confirms (read 2026-12-16)
+
+Checked with the SAP Docs MCP server (SAP Help Portal, ABAP keyword documentation, SAP Community,
+and SAP's API release-state repository `SAP/abap-atc-cr-cv-s4hc`) on 16 December 2026:
+
+| Question | Result | Source |
+|---|---|---|
+| Does SAP document `RSUPG_AUTO_ADJ_SPAU`, its check-mode parameter or its availability per release? | **No.** No SAP Help, keyword-documentation or SAP Community hit. | `search` "RSUPG_AUTO_ADJ_SPAU …" (product `SAP_S4HANA_ON-PREMISE`); `sap_community_search` "RSUPG_AUTO_ADJ_SPAU" (0 posts) |
+| Is `RSUPG_AUTO_ADJ_SPAU` or `CL_SPAU_OBJECT_COLLECTOR` a released or classic API? | **Not listed** (`found: false`, private cloud); `sap_search_objects` "SPAU" returns 0 objects for on-premise and private cloud at level D. Treat both as unreleased internals. | `sap_get_object_details` PROG `RSUPG_AUTO_ADJ_SPAU`, CLAS `CL_SPAU_OBJECT_COLLECTOR` |
+| What SPAU itself does with obsolete notes | SPAU's *Prepare Notes* dialog can download the latest note versions and **reset** obsolete notes (both checkboxes selected by default): the kind of change Nova must never trigger. | SAP Help, S/4HANA 1709, "Execution from the Toolbar or Menu", loio `ca2c2c5f00e04eb88dea74b047de8bbb` |
+
+The only evidence of the `SPAU_PUBLIC` classes is the fork's live search on S/4HANA 2023
+(`docs/research/2026-05-08-spau-programmatic-access.md`). Nothing above replaces the live checks, and
+every unconfirmed point stays a refusing placeholder.
+
 ## Live checks before first use
 
 None of these points has been verified on a SAP system. Record the result for each release (and for
