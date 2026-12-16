@@ -1,6 +1,6 @@
 # ARC-1 Idea Roadmap
 
-**Last reviewed:** 2026-11-20
+**Last reviewed:** 2026-12-16
 
 This page is ARC-1's idea parking lot. It records worthwhile work that is **not implemented now** so
 it does not disappear, but it is not a delivery schedule and it does not answer "what should we do
@@ -103,6 +103,7 @@ sequence.
 | [FEAT-75](#feat-75) | Delete mutually-referencing objects as one set | P2 | S | Ready | Developer workflow |
 | [FEAT-76](#feat-76) | Parameterized extension service calls | P2 | M | Needs research | Integration |
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
+| [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -125,6 +126,8 @@ sequence.
 | [FEAT-88](#feat-88) | Application-log discovery and wider qualification | P3 | M | Needs research | Data access |
 | [FEAT-89](#feat-89) | Additional typed data-cluster use cases | P3 | M | Needs research | Data access |
 | [FEAT-95](#feat-95) | Retire the TABLE_CONTENTS sqlFilter | P3 | S | Needs research | Data access |
+| [FEAT-102](#feat-102) | Read SAP note text from `CWBNTDATA` without a service | P3 | M | Needs research | Data access |
+| [FEAT-103](#feat-103) | Simplification Item Catalog and SI-Check results read | P2 | M | Needs research | Data access |
 | [FEAT-90](#feat-90) | Historical transport scope beyond source | P2 | M | Needs research | Developer workflow |
 | [FEAT-100](#feat-100) | Clean Core integration-axis decision rule | P3 | S | Revisit on trigger | Clean Core skill |
 | [FEAT-36](#feat-36) | Type information | P3 | S | Blocked | Code intelligence |
@@ -923,6 +926,57 @@ access. Decide whether its data requires `read`, `data` or `sql` scope; define r
 auditing and safe retry behavior. A SAP-owner-reviewed service and authorized live tests must
 support the claim. Do not use a broad URL/prefix or wildcard FM exception to bypass the ceiling.
 [Investigation](https://github.com/arc-mcp/arc-1/blob/main/docs/research/2026-09-29-plugin-post-rfc.md).
+
+<a id="feat-101"></a>
+### FEAT-101 — Live qualification of the Nova SAP-note download
+
+- **Priority / effort / status:** P1 / M / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0012](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0012-sap-note-download-through-a-local-extension-service.md)
+and the `nova-sap-notes` extension with its ABAP service sample are covered by unit tests and an
+abaplint parse only. Unverified: the existence and selection parameter of `SCWN_NOTE_DOWNLOAD`, its
+behavior for already downloaded or obsolete notes, digitally signed note download (SAP Note 2836302)
+and the SAP connection, the `CWB*` field names, the `SCWB_NOTE_READ` interface and text format,
+`/UI2/CL_JSON`, the client-role check and download-only authorizations. Plugin GETs are not gated
+by `SAP_ALLOW_DATA_PREVIEW` (FEAT-61 v1), so the read tools rely on `data` scope and deny-by-name.
+
+**Resume with.** A disposable test system (A4H or the fork's 7.58/8.16 systems) where Basis
+installs the sample in `$ZNOVA`, downloads one small note, and records the results of every check in
+[the operator guide](nova-sap-notes.md#live-checks-before-first-use); then fix the sample and the
+contract in the same change.
+
+<a id="feat-102"></a>
+### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service
+
+- **Priority / effort / status:** P3 / M / Needs research
+- **Category:** Data access
+
+**Idea.** Decode the compressed note cluster `CWBNTDATA` in TypeScript, as `STXL` long texts are
+decoded today, so the text of a downloaded note is readable without the Nova service of FEAT-101.
+
+**Resume with.** Evidence that the cluster format is stable and decodable with bounded memory,
+captured as key/length/fingerprint probes (no SAP content stored), and a refusal for unknown
+formats. Until then the text needs the extension service.
+
+<a id="feat-103"></a>
+### FEAT-103 — Simplification Item Catalog and SI-Check results read
+
+- **Priority / effort / status:** P2 / M / Needs research
+- **Category:** Data access
+
+**Idea.** A bounded read (for example `SAPQuery action=simplification`, modes catalog, relevance,
+consistency) of the catalog that `/SDF/RC_START_CHECK` loads into the customer's system and of the
+SI-Check results, decoded in TypeScript with limits.
+
+**Why it needs research.** Where the catalog is stored is not documented. The strongest hint is the
+client-independent table `SRTM_DATAX` with fixed keys (`TRIGID`/`TRIGOFFSET` 999999999, `SUBID`
+100/200 catalog, 800 source, 700 relevance, 600 consistency, 500 exemptions) and a `RAWSTRING`
+payload (ZIP or asXML), taken from public copies of SAP's collector code. Neighboring rows hold
+unrelated data and must never be read.
+
+**Resume with.** Read-only probes (keys, lengths, first bytes, fingerprints; no SAP content stored)
+confirming the keys and format on a test system. A first step can report only presence and date.
 
 <a id="feat-22"></a>
 ### FEAT-22 — Safe gCTS mutation workflows
