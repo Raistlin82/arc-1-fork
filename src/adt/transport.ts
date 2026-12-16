@@ -1082,7 +1082,7 @@ export async function removeObjectFromTransport(
   pgmid: string,
   type: string,
   name: string,
-): Promise<{ taskId: string; object: TransportObject }> {
+): Promise<{ taskId: string; object: TransportObject; removedFrom: string[] }> {
   checkTransport(safety, transportId, 'RemoveTransportObject', true);
 
   const transport = await getTransport(http, safety, transportId);
@@ -1094,21 +1094,19 @@ export async function removeObjectFromTransport(
   const wantType = type.trim().toUpperCase();
   const wantName = name.trim().toUpperCase();
 
-  for (const task of transport.tasks) {
-    const match = task.objects.find(
-      (o) =>
-        o.pgmid.toUpperCase() === wantPgmid && o.type.toUpperCase() === wantType && o.name.toUpperCase() === wantName,
+  const same = (o: TransportObject) =>
+    o.pgmid.toUpperCase() === wantPgmid && o.type.toUpperCase() === wantType && o.name.toUpperCase() === wantName;
+  // Every task, then the request itself (a transport of copies, type T, has no tasks): removed wherever it is recorded.
+  const holders = [...transport.tasks, { id: transportId, objects: transport.requestObjects ?? [] }];
+  const found = holders.flatMap((h) => h.objects.filter(same).map((object) => ({ id: h.id, object })));
+  if (!found.length) {
+    throw new Error(
+      `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks and the request).`,
     );
-    if (match) {
-      checkTransport(safety, task.id, 'RemoveTransportObject', true);
-      await removeTransportObject(http, task.id, match);
-      return { taskId: task.id, object: match };
-    }
   }
-
-  throw new Error(
-    `Object ${wantPgmid} ${wantType} ${wantName} is not in transport ${transportId} (checked all tasks).`,
-  );
+  for (const f of found) checkTransport(safety, f.id, 'RemoveTransportObject', true);
+  for (const f of found) await removeTransportObject(http, f.id, f.object);
+  return { taskId: found[0].id, object: found[0].object, removedFrom: found.map((f) => f.id) };
 }
 
 /** Reassign a transport request to a new owner */
@@ -1418,10 +1416,10 @@ export function parseTransportList(xml: string, path: string): TransportRequest[
 
   return requests.map((req) => {
     const tasks: TransportTask[] = findDeepNodes(req, 'task').map((t) => {
-      // Objects are collected per <task>. The ADT transportorganizer XML nests <abap_object>
-      // under <task>, not directly under <request>, so request-level entries (rare, e.g. some
-      // non-workbench request shapes) are not represented here — which is why `removeLockedObjects`
-      // in deleteTransport iterates tasks. `tm:lock_status` is "X" when locked; absent on NW 7.5x.
+      // Objects are collected per <task>. Entries directly under <request> (e.g. a transport of
+      // copies, type T, which has no tasks) are read separately into `requestObjects`; note that
+      // `removeLockedObjects` in deleteTransport still iterates tasks only.
+      // `tm:lock_status` is "X" when locked; absent on NW 7.5x.
       const objects: TransportObject[] = findDeepNodes(t, 'abap_object').map((o) => ({
         pgmid: String(o['@_pgmid'] ?? ''),
         type: String(o['@_type'] ?? ''),
