@@ -1,0 +1,131 @@
+# Nova SPAU support (extension)
+
+The `nova-spau` extension lets Nova's upgrade procedures **read** the SPAU worklist and run SAP's
+automatic adjustment report `RSUPG_AUTO_ADJ_SPAU` in **check mode only**. It never adjusts, resets,
+activates or decides anything: SPDD, SPAU, SPAU_ENH, the reset in SE95, the SNOTE undo and every
+modification decision stay with a person. The decision and its limits are recorded in
+[ADR-0013](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0013-read-only-spau-support-through-extension-execution.md);
+the general extension rules are in [Extensions](extensions.md).
+
+!!! warning "Not yet verified on a SAP system"
+    The extension and its ABAP samples are covered by unit tests only. Both ABAP objects ship with
+    placeholders that refuse to read or run anything until Basis has completed the
+    [live checks](#live-checks-before-first-use) on a test system. Roadmap: [FEAT-104](roadmap.md#feat-104).
+
+## How it fits together
+
+```
+WOLF procedure ──► Nova ARC-1 (ARC1_PLUGINS=…/nova-spau)
+                     │
+                     ├─ Custom_NovaSpauWorklist ──► ctx.run.classRun ──► ZCL_NOVA_SPAU_WORKLIST ($ZNOVA)
+                     │                                                   └─ reads SPAU (SPAU_PUBLIC), prints records
+                     │
+                     └─ Custom_NovaSpauAutoAdjustCheck
+                          1. ADT read: does RSUPG_AUTO_ADJ_SPAU exist?  no → "not_available", nothing run
+                          2. ctx.run.programRun ──► ZNOVA_SPAU_AUTO_ADJ_CHECK ($ZNOVA)
+                                                    └─ SUBMIT RSUPG_AUTO_ADJ_SPAU WITH <check parameter> = 'X'
+                                                       AND RETURN EXPORTING LIST TO MEMORY, prints the list
+```
+
+| Tool | Arguments | Scope | What it does |
+|---|---|---|---|
+| `Custom_NovaSpauWorklist` | `limit` (≤ 1000), `offset`, `objectType` | `write` | Worklist items with counts by category and status. Read only. |
+| `Custom_NovaSpauAutoAdjustCheck` | none | `write` | The list of `RSUPG_AUTO_ADJ_SPAU` in check mode, or `not_available` when the report does not exist on the release. |
+
+`ARC-1` requires the `write` scope for any `ctx.run` execution, even though both objects only read.
+Both tools are on-premise only: they are not listed when ARC-1 knows it is connected to SAP BTP ABAP
+Environment or S/4HANA Cloud Public Edition.
+
+**Why a wrapper report.** `ctx.run.programRun` cannot pass selection parameters or a variant, so
+running `RSUPG_AUTO_ADJ_SPAU` directly would use its own defaults, which may adjust. The wrapper fixes
+the check-mode value in its source and passes only that one selection row. The check tool takes no
+arguments at all.
+
+**Before every run** the extension:
+
+1. reads the package of the Nova object through ADT and refuses unless it is the configured local
+   `$` package;
+2. reads the object's active source and refuses it when it contains statements that do not belong in
+   a read-only or check-only object (SUBMIT other than the one fixed check form, `COMMIT WORK`,
+   database changes, background jobs, RFC destinations, dynamic calls, SPAU processor, decision or
+   activation APIs, note implementation or transport APIs). For the wrapper it also requires the
+   fixed report name, the check value `'X'` and the single selection row, and refuses while the check
+   parameter is still the placeholder `VERIFY_ME`.
+
+The output must carry `"service":"nova-spau","contractVersion":1`, the configured `servicePackage`,
+a header and an end record with the right record count; the check output must confirm
+`"checkMode":true`. Anything else is refused, and only the documented fields reach the model.
+
+The source screen is a tripwire against an object edited after installation, not a proof that the
+code is harmless. The local package, SAP authorizations and Basis ownership are the boundary.
+
+## Enabling it in a Nova ARC-1 instance
+
+Load it only in the Nova ARC-1 instances that run WOLF's procedures, not in instances that agents
+use freely.
+
+| Setting | Value | Why |
+|---|---|---|
+| `ARC1_PLUGINS` | `/home/vcap/app/dist/extensions/nova-spau/index.js` (buildpack) or the absolute path of `dist/extensions/nova-spau/index.js` | Loads the extension; without it nothing here is reachable. |
+| `SAP_ALLOW_PLUGIN_EXECUTE` | `true` | Allows `ctx.run.classRun` / `ctx.run.programRun`. |
+| `SAP_ALLOW_WRITES` | `true` | Core treats ABAP execution as a mutation vector. |
+| `NOVA_SPAU_PACKAGE` | default `$ZNOVA` | Local package that must own both objects; must start with `$`. Change it together with the ABAP constants `c_local_package`. |
+| `NOVA_SPAU_WORKLIST_CLASS` | default `ZCL_NOVA_SPAU_WORKLIST` | Customer class (`Z`, `Y` or `/NS/`). Change it together with `c_this_class`. |
+| `NOVA_SPAU_CHECK_REPORT` | default `ZNOVA_SPAU_AUTO_ADJ_CHECK` | Customer report (`Z`, `Y` or `/NS/`). Change it together with `c_this_report`. |
+
+An invalid value stops server start. `SAP_ALLOW_PLUGIN_EXECUTE` also opens `ctx.run` for every other
+loaded extension with a `write`-scoped tool: load only the extensions you need in this instance.
+
+**Emergency switch.** `SAP_DENY_ACTIONS=Custom_NovaSpauAutoAdjustCheck` refuses the check run;
+add `Custom_NovaSpauWorklist` to refuse the worklist too. Removing the path from `ARC1_PLUGINS`
+unloads everything. Both need a restart (on CF, `cf restart` after `cf set-env`, or the next deploy).
+Over stdio no scopes apply. ARC-1's audit records every call with the plugin name, user and outcome.
+
+## Installing the ABAP objects (Basis, once per development system)
+
+The source is in
+[`docs/extensions/nova-spau/abap/`](https://github.com/Raistlin82/arc-1-fork/tree/main/docs/extensions/nova-spau/abap).
+ARC-1 never installs it.
+
+1. Complete the [live checks](#live-checks-before-first-use) on a test system first.
+2. In the **development system only**, use (or create) the local package `$ZNOVA` (no transport
+   layer, software component `LOCAL`). Never create it in quality or production systems, and never
+   move its objects to a transportable package.
+3. Create the wrapper report `ZNOVA_SPAU_AUTO_ADJ_CHECK` from the sample. Replace `VERIFY_ME` in
+   `c_check_parameter` with the verified check-mode (test run) parameter of `RSUPG_AUTO_ADJ_SPAU` on
+   this release. Keep every other line of the fixed form: the extension refuses a wrapper that
+   changes the report name, the value `'X'`, the single selection row or the single `SUBMIT`.
+4. Create the class `ZCL_NOVA_SPAU_WORKLIST` (with its test class include). Implement `collect( )`
+   with the verified `SPAU_PUBLIC` reader, read only, and only then set `c_collector_verified` to
+   `abap_true`. Keep the forbidden statements out of the code (see above); the screen ignores
+   comments and literals, so they may mention them.
+5. Activate, run the ABAP Unit tests, and run ATC with the system's default variant.
+6. Give the users who call it (the per-user SAP identities of WOLF's procedures): ADT execution of
+   classes and reports (`S_ADT_RES`, `S_DEVELOP` display/execute for `CLAS` and `PROG` in `$ZNOVA`),
+   ADT read of `RSUPG_AUTO_ADJ_SPAU`'s metadata, and the SPAU **display** authorizations the reader
+   and the check run need — never the authorizations to adjust or reset.
+7. Set the extension settings above and restart the Nova ARC-1 instance.
+
+**After every support package or upgrade** re-run the ABAP Unit tests and repeat the live checks for
+the check parameter and the reader. **To remove it,** delete the two objects (or the package
+`$ZNOVA` if nothing else uses it).
+
+## Live checks before first use
+
+None of these points has been verified on a SAP system. Record the result for each release (and for
+the ECC release of the customer).
+
+| Check | Why |
+|---|---|
+| `RSUPG_AUTO_ADJ_SPAU` exists (`TRDIR`, `SUBC = 1`) on the customer's release, incl. ECC | The plan names the report; its availability per release is unknown. |
+| Name of its check-mode (test run) parameter, and that it is a `PARAMETER` (`kind P`) | The sample holds the placeholder `VERIFY_ME` (the product note names `p_check`, unverified). |
+| With only that parameter = `'X'`, the report changes nothing (no SPAU status, no reset, no transport, no note change), also for the other parameters' defaults | The check-only boundary rests on SAP's semantics of that parameter. |
+| Whether the report needs a dialog or a background context, and what `SUBMIT … AND RETURN` from an ADT `programrun` does | ADT runs it without a GUI. |
+| Output: classic list (captured by `LIST_FROM_MEMORY` / `LIST_TO_ASCI`) or ALV / application log | Without a classic list the wrapper reports "no classic list captured". |
+| `RS_REPORTSELECTIONS_INFO` and the fields `NAME`/`KIND` of `RSEL_INFO` | Used to prove the parameter exists before SUBMIT. |
+| `SPAU_PUBLIC` reader: classes and methods (`CL_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_SET_DETAILS` or others), read-only use, field mapping to the record | The class ships with a refusing placeholder. |
+| ADT `oo/classrun` and `programs/programrun` available (and `IF_OO_ADT_CLASSRUN` on ECC/7.50) | The extension's only execution paths. |
+| Console output format of `out->write( )` and list output of `programrun`: one record per line, no wrapping | The record parser needs whole lines. |
+| `cl_abap_format=>e_json_string` available | JSON escaping of the records. |
+| Least-privilege authorizations for display-only SPAU use | The SAP-side backstop. |
+| On S/4HANA Cloud Private Edition, who may create the objects in `$ZNOVA` (SAP ECS) | Ownership. |

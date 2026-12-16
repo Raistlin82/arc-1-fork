@@ -311,6 +311,7 @@ and [its contract](docs/plans/xsuaa-target-authorization.md); [ADR-0011](docs/ad
 | CLI sub-command | `src/cli.ts`, `src/cli-args.ts` — never duplicate Zod validation; `handleToolCall` does it |
 | SAP version-quirk workaround | `src/adt/errors.ts` (`extractExceptionType` preferred); body-marker heuristics only with a release-scoped guard (ADR-0002) |
 | Activation batch ED064 recovery | `src/adt/devtools.ts` (`activateBatch`) — pure ED064 retried once as singles; mixed real errors must NOT retry |
+| Nova SPAU support extension (fork, ADR-0013) | `src/extensions/nova-spau/`, `docs/extensions/nova-spau/abap/` (documentation samples, never installed by ARC-1), `docs_page/nova-spau.md`, `tests/unit/extensions/nova-spau*.test.ts` — read/check only; never `programRun` SAP's report directly (no parameters); `$`-package + source screen before every `ctx.run` |
 | Plugin elicitation (`ctx.elicit`) / XSUAA / OIDC / DCR store | `src/server/plugin-loader.ts` (`buildMcpCapabilities` — only live elicitation path; core tools use the config safety ceiling, not interactive prompts) / `src/server/xsuaa.ts` / `src/server/http.ts` / DCR store + OAuth proxy in the `@arc-mcp/xsuaa-auth` dep (revocation = rotate `ARC1_DCR_SIGNING_SECRET` or rebind XSUAA; `KDF_LABEL` bump lives in the package) |
 | Scope enforcement / auth scopes | `src/authz/policy.ts` (`ACTION_POLICY`), `src/handlers/dispatch.ts`, `src/server/server.ts`, `xs-security.json` |
 | Auth combination rule | `src/server/config.ts` (`validateConfig`), `src/server/types.ts`, `docs_page/enterprise-auth.md` |

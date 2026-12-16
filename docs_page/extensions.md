@@ -11,6 +11,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **Worked sample:** [`arc-mcp/arc-1-extension-sample`](https://github.com/arc-mcp/arc-1-extension-sample) — ADT + OData reads, a manifest tool, gated class/report execution, an OData write, and a full LISA custom-ICF integration, **all live-verified against S/4HANA**.
 - **Guided setup:** the **`create-arc1-extension`** skill (`.claude/skills/create-arc1-extension/`) walks you through the decisions, scaffolds the plugin, and points out the security implications for your use case.
 - **Design:** `docs/research/2026-06-17-extension-framework-spec.md` (spec) + `extension-framework-deep-research.md` (rationale).
+- **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
 
 ---
 

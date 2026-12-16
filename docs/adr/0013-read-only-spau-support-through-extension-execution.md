@@ -1,0 +1,102 @@
+# ADR 0013 — Read-only SPAU support through extension class and report execution
+
+**Status:** Accepted for the fork, pending live qualification (2026-12-16)
+**Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
+[ADR-0012](0012-sap-note-download-through-a-local-extension-service.md) (sibling extension, same local-package model),
+[extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-spau.md),
+[SPAU research](../research/2026-05-08-spau-programmatic-access.md), roadmap [FEAT-104](../../docs_page/roadmap.md#feat-104)
+
+## Context
+
+Nova's release-upgrade procedures need to see the SPAU worklist and the proposals of SAP's automatic
+adjustment report `RSUPG_AUTO_ADJ_SPAU` (obsolete notes, objects that could return to standard). SAP
+offers no remote API for SPAU: no ADT resource, no OData service, no remote-enabled function module
+(research of 2026-05-08, live on S/4HANA 2023). Same-system ABAP can use the package interface
+`SPAU_PUBLIC`, whose classes and function modules are not released APIs.
+
+The product owner decided on 12 and 16 December 2026 (Nova backlog item 4.12): SPDD, SPAU, SPAU_ENH,
+the reset in SE95, the SNOTE undo and every modification decision stay with a person. Nova helps
+**read only** or in **check mode**: it reads the SPAU worklist through an ARC-1 extension, and runs
+`RSUPG_AUTO_ADJ_SPAU` only in check mode, only after verifying that the report exists on the
+release (also on ECC).
+
+ADR-0009 keeps class and report execution out of core ARC-1; extensions may use the gated
+`ctx.run.classRun` / `ctx.run.programRun`. `ctx.run.programRun` wraps ADT's `programrun` resource,
+which **cannot pass selection parameters or variants** (also noted in ADR-0012).
+
+## Decision
+
+1. **Core stays unchanged.** No built-in tool, handler, schema, fixture or gate changes. Core never
+   imports the extension (guarded by `tests/unit/extensions/nova-spau-boundary.test.ts`).
+2. **The extension `nova-spau`** (FEAT-61 code plugin, `src/extensions/nova-spau/`) ships in the
+   fork's build output and is inert until an operator lists `dist/extensions/nova-spau/index.js` in
+   `ARC1_PLUGINS`. It has two on-premise tools and no other entry point:
+   - `Custom_NovaSpauWorklist` — `ctx.run.classRun` of the customer console class
+     `ZCL_NOVA_SPAU_WORKLIST`, which prints the worklist (object, type, category, adjustment status,
+     note, transport, last change).
+   - `Custom_NovaSpauAutoAdjustCheck` — no arguments. It first reads the ADT metadata of
+     `RSUPG_AUTO_ADJ_SPAU`: a 404 answers `not_available` and runs nothing; any other failure
+     refuses. Then it runs, with `ctx.run.programRun`, the customer wrapper report
+     `ZNOVA_SPAU_AUTO_ADJ_CHECK`, which SUBMITs `RSUPG_AUTO_ADJ_SPAU` with **one** selection row, the
+     check-mode parameter = `'X'`, `AND RETURN EXPORTING LIST TO MEMORY`, and prints the list.
+3. **SAP's report is never run directly.** With `programRun` its own defaults would apply, which may
+   adjust. The check-mode value is fixed in the wrapper's source, not in a request.
+4. **Unverified SAP interfaces refuse.** The wrapper ships with the check-mode parameter name set to
+   the placeholder `VERIFY_ME`; the extension refuses before running while the active source holds
+   it, and the wrapper itself submits nothing. Before submitting, the wrapper checks that the report
+   exists and is executable (`TRDIR`) and that the verified name is a parameter of its selection
+   screen (SUBMIT silently ignores unknown names). The worklist reader ships as a refusing
+   placeholder (`c_collector_verified = abap_false`) because the `SPAU_PUBLIC` method signatures are
+   not verified.
+5. **The ABAP objects are customer code in the local package `$ZNOVA`** of the development system,
+   published only as documentation (`docs/extensions/nova-spau/abap/`). ARC-1 never creates,
+   installs, generates or deletes them.
+
+## Gates
+
+| Gate | Where | Effect |
+|---|---|---|
+| `ARC1_PLUGINS` lists the extension | server configuration | without it nothing of this ADR is reachable |
+| `SAP_ALLOW_PLUGIN_EXECUTE=true` **and** `SAP_ALLOW_WRITES=true` | core `ctx.run` | both tools refused otherwise (default off) |
+| `write` scope on both tools | dispatcher + core `ctx.run` | executing ABAP needs `write` in core, although the objects only read; audited |
+| `SAP_DENY_ACTIONS=Custom_NovaSpauAutoAdjustCheck` (and/or `Custom_NovaSpauWorklist`) | dispatcher | emergency switch by name |
+| object in the configured `$` package (`NOVA_SPAU_PACKAGE`, default `$ZNOVA`) | extension, before every run (ADT read) and on every output (`servicePackage`) | fail-closed: a missing object or a transportable package stops the call before any execution |
+| customer names only (`Z*`, `Y*`, `/NS/`) for the class and the wrapper | extension config (load time) | an SAP-delivered object can never be configured as the target |
+| source screen of the active class/wrapper | extension, before every run | refuses SUBMIT (except the one fixed check form), COMMIT WORK, database changes, jobs, RFC, dynamic calls, SPAU processor/decision/activation APIs, note implementation and transport APIs; the wrapper must keep the fixed report, `'X'` and the single selection row |
+| `RSUPG_AUTO_ADJ_SPAU` exists on the release | extension (ADT) and wrapper (`TRDIR`) | otherwise `not_available`, nothing run |
+| check mode confirmed in the output | extension | an `ok` output without `checkMode: true` is refused |
+| SAP authorization of the calling user (PP) | SAP | final backstop: ADT execute, `S_DEVELOP`, SPAU display authorizations |
+
+The source screen is a tripwire against an object edited after installation, not a proof: ABAP can
+hide intent (for example in a called Z class). The local package, SAP authorizations and Basis
+ownership remain the real boundary. Every call is audited by ARC-1 as a plugin tool call.
+
+## Why this respects ADR-0009
+
+- Execution happens only through the existing gated `ctx.run` surface of an explicitly configured
+  extension; no new privileged primitive, no RFC, no raw ADT write, no generic runner.
+- Core does not bundle, install, generate or invoke ABAP; the samples are documentation for Basis.
+- No core feature depends on the extension.
+
+## Consequences
+
+- WOLF can show a person the SPAU worklist and the check-mode proposals of `RSUPG_AUTO_ADJ_SPAU`;
+  the person decides and acts in SPAU, SPAU_ENH, SE95 and SNOTE.
+- Two more Nova-owned customer objects exist in `$ZNOVA`; Basis owns them and re-verifies them after
+  every support package or upgrade.
+- Live behavior is unproven. The open points (check-mode parameter name and semantics per release,
+  list output, `SPAU_PUBLIC` reader, availability of ADT classrun/programrun on ECC, authorizations)
+  are listed in the operator guide and FEAT-104 and must be verified on a test system before use.
+
+## Alternatives rejected
+
+- **`programRun` of `RSUPG_AUTO_ADJ_SPAU` directly:** no parameters, so its defaults would apply.
+- **A tool parameter for the check flag:** a request could then ask for an adjustment run.
+- **A variant of SAP's report:** `programRun` cannot select one, and a variant can be changed in SAP
+  without any trace in the wrapper's source.
+- **An ICF service like ADR-0012:** a second HTTP surface is not needed for a fixed, argument-free
+  read; `ctx.run` keeps the stricter execution gates.
+- **Any SPAU write (decision, reset, adjustment, activation):** excluded by the product owner.
+
+Changing these boundaries (adjustment runs, SPAU decisions, another system role, a generic runner)
+requires a new ADR and security review.
