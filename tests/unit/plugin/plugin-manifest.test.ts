@@ -30,8 +30,9 @@ function readYaml(rel: string): Record<string, any> {
   return parse(readFileSync(join(ROOT, rel), 'utf8')) as Record<string, any>;
 }
 
-// the fork runs itself, built from git by `prepare`: never the upstream npm package
-const FORK = 'github:Raistlin82/arc-1-fork';
+// the fork runs itself, built from git by `prepare`: never the upstream npm package, and never the moving tip of the
+// default branch: every client config pins one commit (supply chain), and the three configs pin the same one
+const FORK_PIN = /^github:Raistlin82\/arc-1-fork#[0-9a-f]{12}$/;
 
 function placeholder(name: string): string {
   return `\${${name}}`;
@@ -39,6 +40,7 @@ function placeholder(name: string): string {
 
 const agentPlugin = readJson('plugin.json');
 const portableMcp = readJson('mcp.json');
+const FORK: string = portableMcp.mcpServers?.['arc-1']?.args?.[1];
 const plugin = readJson('.claude-plugin/plugin.json');
 const cursorPlugin = readJson('.cursor-plugin/plugin.json');
 const marketplace = readJson('.claude-plugin/marketplace.json');
@@ -79,6 +81,13 @@ describe('Agent Plugins 1.0 portable package', () => {
       args: ['-y', FORK],
       cwd: placeholder('PLUGIN_DATA'),
     });
+  });
+
+  it('pins the fork to one commit, never the moving tip, the same in every client config', () => {
+    expect(FORK).toMatch(FORK_PIN);
+    const cursorMcp = readJson('.cursor-plugin/mcp.json');
+    expect(cursorMcp.mcpServers['arc-1'].args).toEqual(['-y', FORK]);
+    expect(plugin.mcpServers['arc-1'].args).toEqual(['-y', FORK]);
   });
 
   it('keeps credentials out of portable package data', () => {
