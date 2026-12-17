@@ -45,8 +45,9 @@ scaricava l'ultima versione di mbt a ogni build.
 - **I2 — la regola sul repository.** Decisione del PO (17/12): regola su GitHub + controllo CI. Il
   controllo CI è in `d93c806` (vedi tabella). La regola del repository e la protezione di `main` le
   attiva il PO: passi esatti nella sezione «Passi per il PO» qui sotto.
-- **S2 (proteggere `main`):** la attiva il PO (passo B sotto). **S6 (età di mbt 1.2.56):** decisione
-  del PO, non toccata.
+- **S2 (proteggere `main`):** la attiva il PO (passo B sotto). **S6 (età di mbt 1.2.56):** scelta
+  consapevole del PO (17/12): si tiene `mbt` 1.2.56, fissata esatta, anche se la versione è uscita da
+  pochi giorni (14/12/2026) e il repository non ha una regola di attesa per le versioni nuove.
 - **S4 — il pin resta un giro indietro** per costruzione; l'aggiornamento è manuale (procedura nella guida).
 - **S5 — aggiornamento delle installazioni esistenti** e avvio dal marketplace dentro un client vero: non
   provati in questo ambiente.
