@@ -3,13 +3,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
-import {
-  decideImportStatus,
-  type ImportStep,
-  matchesTpalogSystem,
-  matchTpalogRow,
-  parseImportTarget,
-} from '../../../src/adt/transport-imports.js';
+import { decideImportStatus, type ImportStep } from '../../../src/adt/transport-imports.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
 import { mockResponse } from '../../helpers/mock-fetch.js';
 import { AdtClient, mockFetch } from './setup-undici-mock.js';
