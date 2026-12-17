@@ -60,11 +60,11 @@ ORDER BY because 7.50/7.51 reject it):
 
 | Table | Columns | Filter | When |
 |---|---|---|---|
-| E070 | TRKORR, TRFUNCTION, TRSTATUS, TARSYSTEM, AS4USER, AS4DATE, AS4TIME | `TRFUNCTION IN (K,W)`, `TRSTATUS IN (R,N)`, `AS4DATE` window, `AS4USER`, `TRKORR IN ids` (chunks of 100) | always; ≤1,999 rows or refused |
+| E070 | TRKORR, TRFUNCTION, TRSTATUS, TARSYSTEM, AS4USER, AS4DATE, AS4TIME | `TRFUNCTION IN (K,W)`, `TRSTATUS IN (R,N)`, `AS4DATE` window, `AS4USER`; or only `TRKORR IN ids` (chunks of 25) | always; ≤1,999 rows or refused |
 | E070C | TRKORR, CLIENT, TARCLIENT | `TRKORR IN` | page (or all headers for a `SYS.CLIENT` target filter) |
 | E07T | TRKORR, LANGU, AS4TEXT | `TRKORR IN` | page |
-| E071 | TRKORR, AS4POS, PGMID, OBJECT, OBJ_NAME, OBJFUNC | `TRKORR IN` (chunks of 20) | page; `CORR` comment entries dropped |
-| E071K | TRKORR, AS4POS, PGMID, OBJECT, OBJNAME, MASTERTYPE, MASTERNAME, VIEWNAME, OBJFUNC, TABKEY | `TRKORR IN` (chunks of 20) | page; TABKEY returned verbatim |
+| E071 | TRKORR, AS4POS, PGMID, OBJECT, OBJ_NAME, OBJFUNC | `TRKORR IN` (chunks of 10, ≤1,000 rows) | page; `CORR` comment entries dropped |
+| E071K | TRKORR, AS4POS, PGMID, OBJECT, OBJNAME, MASTERTYPE, MASTERNAME, VIEWNAME, OBJFUNC, TABKEY | `TRKORR IN` (chunks of 10, ≤1,000 rows) | page; TABKEY returned verbatim |
 
 Tasks are excluded by `TRFUNCTION IN (K,W)` (tasks are S/R/Q/X). Released requests hold the merged
 task objects and keys, so the request number alone is enough. Exclusions, the time-of-day part of
@@ -72,7 +72,10 @@ the window and the target are applied client-side, then the set is sorted by rel
 and paged. Times stay SAP system time.
 
 Budget finding (unit-tested): 10,000 header rows exceed the default 2 MiB per-call data budget, so
-the header cap is 2,000 rows and detail reads are capped at 5,000 rows per chunk.
+the header cap is 2,000 rows; E071/E071K are read ten requests at a time and capped at 1,000 rows
+(~0.6 MiB of E071K XML), so a cut group is reported (`objectsComplete: false`) instead of exceeding
+the budget. An `ids` list is read from E070 without the other filters (chunks of 25), so each id is
+classified as `notFound`, `notReleased` or `filteredOut`, identically to the ADT source.
 
 ## Customizing request creation
 

@@ -17,6 +17,7 @@
  */
 
 import type { AdtClient } from './client.js';
+import { AdtApiError } from './errors.js';
 import type { AdtHttpClient } from './http.js';
 import { checkTransport, type SafetyConfig } from './safety.js';
 import { CTS_ACCEPT_TREE, getTransport, parseTransportList } from './transport.js';
@@ -102,9 +103,41 @@ export interface ReleasedListResult {
   /** False when the match set itself may be incomplete (see notes). */
   complete: boolean;
   notes: string[];
+  /** Requested ids that do not exist on the system. */
   notFound?: string[];
+  /** Requested ids that exist but are not released Workbench/Customizing requests. */
   notReleased?: string[];
+  /** Requested ids that are released K/W requests but excluded by the other filters. */
+  filteredOut?: string[];
   transports: ReleasedTransport[];
+}
+
+/** Classify requested ids against the released K/W candidates and the filtered match set. */
+function classifyRequestedIds(
+  ids: string[] | undefined,
+  candidates: ReleasedTransport[],
+  matched: Set<string>,
+  alreadyMissing: string[] = [],
+): { notFound: string[]; notReleased: string[]; filteredOut: string[] } {
+  const out = { notFound: [...alreadyMissing], notReleased: [] as string[], filteredOut: [] as string[] };
+  if (!ids) return out;
+  const byId = new Map(candidates.map((t) => [t.id, t]));
+  for (const id of ids) {
+    if (alreadyMissing.includes(id) || matched.has(id)) continue;
+    const t = byId.get(id);
+    if (!t) out.notFound.push(id);
+    else if (!RELEASED_STATUSES.has(t.status) || (t.type !== 'K' && t.type !== 'W')) out.notReleased.push(id);
+    else out.filteredOut.push(id);
+  }
+  return out;
+}
+
+function idLists(c: { notFound: string[]; notReleased: string[]; filteredOut: string[] }) {
+  return {
+    ...(c.notFound.length ? { notFound: c.notFound } : {}),
+    ...(c.notReleased.length ? { notReleased: c.notReleased } : {}),
+    ...(c.filteredOut.length ? { filteredOut: c.filteredOut } : {}),
+  };
 }
 
 /** Hard bounds. Header rows are small; object/key rows are read per page only. */
@@ -116,9 +149,12 @@ export const RELEASED_LIST_MAX_LIMIT = 100;
 // The whole call shares one data-preview response budget (ARC1_MAX_DATAPREVIEW_RESPONSE_BYTES,
 // default 2 MiB): 2,000 E070 header rows stay near 0.6 MiB, leaving room for the page details.
 const HEADER_ROW_CAP = 2_000;
-const DETAIL_ROW_CAP = 5_000;
-const ID_CHUNK = 100;
-const DETAIL_CHUNK = 20;
+// ~500-600 bytes per E071K row in data-preview XML: 1,000 rows ≈ 0.6 MiB; with the header scan and
+// E071 the worst case stays near 1.5 MiB, so a cut page is reported instead of exceeding the budget.
+const DETAIL_ROW_CAP = 1_000;
+// Small IN lists: freestyle SQL lines are wrapped at 255 characters (fitFreestyleSqlLines).
+const ID_CHUNK = 25;
+const DETAIL_CHUNK = 10;
 
 const TRKORR_PATTERN = /^[A-Z0-9]{3}K\d{6}$/;
 
@@ -204,7 +240,7 @@ export function filterSortPage(
   items: ReleasedTransport[],
   filters: ReleasedListFilters,
   page: ReleasedListPage,
-): { total: number; page: ReleasedTransport[]; nextOffset?: number; undated: number } {
+): { total: number; page: ReleasedTransport[]; nextOffset?: number; undated: number; matched: Set<string> } {
   const exclude = new Set(filters.excludeIds ?? []);
   const only = filters.ids ? new Set(filters.ids) : undefined;
   const owner = filters.owner?.trim().toUpperCase();
@@ -242,7 +278,13 @@ export function filterSortPage(
   });
   const slice = kept.slice(page.offset, page.offset + page.limit);
   const next = page.offset + slice.length;
-  return { total: kept.length, page: slice, ...(next < kept.length ? { nextOffset: next } : {}), undated };
+  return {
+    total: kept.length,
+    page: slice,
+    ...(next < kept.length ? { nextOffset: next } : {}),
+    undated,
+    matched: new Set(kept.map((t) => t.id)),
+  };
 }
 
 function chunks<T>(values: T[], size: number): T[][] {
@@ -296,7 +338,6 @@ export async function listReleasedTransportsFromAdt(
   checkTransport(safety, '', 'ListReleasedTransports', false);
   const notes = [RELEASED_NOTE, 'ADT source: Customizing table keys (E071K) and client data are not available.'];
   const notFound: string[] = [];
-  const notReleased: string[] = [];
   let requests: TransportRequest[];
 
   if (filters.ids) {
@@ -308,9 +349,14 @@ export async function listReleasedTransportsFromAdt(
     }
     requests = [];
     for (const id of filters.ids) {
-      const t = await getTransport(http, safety, id);
+      let t: TransportRequest | null;
+      try {
+        t = await getTransport(http, safety, id);
+      } catch (err) {
+        if (err instanceof AdtApiError && err.isNotFound) t = null;
+        else throw err;
+      }
       if (!t) notFound.push(id);
-      else if (!RELEASED_STATUSES.has(t.status)) notReleased.push(id);
       else requests.push(t);
     }
   } else {
@@ -330,7 +376,8 @@ export async function listReleasedTransportsFromAdt(
   }
 
   const items = requests.map(releasedFromAdtRequest);
-  const { total, page: shownPage, nextOffset, undated } = filterSortPage(items, filters, page);
+  const { total, page: shownPage, nextOffset, undated, matched } = filterSortPage(items, filters, page);
+  const requested = classifyRequestedIds(filters.ids, items, matched, notFound);
   let complete = true;
   if (undated > 0) {
     complete = false;
@@ -347,8 +394,7 @@ export async function listReleasedTransportsFromAdt(
     ...(nextOffset !== undefined ? { nextOffset } : {}),
     complete,
     notes,
-    ...(notFound.length ? { notFound } : {}),
-    ...(notReleased.length ? { notReleased } : {}),
+    ...idLists(requested),
     transports: shownPage,
   };
 }
@@ -358,6 +404,9 @@ export async function listReleasedTransportsFromAdt(
 type Row = Record<string, string>;
 
 function headerWhere(filters: ReleasedListFilters, ids?: string[]) {
+  // An explicit id list is read unfiltered, so each id can be classified (notFound / notReleased /
+  // filteredOut) the same way as the ADT source; the other filters then apply client-side.
+  if (ids) return [{ field: 'TRKORR', op: 'IN', value: ids.join(',') }];
   const where: Array<{ field: string; op: string; value: string }> = [
     { field: 'TRFUNCTION', op: 'IN', value: filters.requestTypes.join(',') },
     { field: 'TRSTATUS', op: 'IN', value: 'R,N' },
@@ -365,7 +414,6 @@ function headerWhere(filters: ReleasedListFilters, ids?: string[]) {
   if (filters.releasedFrom) where.push({ field: 'AS4DATE', op: '>=', value: filters.releasedFrom.date });
   if (filters.releasedTo) where.push({ field: 'AS4DATE', op: '<=', value: filters.releasedTo.date });
   if (filters.owner?.trim()) where.push({ field: 'AS4USER', op: '=', value: filters.owner.trim().toUpperCase() });
-  if (ids) where.push({ field: 'TRKORR', op: 'IN', value: ids.join(',') });
   return where;
 }
 
@@ -418,7 +466,8 @@ export async function listReleasedTransportsFromTables(
     await readClients(client, [...byId.keys()], byId);
   }
 
-  const { total, page: shownPage, nextOffset } = filterSortPage(items, filters, page);
+  const { total, page: shownPage, nextOffset, matched } = filterSortPage(items, filters, page);
+  const requested = classifyRequestedIds(filters.ids, items, matched);
   const pageIds = shownPage.map((t) => t.id);
   if (pageIds.length > 0) {
     if (!filters.target?.includes('.')) await readClients(client, pageIds, byId);
@@ -496,8 +545,6 @@ export async function listReleasedTransportsFromTables(
     }
   }
 
-  const missing = filters.ids?.filter((id) => !byId.has(id)) ?? [];
-  if (missing.length) notes.push('notFound lists requested ids that are not released K/W requests in E070.');
   return {
     source: 'tables',
     keysAvailable: true,
@@ -507,7 +554,7 @@ export async function listReleasedTransportsFromTables(
     ...(nextOffset !== undefined ? { nextOffset } : {}),
     complete: true,
     notes,
-    ...(missing.length ? { notFound: missing } : {}),
+    ...idLists(requested),
     transports: shownPage,
   };
 }

@@ -199,6 +199,32 @@ describe('SAPTransport released_list', () => {
       expect(json(result).total).toBe(0);
     });
 
+    it('reports an unknown id (HTTP 404) under notFound instead of failing the call', async () => {
+      mockFetch.mockImplementation((url: unknown) =>
+        Promise.resolve(
+          String(url).includes('A4HK999999')
+            ? mockResponse(404, 'Request A4HK999999 does not exist', {})
+            : mockResponse(200, releasedFixture, { 'x-csrf-token': 'T' }),
+        ),
+      );
+      const result = await handleToolCall(client(), DEFAULT_CONFIG, 'SAPTransport', {
+        action: 'released_list',
+        ids: ['A4HK906291', 'A4HK999999'],
+      });
+      expect(result.isError).toBeUndefined();
+      expect(json(result)).toMatchObject({ total: 1, notFound: ['A4HK999999'] });
+    });
+
+    it('reports a released id excluded by another filter under filteredOut', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, releasedFixture, { 'x-csrf-token': 'T' }));
+      const result = await handleToolCall(client(), DEFAULT_CONFIG, 'SAPTransport', {
+        action: 'released_list',
+        ids: ['A4HK906291'],
+        requestType: 'W',
+      });
+      expect(json(result)).toMatchObject({ total: 0, filteredOut: ['A4HK906291'] });
+    });
+
     it('lists a modifiable id under notReleased', async () => {
       const open = releasedFixture.replace(
         'tm:status="R" tm:status_text="Released" tm:target=""',
@@ -277,8 +303,83 @@ describe('SAPTransport released_list', () => {
         { action: 'released_list', source: 'tables' },
       );
       expect(result.isError).toBe(true);
-      expect(result.content[0]?.text).toContain('TABLE_QUERY');
+      expect(result.content[0]?.text).toContain('denied by server policy');
       expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it.each([['SAPTransport.released_list'], ['SAPTransport.released_list_tables'], ['SAPRead'], ['SAP.read']])(
+      'a deny of %s also denies the tables source at dispatch',
+      async (pattern) => {
+        const result = await handleToolCall(client(), { ...historyConfig, denyActions: [pattern] }, 'SAPTransport', {
+          action: 'released_list',
+          source: 'tables',
+        });
+        expect(result.isError).toBe(true);
+        expect(result.content[0]?.text).toContain('denied');
+        expect(mockFetch).not.toHaveBeenCalled();
+      },
+    );
+
+    it('fails closed on a case variant of source (data scope, then schema refusal)', async () => {
+      const result = await handleToolCall(
+        client(),
+        historyConfig,
+        'SAPTransport',
+        { action: 'released_list', source: 'TABLES' },
+        auth(['read']),
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain("'data' required");
+    });
+
+    it('enforces the data scope through the hyperfocused SAP tool too', async () => {
+      const result = await handleToolCall(
+        client(),
+        { ...historyConfig, toolMode: 'hyperfocused' },
+        'SAP',
+        { action: 'transport', params: { action: 'released_list', source: 'tables' } },
+        auth(['read']),
+      );
+      expect(result.isError).toBe(true);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('maps the per-call data budget error to guidance', async () => {
+      mockFetch.mockImplementation((url: unknown) => {
+        if (String(url).includes('/datapreview/freestyle')) {
+          const big = 'X'.repeat(3 * 1024 * 1024);
+          return Promise.resolve(mockResponse(200, tableData(['TRKORR'], [{ TRKORR: big }]), {}));
+        }
+        return Promise.resolve(mockResponse(200, '', { 'x-csrf-token': 'T' }));
+      });
+      const result = await handleToolCall(client(), historyConfig, 'SAPTransport', {
+        action: 'released_list',
+        source: 'tables',
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain('data-response budget');
+    });
+
+    it('reads E070C before paging for a SYS.CLIENT target filter', async () => {
+      const sql = installTableMock();
+      const body = json(
+        await handleToolCall(client(), historyConfig, 'SAPTransport', {
+          action: 'released_list',
+          source: 'tables',
+          target: 'S4Q.200',
+        }),
+      );
+      expect(sql.map((q) => /FROM\s+(\w+)/i.exec(q)?.[1])[1]).toBe('E070C');
+      expect(body.transports.map((t: { id: string }) => t.id)).toEqual(['ECCK900020']);
+    });
+
+    it('rejects limit on released_list', async () => {
+      const result = await handleToolCall(client(), historyConfig, 'SAPTransport', {
+        action: 'released_list',
+        limit: 5,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain('maxResults');
     });
 
     it('is blocked by the safety ceiling when data preview is off', async () => {
@@ -355,18 +456,20 @@ describe('SAPTransport released_list', () => {
       expect(second.nextOffset).toBeUndefined();
     });
 
-    it('reads only listed ids and reports the ones E070 does not return', async () => {
+    it('reads listed ids unfiltered and classifies notFound / filteredOut', async () => {
       const sql = installTableMock();
       const body = json(
         await handleToolCall(client(), historyConfig, 'SAPTransport', {
           action: 'released_list',
           source: 'tables',
-          ids: ['ECCK900010', 'ECCK999999'],
+          ids: ['ECCK900010', 'ECCK900020', 'ECCK999999'],
+          requestType: 'K',
         }),
       );
-      expect(sql[0]).toMatch(/TRKORR IN \(\s*'ECCK900010',\s*'ECCK999999'\s*\)/);
+      expect(sql[0]).toMatch(/WHERE TRKORR IN \(\s*'ECCK900010',\s*'ECCK900020',\s*'ECCK999999'\s*\)$/);
       expect(body.transports.map((t: { id: string }) => t.id)).toEqual(['ECCK900010']);
       expect(body.notFound).toEqual(['ECCK999999']);
+      expect(body.filteredOut).toEqual(['ECCK900020']);
     });
 
     it('refuses an over-broad header scan instead of returning a partial delta', async () => {

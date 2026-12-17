@@ -1390,6 +1390,13 @@ export const SAPTransportSchema = z
         }
       }
     }
+    if (input.action === 'released_list' && input.limit !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['limit'],
+        message: 'SAPTransport released_list pages with offset and maxResults, not limit.',
+      });
+    }
     if (input.requestType !== undefined && input.action !== 'create' && input.action !== 'released_list') {
       ctx.addIssue({
         code: 'custom',

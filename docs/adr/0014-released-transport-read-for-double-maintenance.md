@@ -40,7 +40,9 @@ is a write on the source system.
      `SAP_ALLOW_DATA_PREVIEW` applies); the data-source blocklist and the per-call data response
      budget apply unchanged. The handler additionally requires the new server switch
      `SAP_ALLOW_TRANSPORT_HISTORY_READ` (default `false`) and refuses when `SAP_DENY_ACTIONS` denies
-     `SAPRead.TABLE_QUERY` — the administrators' choice of data route is honoured. Request numbers are
+     `SAPRead.TABLE_QUERY` — the administrators' choice of data route is honoured. A deny of
+   `SAPTransport.released_list`, `SAPRead.TABLE_QUERY`, `SAPRead` or `SAP.read` also denies the
+   synthesized `released_list_tables` key at dispatch. Request numbers are
      validated against the CTS shape before any SQL is built; values are quoted by the shared builder.
 3. **Never write to the system being read.** No search configuration, no lock, no POST other than the
    data-preview query the TABLE_QUERY route already uses.

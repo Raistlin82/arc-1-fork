@@ -989,7 +989,9 @@ ADT mapping of one released request is backed by a live fixture (a4h 758); every
 tests over mocks. Unverified: the organizer list tree carrying `tm:lastchanged_timestamp`,
 `requestStatus=RN`/`requestType=KW`, the organizer resource and freestyle TABLE_QUERY on the
 customer's ECC release, the data-preview formats of AS4DATE/AS4TIME/TABKEY, `S_TABU_*` needs for the
-CTS tables, and `tm:type="W"` creation with a `SYS.CLIENT` target on S/4HANA.
+CTS tables, 25-literal `TRKORR IN` lists after freestyle line wrapping, the E070-TARSYSTEM form under
+CTC, and `tm:type="W"` creation with a `SYS.CLIENT` target on S/4HANA. Known gap: no E071K key paging —
+a Customizing request with more than 1,000 keys is returned with `objectsComplete: false`.
 
 **Resume with.** An ECC test system with released Workbench and Customizing requests and an S/4HANA
 target with CTC: run the checks listed in the

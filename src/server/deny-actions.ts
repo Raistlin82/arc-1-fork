@@ -198,6 +198,17 @@ export function isActionDenied(tool: string, action: string | undefined, pattern
   ) {
     return true;
   }
+  // The data-scoped table source of released_list is a variant of released_list: denying the action
+  // (or its TABLE_QUERY data route) must deny it too (ADR-0014).
+  if (
+    tool === 'SAPTransport' &&
+    action === 'released_list_tables' &&
+    (isActionDenied('SAPTransport', 'released_list', patterns) ||
+      isActionDenied('SAPRead', 'TABLE_QUERY', patterns) ||
+      isActionDenied('SAP', 'read', patterns))
+  ) {
+    return true;
+  }
   const fullKey = action ? `${tool}.${action}` : tool;
 
   for (const pattern of patterns) {

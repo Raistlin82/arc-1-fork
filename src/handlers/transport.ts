@@ -309,9 +309,9 @@ export async function handleSAPTransport(
             'requestType="W" (Customizing) does not use package or transportLayer; pass only description and target.',
           );
         }
-        if ([...description].length > MAX_REQUEST_TEXT) {
+        if (description.length > MAX_REQUEST_TEXT) {
           return errorResult(
-            `Description has ${[...description].length} characters; a Customizing request text holds at most ${MAX_REQUEST_TEXT} (E07T-AS4TEXT). Shorten it — ARC-1 does not truncate.`,
+            `Description has ${description.length} characters (UTF-16 units); a Customizing request text holds at most ${MAX_REQUEST_TEXT} (E07T-AS4TEXT). Shorten it — ARC-1 does not truncate.`,
           );
         }
         if (supportsExplicitTransportTarget(client.http) === false) {

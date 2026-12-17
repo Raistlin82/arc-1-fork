@@ -47,8 +47,8 @@ const BUDGETS = {
   // objects/timeout refinements (W8); their inputs live in diagnose-fields.ts and atc-results-input.ts.
   // +16: SAPTransport released_list + Customizing create properties (ADR-0014).
   'src/handlers/tools.ts': 1805, // Combined SHLP/extension guidance and own-method signature selector.
-  // +27: SAPTransport released_list inputs and their action-scoping refinement (ADR-0014).
-  'src/handlers/schemas.ts': 1628, // Includes service-info validation (#1199) and exact-text edit inputs.
+  // +34: SAPTransport released_list inputs and their action-scoping refinements (ADR-0014).
+  'src/handlers/schemas.ts': 1635, // Includes service-info validation (#1199) and exact-text edit inputs.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.
