@@ -25,8 +25,14 @@ scaricava l'ultima versione di mbt a ogni build.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `62a251f`. Il commit successivo aggiunge solo l'aggiornamento di questo
+- **Commit da verificare:** `0c0fbd0`. Il commit successivo aggiunge solo l'aggiornamento di questo
   documento.
+- **Quarta verifica (fork):** `docs/audit/2026-12-17-verifica-fork-4.md` sul ramo
+  `verifica/fork-4-2026-12-17` (`f9c4125`), verificato a `5661aeb`: 1 BLOCCANTE (B-B1), 1 SEGUITO (B-S2),
+  entrambi corretti. **Errore mio, corretto:** il passaggio dichiarava «13.045 test verdi» a `62a251f`, ma
+  quel `npm test` era stato lanciato prima che `fork-pin-scan-variants.test.ts` fosse tracciato da git;
+  sul ramo `npm test` era rosso (1 su 13.045). Da ora il numero viene da un `npm test` lanciato **dopo** il
+  commit, su un albero pulito.
 - **Terza verifica (fork):** `docs/audit/2026-12-17-verifica-fork-3.md` sul ramo
   `verifica/fork-3-2026-12-17` (`938a1df`), verificato a `0b3da4f`: 1 IMPORTANTE (B-I1), 1 SEGUITO (B-S1),
   entrambi corretti (vedi tabella).
@@ -41,6 +47,8 @@ scaricava l'ultima versione di mbt a ogni build.
 | S1 — «CI verde» del commit fissato non verificabile | `ebb3732` | solo documentazione: la procedura lancia `Test` (workflow_dispatch) sul commit da fissare |
 | S3 — una nuova configurazione senza pin non verrebbe fermata | `c18b9ab` | `tests/unit/plugin/fork-pin-scan.test.ts`: rosso con un file di prova tracciato che contiene la specifica senza pin, verde senza |
 | S7 — `docs/security-model.md` MCP04 non cita pin e mbt | `ebb3732` | solo documentazione |
+| B-B1 (quarta verifica) — `npm test` rosso: il commento di `fork-pin-scan-variants.test.ts` conteneva la grafia del fork senza pin | `26ea847` | `fork-pin-scan.test.ts` «no tracked non-Markdown file…»: rosso su `5661aeb` (provato), verde dopo |
+| B-S2 (quarta verifica) — `…/tree/<ref>`, asset di release e `blob?raw=true` passavano il rilevatore | `0c0fbd0` | `tests/unit/audit/fork-pin-spec.verifica4.test.ts` (prova della verifica): 4 rossi con il rilevatore vecchio, verdi dopo; `fork-pin-scan.test.ts`: 4 grafie in più rifiutate. Fuori dal Markdown il fork si accetta solo come `#<12 hex>` (anche dopo `.git`) o `/tarball|zipball/<12 hex>` |
 | B-I1 (terza verifica) — MCP04 e guida non dicevano che il pin si cambia su `main` con un push diretto senza revisione (e che `protect-main` non lo impedirebbe), né che il controllo dei ref gira solo su PR e avvio manuale | `62a251f` | `tests/unit/audit/pin-residual-risk-docs.test.ts` (prova della verifica): 4 rossi prima, verdi dopo |
 | B-S1 (terza verifica) — la guardia S3 riconosceva una sola grafia | `7d236bd` | `tests/unit/audit/fork-pin-scan-variants.test.ts` (prova della verifica, ora importa il rilevatore condiviso `scripts/ci/fork-pin-spec.mjs`): 4 rossi sulla guardia vecchia, verdi dopo; `fork-pin-scan.test.ts` con 10 grafie rifiutate e 7 accettate |
 | I2 — controllo CI: nessun tag o ramo con il nome del pin | `d93c806` | `tests/unit/plugin/fork-pin-ref.test.ts` (3 test). `node scripts/ci/check-fork-pin-ref.mjs .` esce 1 con un tag locale `4556c9090f3e`, 0 senza (provato). Il job `test` lo lancia su `origin`. |
@@ -149,11 +157,11 @@ JSON
 Con `bypass_actors` vuoto nemmeno un amministratore può cancellare `main` o riscriverne la storia
 (force push); i push normali su `main` restano possibili.
 
-## Gate su `62a251f`
+## Gate su `0c0fbd0`
 
 Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
 `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
-(490 file, 13.045 test verdi).
+(491 file, 13.054 test verdi; uscita 0; lanciato dopo il commit, albero pulito).
 
 ## Roadmap
 
