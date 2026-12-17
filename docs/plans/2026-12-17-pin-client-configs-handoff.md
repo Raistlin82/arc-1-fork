@@ -113,10 +113,10 @@ Verifica: `gh api repos/Raistlin82/arc-1-fork/rulesets` elenca le due regole; un
 `git push origin <commit>:refs/tags/abcdef1234` deve essere rifiutato; se invece passa, la regola non è attiva: cancellare il tag (`git push origin :refs/tags/abcdef1234`) e ricontrollare.
 
 **B. Proteggere `main` (S2).** Interfaccia: **Settings → Rules → Rulesets → New ruleset → New branch
-ruleset**: nome `protect-main`, Active, Bypass list vuota (o il solo PO, se deve poter intervenire),
-Target branches → **Include default branch**; Branch rules: **Restrict deletions**, **Block force
-pushes**, **Require a pull request before merging** (approvazioni richieste: scelta del PO, `0` se
-nessun altro revisore umano è disponibile, altrimenti `1`). Con `gh`:
+ruleset**: nome `protect-main`, Enforcement status **Active**, Bypass list vuota, Target branches →
+**Add a target** → **Include default branch**; Branch rules: solo **Restrict deletions** e **Block force
+pushes** → **Create**. Nessun «Require a pull request» (decisione del PO, 17/12): i giri su `main`
+restano senza PR, con il via del PO. Con `gh`:
 
 ```bash
 gh api -X POST repos/Raistlin82/arc-1-fork/rulesets --input - <<'JSON'
@@ -128,19 +128,14 @@ gh api -X POST repos/Raistlin82/arc-1-fork/rulesets --input - <<'JSON'
   "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
   "rules": [
     { "type": "deletion" },
-    { "type": "non_fast_forward" },
-    { "type": "pull_request",
-      "parameters": { "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false,
-                      "require_last_push_approval": false, "required_approving_review_count": 1,
-                      "required_review_thread_resolution": true } }
+    { "type": "non_fast_forward" }
   ]
 }
 JSON
 ```
 
-Con `bypass_actors` vuoto nemmeno un amministratore scavalca la regola: per poter intervenire in
-emergenza il PO aggiunge sé stesso (`{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode":
-"always"}`; 5 è l'id del ruolo Admin negli esempi GitHub, da ricontrollare nell'interfaccia «Add bypass»).
+Con `bypass_actors` vuoto nemmeno un amministratore può cancellare `main` o riscriverne la storia
+(force push); i push normali su `main` restano possibili.
 
 ## Gate su `d93c806`
 
