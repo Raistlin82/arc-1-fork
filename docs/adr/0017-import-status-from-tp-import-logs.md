@@ -83,6 +83,11 @@ branch) found two contract gaps; the PO decided:
 2. **The code's rule for a `SID` target stands** (newest main import over all clients decides), as the
    prudent one; this ADR and `docs_page/tools.md` previously said "at least one client" and were
    corrected (point 5). Callers that know the client pass `SID.CLIENT`.
+3. **One full profile.** The single "full" test profile (`FULL` in
+   `tests/unit/handlers/handler-test-config.ts`, source of every `*-full-*` and hyperfocused fixture in
+   `tests/fixtures/tool-definitions/`) turns on every gate, `allowTransportHistoryRead` included, so the
+   full snapshots show `import_status`. No parallel full variant exists or is added: a new gate flag
+   joins `FULL`. `tests/unit/handlers/full-profile.test.ts` enforces it.
 
 ## Consequences
 

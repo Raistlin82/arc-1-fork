@@ -777,3 +777,37 @@ describe('import_status — verification follow-ups (2026-12-17)', () => {
     });
   });
 });
+
+// Verification 2026-12-17, SEGUITO 2: guards that survived mutation without a test of their own.
+describe('import_status defense-in-depth guards', () => {
+  it('ACTION_POLICY keeps import_status on the data scope as a Query operation', async () => {
+    const { ACTION_POLICY } = await import('../../../src/authz/policy.js');
+    const { OperationType } = await import('../../../src/adt/safety.js');
+    expect(ACTION_POLICY['SAPTransport.import_status']).toEqual({
+      scope: 'data',
+      opType: OperationType.Query,
+      featureGate: 'transport',
+    });
+  });
+
+  it('the handler itself refuses when SAPRead.TABLE_QUERY is denied, without any SAP call', async () => {
+    const { handleImportStatus } = await import('../../../src/handlers/transport-imports.js');
+    const runTableQuery = vi.fn();
+    const fakeClient = { safety: unrestrictedSafetyConfig(), runTableQuery } as unknown as Parameters<
+      typeof handleImportStatus
+    >[0];
+    const result = await handleImportStatus(
+      fakeClient,
+      { ids: ['ECCK900010'], target: 'QAS' },
+      {
+        ...DEFAULT_CONFIG,
+        allowTransportHistoryRead: true,
+        allowDataPreview: true,
+        denyActions: ['SAPRead.TABLE_QUERY'],
+      },
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('TABLE_QUERY');
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+});
