@@ -100,6 +100,14 @@ FORM main.
     PERFORM refuse USING `refused` lv_message.
     RETURN.
   ENDIF.
+  " A radio button is a parameter too (kind 'P'), but a single SUBMIT line does not deselect the other
+  " buttons of its group, whose default could be a real adjustment: only a checkbox or a plain parameter
+  " is accepted. VERIFY LIVE: the radio-button flag of RSEL_INFO (if the field differs, activation fails).
+  IF lt_info[ name = c_check_parameter kind = 'P' ]-radio IS NOT INITIAL.
+    lv_message = |{ c_check_parameter } is a radio button of { c_adjust_report }: check mode is not guaranteed|.
+    PERFORM refuse USING `refused` lv_message.
+    RETURN.
+  ENDIF.
 
   lt_selection = VALUE #( ( selname = c_check_parameter kind = 'P' sign = 'I' option = 'EQ' low = c_check_value ) ).
   SUBMIT (c_adjust_report) WITH SELECTION-TABLE lt_selection AND RETURN EXPORTING LIST TO MEMORY.

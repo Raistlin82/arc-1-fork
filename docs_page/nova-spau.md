@@ -153,7 +153,7 @@ the ECC release of the customer).
 | Whether the report needs a dialog or a background context, and what `SUBMIT … AND RETURN` from an ADT `programrun` does | ADT runs it without a GUI. |
 | Output: classic list (captured by `LIST_FROM_MEMORY` / `LIST_TO_ASCI`) or ALV / application log | Without a classic list the wrapper reports "no classic list captured". |
 | `RS_REPORTSELECTIONS_INFO` and the fields `NAME`/`KIND` of `RSEL_INFO` | Used to prove the parameter exists before SUBMIT. |
-| Whether the check parameter is a checkbox or a radio button (radio buttons also report `kind P`; setting one through SUBMIT has group semantics) | A radio-button group may need a different selection row; then the canonical wrapper changes in a reviewed fork change. |
+| Whether the check parameter is a checkbox or a radio button (radio buttons also report `kind P`; setting one through SUBMIT has group semantics), and the name of `RSEL_INFO`'s radio-button flag | The wrapper refuses a radio button (`radio` flag of `RSEL_INFO`; if the field is named differently the wrapper does not activate). A radio-button group would need a different selection row: a reviewed fork change of the canonical wrapper. |
 | `SPAU_PUBLIC` reader: classes and methods (`CL_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_COLLECTOR`, `IF_SPAU_OBJECT_SET_DETAILS` or others), read-only use, field mapping to the record | The class ships with a refusing placeholder. |
 | ADT `oo/classrun` and `programs/programrun` available (and `IF_OO_ADT_CLASSRUN` on ECC/7.50) | The extension's only execution paths. |
 | Console output format of `out->write( )` and list output of `programrun`: one record per line, no wrapping | The record parser needs whole lines. |

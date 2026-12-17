@@ -45,6 +45,15 @@ describe('nova-sap-notes boundary (ADR-0012)', () => {
     }
   });
 
+  it('executes no ABAP and writes only with a POST to its service', () => {
+    const code = walk(join(SRC, 'extensions/nova-sap-notes'))
+      .map((f) => readFileSync(f, 'utf8'))
+      .join('\n');
+    expect(code).not.toMatch(/ctx\.run\b|classRun|programRun/);
+    expect(code).not.toMatch(/ctx\.http\.(put|delete)\b/);
+    expect(code.match(/ctx\.http\.post\(/g)).toHaveLength(1);
+  });
+
   it('registers into the real registry and is scope-gated by the dispatcher', async () => {
     for (const def of createNovaSapNotesTools(DEFAULT_CONFIG))
       registerPluginTool(getToolRegistry(), 'nova-sap-notes', def);

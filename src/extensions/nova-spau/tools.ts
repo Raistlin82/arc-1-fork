@@ -92,7 +92,7 @@ function countBy(items: readonly WorklistItem[], key: 'category' | 'adjustmentSt
  * docs/extensions/nova-spau/abap/znova_spau_auto_adj_check.prog.abap. Changing the sample requires
  * updating this value in the same change (tests/unit/extensions/nova-spau-abap.test.ts).
  */
-export const CANONICAL_CHECK_REPORT_FINGERPRINT = '9bbd6c17b041cb9fa48d2c43c3a39400bd67b903fba0b2db023c2d8857d5ce18';
+export const CANONICAL_CHECK_REPORT_FINGERPRINT = '83560fb0e5bc1786669167aa93d8c3e7f6f52ef9da19b454e606f93d6000846b';
 
 /**
  * The wrapper's active code must be the canonical sample with only the report name, the local package

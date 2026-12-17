@@ -51,7 +51,8 @@ which **cannot pass selection parameters or variants** (also noted in ADR-0012).
    the placeholder `VERIFY_ME`; the extension refuses before running while the active source holds
    it or the setting is unset, and the wrapper itself submits nothing. Before submitting, the wrapper checks that the report
    exists and is executable (`TRDIR`) and that the verified name is a parameter of its selection
-   screen (SUBMIT silently ignores unknown names). The worklist reader ships as a refusing
+   screen (SUBMIT silently ignores unknown names) and not a radio button (one SUBMIT row does not
+   deselect the other buttons of its group). The worklist reader ships as a refusing
    placeholder (`c_collector_verified = abap_false`) because the `SPAU_PUBLIC` method signatures are
    not verified.
 6. **The ABAP objects are customer code in the local package `$ZNOVA`** of the development system,

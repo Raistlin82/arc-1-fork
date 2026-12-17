@@ -60,6 +60,7 @@ and which an extension of this fork calls.
 | `SAP_ALLOW_PLUGIN_RAW_WRITES=true` **and** `SAP_ALLOW_WRITES=true` | core `ctx.http.post` | download refused otherwise (default off) |
 | `write` scope (download) / `data` scope (status, text) | dispatcher | per-user scope check, audited |
 | `SAP_DENY_ACTIONS=Custom_NovaSapNotesDownload` | dispatcher | emergency switch: refuses the download, keeps the reads |
+| no ABAP writes in the Nova instance: `SAP_DENY_ACTIONS` on `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`, `SAP_ALLOWED_PACKAGES` not matching `$ZNOVA` | operator (the extension cannot see server config) | `SAP_ALLOW_WRITES=true` would otherwise let the model rewrite the service classes that schedule the jobs |
 | handler class in a `$` package (`NOVA_SAP_NOTES_PACKAGE`, default `$ZNOVA`) | extension, before every call (ADT read) and on every answer (`servicePackage`) | fail-closed: a missing class or a transportable package stops the call before the service is reached; an answer reporting another package is refused |
 | ≤ 20 notes (`NOVA_SAP_NOTES_MAX_PER_CALL` may only lower it), digits only | extension and service | refused before any SAP call |
 | ICF path only, never `/sap/bc/adt/` | extension config (load time) and core raw-write gate | server start refused for an invalid path |
@@ -105,6 +106,10 @@ not a call-time gate.
 - Live behavior is unproven. The open points (selection screen of `SCWN_NOTE_DOWNLOAD`, interface
   of the note-text reader, digitally signed note download, SAP connections, authorizations) are
   listed in the operator guide and FEAT-101 and must be verified on a test system before use.
+- The duplicate-job check and `JOB_OPEN` are not atomic. The service re-checks after `JOB_OPEN`
+  (counting another call's unreleased job too) and deletes its own job if one exists, so two racing
+  calls never both schedule; both may back off and the caller retries. Residual: an unreleased job
+  that the service failed to delete blocks that note until Basis removes it in SM37.
 
 ## Alternatives rejected
 

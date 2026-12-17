@@ -58,6 +58,15 @@ describe('nova-spau ABAP samples', () => {
     expect(keys).toEqual(Object.keys(worklistItemSchema.shape).sort());
   });
 
+  it('refuses a radio-button check parameter before SUBMIT (only checkbox or plain parameter)', () => {
+    const prog = source('znova_spau_auto_adj_check.prog.abap');
+    const radioGuard = prog.search(
+      /lt_info\[ name = c_check_parameter kind = 'P' \]-radio IS NOT INITIAL\.\s+lv_message = [^\n]+\s+PERFORM refuse USING `refused`/,
+    );
+    expect(radioGuard).toBeGreaterThan(0);
+    expect(radioGuard).toBeLessThan(prog.indexOf('SUBMIT (c_adjust_report)'));
+  });
+
   it('ships both placeholders that refuse until Basis verified them on the release', () => {
     expect(source('znova_spau_auto_adj_check.prog.abap')).toContain(
       `c_check_parameter TYPE rsscr_name VALUE '${PARAMETER_PLACEHOLDER}'`,

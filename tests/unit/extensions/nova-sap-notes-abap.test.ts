@@ -57,6 +57,27 @@ describe('nova-sap-notes ABAP sample', () => {
     expect(logic).toContain("c_note_parameter TYPE rsscr_name VALUE 'VERIFY_ME'");
   });
 
+  it('re-checks for a concurrent job after JOB_OPEN and before SUBMIT', () => {
+    const logic = source('zcl_nova_sap_notes.clas.abap');
+    const open = logic.indexOf("CALL FUNCTION 'JOB_OPEN'");
+    const recheck = logic.search(/jobcount <> @lv_job_count AND status IN \('P','S','Y','Z','R'\)/);
+    const submit = logic.indexOf('SUBMIT (c_download_report)');
+    expect(open).toBeGreaterThan(0);
+    expect(recheck).toBeGreaterThan(open);
+    expect(submit).toBeGreaterThan(recheck);
+    // Our own job is removed when another one exists.
+    expect(logic.slice(recheck, submit)).toMatch(
+      /delete_job\( iv_job_name = lv_job_name iv_job_count = lv_job_count \)/,
+    );
+  });
+
+  it('decides the JOB_CLOSE message from the saved return code, not from delete_job', () => {
+    const logic = source('zcl_nova_sap_notes.clas.abap');
+    expect(logic).toContain('DATA(lv_close_rc) = sy-subrc.');
+    expect(logic).toContain('WHEN lv_close_rc <> 0 THEN `JOB_CLOSE failed`');
+    expect(logic).not.toMatch(/WHEN sy-subrc <> 0 THEN `JOB_CLOSE failed`/);
+  });
+
   // /ui2/cl_json with pretty_mode-camel_case: abc_def → abcDef.
   const camel = (name: string) => name.toLowerCase().replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
   function abapComponents(src: string, typeName: string): string[] {

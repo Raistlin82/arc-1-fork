@@ -200,6 +200,7 @@ src/
 ├── registry/                   # tool-registry.ts — typed dispatch table for built-in AND plugin tools (FEAT-61; ≠ handlers/tool-registry.ts type tables)
 ├── plugins/                    # manifest-interpreter.ts — declarative *.tool.json plugin tier (GET-only)
 ├── public/                     # `arc-1/public` @experimental extension API (apiVersion fuse, no semver)
+├── extensions/                 # fork in-tree extensions (nova-sap-notes, nova-spau) — inert unless in ARC1_PLUGINS; core never imports them
 ├── skills-installer.ts         # `arc1 skills install` — copies skills/ into agent dirs
 ├── aff/                        # validator.ts (Ajv 2020-12) + bundled AFF schemas/
 ├── probe/                      # ADT type-availability probe (catalog, runner, fixtures)

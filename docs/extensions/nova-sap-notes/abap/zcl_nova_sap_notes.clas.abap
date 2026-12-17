@@ -209,6 +209,17 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
       rs_result-message = `JOB_OPEN failed`.
       RETURN.
     ENDIF.
+    " The check above and JOB_OPEN are not atomic: a concurrent call may have opened a job for the same
+    " note meanwhile. Re-check now, counting the other call's still unreleased job (status 'P') too;
+    " if one exists, delete ours. Two racing calls may both back off, but never both schedule.
+    SELECT COUNT(*) FROM tbtco
+      WHERE jobname = @lv_job_name AND jobcount <> @lv_job_count AND status IN ('P','S','Y','Z','R').
+    IF sy-dbcnt > 0.
+      delete_job( iv_job_name = lv_job_name iv_job_count = lv_job_count ).
+      rs_result-outcome = `refused`.
+      rs_result-message = `another download job for this note was opened at the same time; retry later`.
+      RETURN.
+    ENDIF.
 
     DATA lt_params TYPE STANDARD TABLE OF rsparams WITH EMPTY KEY.
     lt_params = VALUE #( ( selname = c_note_parameter kind = 'P' sign = 'I' option = 'EQ' low = iv_note ) ).
@@ -228,11 +239,13 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
                 strtimmed        = abap_true
       IMPORTING job_was_released = lv_released
       EXCEPTIONS OTHERS          = 1.
-    IF sy-subrc <> 0 OR lv_released IS INITIAL.
+    DATA(lv_close_rc) = sy-subrc.
+    IF lv_close_rc <> 0 OR lv_released IS INITIAL.
       " Without S_BTCH_JOB RELE the job is closed but never released: do not leave it behind.
+      " lv_close_rc is kept because delete_job overwrites sy-subrc.
       delete_job( iv_job_name = lv_job_name iv_job_count = lv_job_count ).
       rs_result-outcome = `failed`.
-      rs_result-message = COND #( WHEN sy-subrc <> 0 THEN `JOB_CLOSE failed`
+      rs_result-message = COND #( WHEN lv_close_rc <> 0 THEN `JOB_CLOSE failed`
                                   ELSE `job not released (missing release authorization?)` ).
       RETURN.
     ENDIF.

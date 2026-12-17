@@ -46,6 +46,8 @@ use freely.
 | `ARC1_PLUGINS` | `/home/vcap/app/dist/extensions/nova-sap-notes/index.js` (buildpack) or the absolute path of `dist/extensions/nova-sap-notes/index.js` | Loads the extension; without it nothing here is reachable. |
 | `SAP_ALLOW_WRITES` | `true` | Server write ceiling; the download is a mutation. |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` | `true` | Allows a plugin `POST` to a non-ADT (ICF) path. |
+| `SAP_DENY_ACTIONS` | at least `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit` | **Required.** `SAP_ALLOW_WRITES=true` would otherwise let the model rewrite the Nova service classes that schedule the download jobs. |
+| `SAP_ALLOWED_PACKAGES` | must not match `$ZNOVA` (keep the default `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package. |
 | `NOVA_SAP_NOTES_SERVICE_PATH` | default `/sap/bc/znova_sap_notes` | ICF path of the HTTP node; never under `/sap/bc/adt/`. |
 | `NOVA_SAP_NOTES_PACKAGE` | default `$ZNOVA` | Local package that must own the handler class; must start with `$`. Change it together with the ABAP constant `c_local_package`. |
 | `NOVA_SAP_NOTES_HANDLER_CLASS` | default `ZCL_NOVA_SAP_NOTES_HTTP` | Class whose package is checked. Change it together with the ABAP constant `c_handler_class`. |
