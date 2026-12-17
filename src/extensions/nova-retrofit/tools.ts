@@ -263,6 +263,17 @@ export function createNovaRetrofitTools(config: NovaRetrofitConfig): PluginToolD
           `nova-retrofit: the service recorded the objects in ${parsed.targetRequest}, not in ${targetRequest}; check SE09.`,
         );
       }
+      // Defense in depth: never pass on an "imported" outcome that the service's own numbers contradict.
+      if (parsed.outcome === 'imported') {
+        const badStep = (parsed.steps ?? []).find((st) => st.returnCode > 4);
+        if ((parsed.returnCode ?? 0) > 4 || badStep || !parsed.targetRequest) {
+          throw new Error(
+            `nova-retrofit: inconsistent import answer for ${request} (outcome imported, return code ` +
+              `${parsed.returnCode ?? 'n/a'}${badStep ? `, step ${badStep.step} rc ${badStep.returnCode}` : ''}` +
+              `${parsed.targetRequest ? '' : ', no target request'}); check STMS and SE09 before retrying.`,
+          );
+        }
+      }
       ctx.logger.info('nova-retrofit import', {
         request,
         outcome: parsed.outcome,

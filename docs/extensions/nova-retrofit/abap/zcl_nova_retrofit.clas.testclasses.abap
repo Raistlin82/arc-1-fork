@@ -8,6 +8,7 @@ CLASS ltc_classify DEFINITION FINAL FOR TESTING RISK LEVEL HARMLESS DURATION SHO
     METHODS notes_refused FOR TESTING.
     METHODS table_contents FOR TESTING.
     METHODS request_numbers FOR TESTING.
+    METHODS function_groups FOR TESTING.
 ENDCLASS.
 
 
@@ -58,6 +59,25 @@ CLASS ltc_classify IMPLEMENTATION.
       exp = `allowed` ).
     cl_abap_unit_assert=>assert_equals(
       act = zcl_nova_retrofit=>classify( iv_pgmid = 'R3TR' iv_type = 'TABU' iv_name = 'T001W'
+                                         iv_request_type = 'K' it_namespaces = mt_namespaces )
+      exp = `sap_object` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = zcl_nova_retrofit=>classify( iv_pgmid = 'R3TR' iv_type = 'TABU' iv_name = 'AGR_USERS'
+                                         iv_request_type = 'W' it_namespaces = mt_namespaces )
+      exp = `sensitive_table` ).
+  ENDMETHOD.
+
+  METHOD function_groups.
+    cl_abap_unit_assert=>assert_equals(
+      act = zcl_nova_retrofit=>classify( iv_pgmid = 'LIMU' iv_type = 'REPS' iv_name = 'LZFOOU01'
+                                         iv_request_type = 'K' it_namespaces = mt_namespaces )
+      exp = `allowed` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = zcl_nova_retrofit=>classify( iv_pgmid = 'R3TR' iv_type = 'PROG' iv_name = 'SAPMZFOO'
+                                         iv_request_type = 'K' it_namespaces = mt_namespaces )
+      exp = `allowed` ).
+    cl_abap_unit_assert=>assert_equals(
+      act = zcl_nova_retrofit=>classify( iv_pgmid = 'LIMU' iv_type = 'REPS' iv_name = 'LSVIMU01'
                                          iv_request_type = 'K' it_namespaces = mt_namespaces )
       exp = `sap_object` ).
   ENDMETHOD.

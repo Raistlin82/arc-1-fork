@@ -39,14 +39,17 @@ must not call (ADR-0009: no RFC or ABAP helpers in core).
      (`TR_READ_GLOBAL_INFO_OF_REQUEST`), then records the objects and keys in a target request of this
      system — an existing modifiable K or T request, or a new one (`TR_INSERT_REQUEST_WITH_TASKS`) —
      with `TR_APPEND_TO_COMM_OBJS_KEYS`, so they follow the project's route.
+   The target request is validated before the import; a failed recording is rolled back.
    Every function module is marked VERIFY LIVE; the sample refuses while `c_source_system` is
    unset or `c_live_qualified` is false, on the source system itself, outside a client with role C,
    and without `S_CTS_ADMI` `IMPS`.
 3. **Customer objects only.** Both the service and the extension classify every E071 entry with the
    same rule: SAP notes and correction instructions (`NOTE`, `CINS`) and anything outside the
-   customer namespace (Z, Y, the system's producer namespaces / `NOVA_RETROFIT_CUSTOMER_NAMESPACES`)
-   are refused; table contents (`TABU`, `TDAT`, `VDAT`, `CDAT`) are accepted in a Customizing request
-   only. One refused object refuses the whole request (no partial retrofit); a person handles it.
+   customer namespace (Z, Y — including `SAPLZ…`/`LZ…`/`SAPMZ…` programs — the system's producer
+   namespaces / `NOVA_RETROFIT_CUSTOMER_NAMESPACES`) are refused; table contents (`TABU`, `TDAT`,
+   `VDAT`, `CDAT`) are accepted in a Customizing request only and never for sensitive tables (users,
+   roles, RFC destinations, transport and client control, security stores; the service also checks
+   the E071K table names). One refused object refuses the whole request (no partial retrofit); a person handles it.
    The extension's own verdict overrules the service's.
 4. **Only requests of the configured source.** The request number must start with
    `<NOVA_RETROFIT_SOURCE_SYSTEM>K`, the service's answer must report that source, and the target

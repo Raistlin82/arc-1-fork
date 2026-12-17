@@ -33,10 +33,14 @@ SAPTransport released_list ──► request released ──► cofile + data fi
 
 **What is importable.** Requests numbered `<source SID>K…`, of type K, W or T, found in the transport
 directory, with at least one object and at most 5,000. Every object must be a customer object (`Z…`,
-`Y…`, a producer namespace of the system, or one listed in `NOVA_RETROFIT_CUSTOMER_NAMESPACES`);
-table contents (`TABU`, `TDAT`, `VDAT`, `CDAT`) are accepted only in a Customizing (W) request. SAP notes
-and correction instructions (`NOTE`, `CINS`) and SAP objects make the whole request **not importable**:
-a person retrofits it. The extension applies this rule itself as well and its verdict wins over the
+`Y…`, a producer namespace of the system, or one listed in `NOVA_RETROFIT_CUSTOMER_NAMESPACES`;
+function-group programs and includes `SAPLZ…`/`LZ…` and module pools `SAPMZ…` count as customer
+objects); table contents (`TABU`, `TDAT`, `VDAT`, `CDAT`) are accepted only in a Customizing (W)
+request, and **never** for sensitive tables (users `USR*`/`UST*`/`USH*`/`USL*`, roles `AGR_*`/`PRGN*`,
+`RFC*` destinations, `TMS*`, `E07*`, `SSF*`/`STRUST*`, `T000`, `TPALOG`, `TVARVC`) — the service also checks
+the table names in the E071K keys against this list (the extension sees only the key count). SAP notes
+and correction instructions (`NOTE`, `CINS`), SAP objects and sensitive tables make the whole request
+**not importable**: a person retrofits it. The extension applies this rule itself as well and its verdict wins over the
 service's. A request already imported is refused unless the caller passes `importAgain` after a
 person decided so.
 
@@ -47,7 +51,9 @@ rules, not object conflicts.
 **Target request.** Pass `targetRequest` (an existing modifiable K or T request of the S/4HANA system;
 for K the caller needs a modifiable task in it), or `targetRequestType` `K` (new Workbench request with
 a task for the caller) or `T` (new transport of copies, needs `targetSystem`) plus `targetText` (at
-most 60 characters).
+most 60 characters). The service checks the target **before** the import (the import cannot be
+undone); if recording fails afterwards it rolls back the partial recording and a request it had just
+created, and answers `imported_not_registered`.
 
 **Unconditional modes** (`options`, all `false` by default; each must be chosen on purpose):
 
@@ -86,8 +92,15 @@ an instance bound to the ECC source and never in instances that agents use freel
 
 An invalid or missing value stops server start. **Emergency switch:** add `Custom_NovaRetrofitImport`
 to `SAP_DENY_ACTIONS` (keeps the preview), or remove the path from `ARC1_PLUGINS`; both need a restart.
-ARC-1's audit records every call with user, request and outcome; the service's answers carry the
-request id in `X-Nova-Request-Id`.
+ARC-1's audit records every call with user, request and outcome; the extension sends ARC-1's request
+id in `X-Nova-Request-Id` (the sample does not log it yet). The extension refuses an `imported` answer
+whose return code or steps exceed 4 or that names no target request.
+
+**Limits.** The import runs synchronously inside one HTTP request: a long import can exceed the HTTP
+timeout, and the caller then sees an error while tp continues — check STMS before retrying. Two
+concurrent calls for the same request can both pass the `alreadyImported` check; WOLF must send each
+request once. The `sourceSystem` in the preview is the request number's prefix, not a value read from
+the cofile.
 
 ## Basis prerequisites (S/4HANA development system)
 
@@ -130,6 +143,8 @@ None of these points has been verified on a SAP system. Record the result per re
 | Minimal authorizations listed above (`S_CTS_ADMI` `IMPS`/`TABL`, `S_TRANSPRT`, `S_DATASET`) | Least privilege. |
 | An ECC → S/4HANA import needs `ignoreComponentVersion`, and which other options were needed | Option guidance above. |
 | `/UI2/CL_JSON` camel-case mapping of the request body and answer | Wire contract. |
+| Duration of a typical import against the ICF/ARC-1 HTTP timeout; behaviour of two concurrent imports of the same request | Synchronous design limits. |
+| Sensitive-table list covers the customer's security-relevant tables; E071K `OBJNAME`/`MASTERNAME` carry the table names checked | Table-content rule. |
 | On S/4HANA Cloud Private Edition, who may run TMS imports and create HTTP nodes (SAP ECS) | Ownership. |
 
 **To remove it,** delete the HTTP node and the package `$ZNOVA`; imported objects and target

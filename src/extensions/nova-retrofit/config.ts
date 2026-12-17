@@ -1,7 +1,7 @@
 // nova-retrofit extension — configuration (ADR-0015).
 //
 // This module belongs to an EXTENSION, not to core ARC-1: nothing under src/ outside
-// src/extensions/ may import it (guarded by tests/unit/extensions/nova-retrofit-boundary.test.ts).
+// src/extensions/ may import it (guarded by the boundary tests in tests/unit/extensions/nova-retrofit.test.ts).
 // It is inert until an operator lists its built module in ARC1_PLUGINS, and only on the Nova ARC-1
 // instance bound to the S/4HANA DEVELOPMENT system (never to the ECC source).
 

@@ -89,12 +89,15 @@ CLASS zcl_nova_retrofit DEFINITION PUBLIC FINAL CREATE PUBLIC.
                 it_namespaces     TYPE ty_namespaces
       RETURNING VALUE(rv_verdict) TYPE string.
     CLASS-METHODS is_request_number IMPORTING iv_value TYPE csequence RETURNING VALUE(rv_ok) TYPE abap_bool.
+    "! Same list as SENSITIVE_TABLE in contract.ts: contents of these tables are never imported.
+    CLASS-METHODS is_sensitive_table IMPORTING iv_table TYPE csequence RETURNING VALUE(rv_sensitive) TYPE abap_bool.
 
   PRIVATE SECTION.
     DATA mt_e071 TYPE STANDARD TABLE OF e071 WITH EMPTY KEY.
     DATA mt_e071k TYPE STANDARD TABLE OF e071k WITH EMPTY KEY.
     METHODS customer_namespaces RETURNING VALUE(rt_namespaces) TYPE ty_namespaces.
     METHODS read_steps IMPORTING iv_request TYPE trkorr RETURNING VALUE(rt_steps) TYPE ty_steps.
+    METHODS check_target IMPORTING is_request TYPE ty_import_request RETURNING VALUE(rv_reason) TYPE string.
     METHODS register
       IMPORTING is_request TYPE ty_import_request
       CHANGING  cs_result  TYPE ty_import_result.
@@ -142,10 +145,6 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
       rv_verdict = `unsupported`.
       RETURN.
     ENDIF.
-    IF iv_request_type = 'W' AND ( iv_type = 'TABU' OR iv_type = 'TDAT' OR iv_type = 'VDAT' OR iv_type = 'CDAT' ).
-      rv_verdict = `allowed`.
-      RETURN.
-    ENDIF.
     IF iv_pgmid = 'LIMU'.
       lv_owner = iv_name(30).
     ELSE.
@@ -153,6 +152,22 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
     ENDIF.
     lv_owner = to_upper( condense( lv_owner ) ).
     SPLIT lv_owner AT space INTO lv_owner DATA(lv_rest) ##NEEDED.
+    IF iv_type = 'TABU' OR iv_type = 'TDAT' OR iv_type = 'VDAT' OR iv_type = 'CDAT'.
+      IF is_sensitive_table( lv_owner ) = abap_true.
+        rv_verdict = `sensitive_table`.
+        RETURN.
+      ENDIF.
+      IF iv_request_type = 'W'.
+        rv_verdict = `allowed`.
+        RETURN.
+      ENDIF.
+    ENDIF.
+    " Function-group main programs/includes and module pools of customer objects.
+    IF lv_owner CP 'SAPLZ*' OR lv_owner CP 'SAPLY*' OR lv_owner CP 'SAPMZ*' OR lv_owner CP 'SAPMY*'.
+      lv_owner = lv_owner+4.
+    ELSEIF lv_owner CP 'LZ*' OR lv_owner CP 'LY*'.
+      lv_owner = lv_owner+1.
+    ENDIF.
     IF lv_owner CP 'Z*' OR lv_owner CP 'Y*'.
       rv_verdict = `allowed`.
       RETURN.
@@ -166,6 +181,14 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
     rv_verdict = `sap_object`.
   ENDMETHOD.
 
+  METHOD is_sensitive_table.
+    DATA(lv_table) = to_upper( iv_table ).
+    rv_sensitive = boolc( lv_table CP 'USR*' OR lv_table CP 'UST*' OR lv_table CP 'USH*' OR lv_table CP 'USL*'
+                       OR lv_table CP 'AGR_*' OR lv_table CP 'PRGN*' OR lv_table CP 'RFC*' OR lv_table CP 'TMS*'
+                       OR lv_table CP 'E07*' OR lv_table CP 'SSF*' OR lv_table CP 'STRUST*'
+                       OR lv_table = 'T000' OR lv_table = 'TPALOG' OR lv_table = 'TVARVC' ).
+  ENDMETHOD.
+
   METHOD customer_namespaces.
     " Namespaces this system may develop in (producer role). VERIFY LIVE: TRNSPACE-ROLE semantics.
     SELECT namespace FROM trnspace INTO TABLE @rt_namespaces WHERE role = 'P'.
@@ -176,7 +199,7 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
     DATA lv_imported TYPE trkorr.
 
     rs_preview-request = iv_request.
-    rs_preview-source_system = c_source_system.
+    rs_preview-source_system = iv_request(3).
     rs_preview-verdict = `refused`.
     CLEAR: mt_e071, mt_e071k.
 
@@ -233,6 +256,12 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
         APPEND |{ ls_e071-pgmid } { ls_e071-object } { ls_e071-obj_name }: { lv_verdict }| TO rs_preview-reasons.
       ENDIF.
     ENDLOOP.
+    LOOP AT mt_e071k INTO DATA(ls_key).
+      IF is_sensitive_table( ls_key-objname ) = abap_true OR is_sensitive_table( ls_key-mastername ) = abap_true.
+        APPEND |key entry for { ls_key-objname } ({ ls_key-mastername }): sensitive_table| TO rs_preview-reasons.
+        EXIT.
+      ENDIF.
+    ENDLOOP.
     IF rs_preview-objects IS INITIAL.
       APPEND `the request lists no objects` TO rs_preview-reasons.
     ENDIF.
@@ -268,6 +297,13 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
       RETURN.
     ENDIF.
 
+    " The target is checked BEFORE the import, which cannot be undone.
+    DATA(lv_target_reason) = check_target( is_request ).
+    IF lv_target_reason IS NOT INITIAL.
+      APPEND lv_target_reason TO rs_result-messages.
+      RETURN.
+    ENDIF.
+
     " 1. Add to the import buffer of this system. VERIFY LIVE: parameters and exporting types.
     CALL FUNCTION 'TMS_MGR_FORWARD_TR_REQUEST'
       EXPORTING
@@ -288,6 +324,7 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
     ENDIF.
 
     " 2. Import into this client with the caller's unconditional modes. VERIFY LIVE: parameters.
+    CLEAR: lv_rc, ls_exception.
     CALL FUNCTION 'TMS_MGR_IMPORT_TR_REQUEST'
       EXPORTING
         iv_system              = sy-sysid
@@ -307,9 +344,11 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
         read_config_failed     = 1
         table_of_requests_is_empty = 2
         OTHERS                 = 3.
+    " Keep the import's own result: read_steps overwrites sy-subrc.
+    DATA(lv_import_subrc) = sy-subrc.
     rs_result-return_code = lv_rc.
     rs_result-steps = read_steps( is_request-request ).
-    IF sy-subrc <> 0 OR lv_rc > 4.
+    IF lv_import_subrc <> 0 OR lv_rc > 4.
       rs_result-outcome = `import_failed`.
       APPEND |import failed (tp return code { lv_rc }): { ls_exception-text }| TO rs_result-messages.
       RETURN.
@@ -327,12 +366,48 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
       EXPORTING
         iv_trkorr = iv_request
       IMPORTING
-        es_cofile = ls_cofile.
+        es_cofile = ls_cofile
+      EXCEPTIONS
+        OTHERS    = 1.
+    IF sy-subrc <> 0.
+      RETURN.
+    ENDIF.
     LOOP AT ls_cofile-systems INTO DATA(ls_system) WHERE systemid = sy-sysid.
       LOOP AT ls_system-steps INTO DATA(ls_step).
         APPEND VALUE #( step = ls_step-stepid return_code = ls_step-rc ) TO rt_steps.
       ENDLOOP.
     ENDLOOP.
+  ENDMETHOD.
+
+  METHOD check_target.
+    IF is_request-target_request IS NOT INITIAL.
+      IF is_request-target_request(3) = c_source_system.
+        rv_reason = `target request must belong to this system`.
+        RETURN.
+      ENDIF.
+      SELECT SINGLE trkorr, trfunction, trstatus FROM e070 INTO @DATA(ls_target)
+        WHERE trkorr = @is_request-target_request.
+      IF sy-subrc <> 0 OR ( ls_target-trfunction <> 'K' AND ls_target-trfunction <> 'T' )
+          OR ( ls_target-trstatus <> 'D' AND ls_target-trstatus <> 'L' ).
+        rv_reason = `target request is not a modifiable K or T request of this system`.
+        RETURN.
+      ENDIF.
+      IF ls_target-trfunction = 'K'.
+        SELECT SINGLE trkorr FROM e070 INTO @DATA(lv_task) ##NEEDED
+          WHERE strkorr = @ls_target-trkorr AND as4user = @sy-uname AND trstatus = 'D'.
+        IF sy-subrc <> 0.
+          rv_reason = `the caller has no modifiable task in the target request`.
+        ENDIF.
+      ENDIF.
+      RETURN.
+    ENDIF.
+    IF is_request-target_request_type <> 'K' AND is_request-target_request_type <> 'T'.
+      rv_reason = `targetRequestType must be K or T`.
+    ELSEIF is_request-target_text IS INITIAL.
+      rv_reason = `targetText is required for a new target request`.
+    ELSEIF is_request-target_request_type = 'T' AND is_request-target_system IS INITIAL.
+      rv_reason = `targetSystem is required for a new transport of copies`.
+    ENDIF.
   ENDMETHOD.
 
   METHOD register.
@@ -415,7 +490,10 @@ CLASS zcl_nova_retrofit IMPLEMENTATION.
       EXCEPTIONS
         OTHERS    = 1.
     IF sy-subrc <> 0.
+      " Drop partial E071/E071K rows; a request created above is rolled back too.
+      ROLLBACK WORK.
       APPEND |objects imported but not recorded in { cs_result-target_request }; record them in SE09| TO cs_result-messages.
+      CLEAR cs_result-target_request.
       RETURN.
     ENDIF.
     COMMIT WORK AND WAIT.

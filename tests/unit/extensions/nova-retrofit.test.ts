@@ -112,6 +112,15 @@ describe('nova-retrofit: namespace rule', () => {
     [{ pgmid: 'R3TR', type: 'TABU', name: 'T001W' }, 'W', 'allowed'],
     [{ pgmid: 'R3TR', type: 'TABU', name: 'T001W' }, 'K', 'sap_object'],
     [{ pgmid: 'CORR', type: 'RELE', name: 'x' }, 'K', 'unsupported'],
+    [{ pgmid: 'LIMU', type: 'REPS', name: 'LZFOOU01' }, 'K', 'allowed'],
+    [{ pgmid: 'R3TR', type: 'PROG', name: 'SAPMZFOO' }, 'K', 'allowed'],
+    [{ pgmid: 'LIMU', type: 'REPS', name: 'SAPLZFOO' }, 'K', 'allowed'],
+    [{ pgmid: 'LIMU', type: 'REPS', name: 'LSVIMU01' }, 'K', 'sap_object'],
+    [{ pgmid: 'R3TR', type: 'PROG', name: 'SAPMV45A' }, 'W', 'sap_object'],
+    [{ pgmid: 'R3TR', type: 'TABU', name: 'AGR_USERS' }, 'W', 'sensitive_table'],
+    [{ pgmid: 'R3TR', type: 'TABU', name: 'USR02' }, 'W', 'sensitive_table'],
+    [{ pgmid: 'R3TR', type: 'TABU', name: 'RFCDES' }, 'W', 'sensitive_table'],
+    [{ pgmid: 'R3TR', type: 'TDAT', name: 'T000' }, 'W', 'sensitive_table'],
   ])('%o in a %s request is %s', (object, type, verdict) => {
     expect(classifyObject(object, type, ['/ACME/'])).toBe(verdict);
   });
@@ -139,6 +148,28 @@ describe('nova-retrofit: preview', () => {
     const out = parse(await tool('Custom_NovaRetrofitPreview').handler({ request: 'ECCK900010' }, ctx));
     expect(out.importable).toBe(false);
     expect(String(out.reasons)).toContain('SAPMV45A: sap_object');
+  });
+
+  it.each([
+    [
+      'ignores CORR comment entries',
+      preview([...customer, { pgmid: 'CORR', type: 'RELE', name: 'x', verdict: 'unsupported' }]),
+      true,
+      '',
+    ],
+    ['no objects', preview([{ pgmid: 'CORR', type: 'RELE', name: 'x', verdict: 'unsupported' }]), false, 'no objects'],
+    [
+      'not in the transport directory',
+      preview(customer, { inTransportDirectory: false }),
+      false,
+      'transport directory',
+    ],
+    ['another source system', preview(customer, { sourceSystem: 'XYZ' }), false, 'not the configured ECC'],
+  ])('%s', async (_label, answer, importable, reason) => {
+    const { ctx } = mockCtx({ [previewPath]: answer });
+    const out = parse(await tool('Custom_NovaRetrofitPreview').handler({ request: 'ECCK900010' }, ctx));
+    expect(out.importable).toBe(importable);
+    if (reason) expect(String(out.reasons)).toContain(reason);
   });
 
   it('refuses an answer for another request or from another package', async () => {
@@ -245,6 +276,77 @@ describe('nova-retrofit: import', () => {
     await expect(
       tool('Custom_NovaRetrofitImport').handler({ request: 'ECCK900010', targetRequest: 'S4DK900100' }, ctx),
     ).rejects.toThrow(/not in S4DK900100/);
+  });
+
+  const importedAnswer = {
+    ...env,
+    request: 'ECCK900010',
+    outcome: 'imported',
+    returnCode: 4,
+    steps: [{ step: 'I', returnCode: 4, text: '' }],
+    messages: [],
+    targetRequest: 'S4DK900100',
+  };
+
+  it.each([
+    ['return code 8', { returnCode: 8 }],
+    ['a step with rc 8', { steps: [{ step: 'G', returnCode: 8, text: '' }] }],
+    ['no target request', { targetRequest: '' }],
+  ])('refuses an "imported" answer with %s', async (_label, patch) => {
+    const { ctx } = mockCtx({
+      [previewPath]: preview(customer),
+      [`${SERVICE}/import`]: { ...importedAnswer, ...patch },
+    });
+    await expect(tool('Custom_NovaRetrofitImport').handler(importArgs, ctx)).rejects.toThrow(/inconsistent import/);
+  });
+
+  it.each(['import_failed', 'imported_not_registered'])('passes the %s outcome through', async (outcome) => {
+    const { ctx } = mockCtx({
+      [previewPath]: preview(customer),
+      [`${SERVICE}/import`]: {
+        ...env,
+        request: 'ECCK900010',
+        outcome,
+        returnCode: 8,
+        messages: ['tp rc 8'],
+        targetRequest: '',
+      },
+    });
+    const out = parse(await tool('Custom_NovaRetrofitImport').handler(importArgs, ctx));
+    expect(out).toMatchObject({ outcome, returnCode: 8 });
+    expect(out.targetRequest).toBeUndefined();
+  });
+
+  it('forwards importAgain and other chosen modes', async () => {
+    const { ctx } = mockCtx({ [previewPath]: preview(customer), [`${SERVICE}/import`]: importedAnswer });
+    await tool('Custom_NovaRetrofitImport').handler(
+      { ...importArgs, options: { importAgain: true, ignoreComponentVersion: true } },
+      ctx,
+    );
+    expect(JSON.parse(String(ctx.httpCalls[1]?.body)).options).toMatchObject({
+      importAgain: true,
+      ignoreComponentVersion: true,
+      overwriteOriginals: false,
+    });
+  });
+
+  it('accepts T with a valid targetSystem and refuses a malformed one', async () => {
+    const bad = mockCtx({});
+    await expect(
+      tool('Custom_NovaRetrofitImport').handler(
+        { request: 'ECCK900010', targetRequestType: 'T', targetText: 'x', targetSystem: 'S4Q\r\nX: 1' },
+        bad.ctx,
+      ),
+    ).rejects.toThrow(/targetSystem must be/);
+    const ok = mockCtx({ [previewPath]: preview(customer), [`${SERVICE}/import`]: importedAnswer });
+    await tool('Custom_NovaRetrofitImport').handler(
+      { request: 'ECCK900010', targetRequestType: 'T', targetText: 'x', targetSystem: 's4q.100' },
+      ok.ctx,
+    );
+    expect(JSON.parse(String(ok.ctx.httpCalls[1]?.body))).toMatchObject({
+      targetRequestType: 'T',
+      targetSystem: 'S4Q.100',
+    });
   });
 
   it('rejects extra keys in the input schema', () => {

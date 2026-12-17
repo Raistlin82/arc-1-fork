@@ -31,7 +31,25 @@ const NOTE_TYPES = new Set(['NOTE', 'CINS']);
 /** E071 object types that carry table contents (Customizing). */
 const TABLE_CONTENT_TYPES = new Set(['TABU', 'TDAT', 'VDAT', 'CDAT']);
 
-export type ObjectVerdict = 'allowed' | 'sap_note' | 'sap_object' | 'unsupported';
+export type ObjectVerdict = 'allowed' | 'sap_note' | 'sap_object' | 'sensitive_table' | 'unsupported';
+
+/**
+ * Tables whose contents are never imported automatically, even in a Customizing request: users,
+ * roles, RFC destinations, transport and client control, security stores (same list as the ABAP
+ * sample's is_sensitive_table).
+ */
+const SENSITIVE_TABLE = /^(?:USR|UST|USH|USL|AGR_|PRGN|RFC|TMS|E07|SSF|STRUST)|^(?:T000|TPALOG|TVARVC)$/;
+
+export function isSensitiveTable(name: string): boolean {
+  return SENSITIVE_TABLE.test(name.trim().toUpperCase());
+}
+
+/** Function-group programs/includes and module pools carry the customer name after a prefix. */
+function stripProgramPrefix(name: string): string {
+  if (/^SAP[LM][ZY]/.test(name)) return name.slice(4);
+  if (/^L[ZY]/.test(name)) return name.slice(1);
+  return name;
+}
 
 /** The owner name of an E071 entry: LIMU sub-objects carry it in their first 30 characters. */
 function ownerName(pgmid: string, name: string): string {
@@ -47,8 +65,9 @@ function isCustomerName(name: string, namespaces: readonly string[]): boolean {
 
 /**
  * Classify one E071 entry for automatic retrofit (same rule as the ABAP sample's `classify`):
- * customer-namespace repository objects are allowed; table contents are allowed in a Customizing
- * request (type W), otherwise only for customer tables; SAP notes / correction instructions and
+ * customer-namespace repository objects (including `LZ…`/`SAPLZ…`/`SAPMZ…` function-group and
+ * module-pool programs) are allowed; table contents are allowed in a Customizing request (type W),
+ * otherwise only for customer tables, and never for the sensitive tables above; SAP notes / correction instructions and
  * anything SAP-owned go to a person. CORR comment entries are ignored by the caller.
  */
 export function classifyObject(
@@ -60,8 +79,12 @@ export function classifyObject(
   const type = object.type.trim().toUpperCase();
   if (NOTE_TYPES.has(type)) return 'sap_note';
   if (!['R3TR', 'LIMU', 'R3OB'].includes(pgmid)) return 'unsupported';
-  if (TABLE_CONTENT_TYPES.has(type) && requestType === 'W') return 'allowed';
-  return isCustomerName(ownerName(pgmid, object.name), namespaces) ? 'allowed' : 'sap_object';
+  const owner = ownerName(pgmid, object.name).toUpperCase();
+  if (TABLE_CONTENT_TYPES.has(type)) {
+    if (isSensitiveTable(owner)) return 'sensitive_table';
+    if (requestType === 'W') return 'allowed';
+  }
+  return isCustomerName(stripProgramPrefix(owner), namespaces) ? 'allowed' : 'sap_object';
 }
 
 const envelope = {
@@ -76,7 +99,7 @@ const objectSchema = z.object({
   pgmid: z.string().max(4),
   type: z.string().max(4),
   name: z.string().max(120),
-  verdict: z.enum(['allowed', 'sap_note', 'sap_object', 'unsupported']),
+  verdict: z.enum(['allowed', 'sap_note', 'sap_object', 'sensitive_table', 'unsupported']),
 });
 
 export const previewResponseSchema = z.object({
