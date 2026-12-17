@@ -363,6 +363,24 @@ The repository root doubles as a **single-plugin Claude Code marketplace**.
 Skills load namespaced as `/arc-1:<skill>`. `plugin.json` `$.version` is bumped by release-please.
 Validate locally with `claude plugin validate .`. Guard: `tests/unit/plugin/plugin-manifest.test.ts`.
 
+### Fork: the pinned commit (refresh on every round on `main`)
+
+In this fork the three client configs — `mcp.json`, `.cursor-plugin/mcp.json` and the inline
+`mcpServers` of `.claude-plugin/plugin.json` — start `npx -y github:Raistlin82/arc-1-fork#<commit>`,
+never the moving tip of the default branch. A file cannot contain its own commit, so the pin always
+names an **earlier** commit that is already on `main`. After each merge round on `main`:
+
+1. Take the new tip: `git fetch origin main && git rev-parse --short=12 origin/main` (12 characters:
+   npm 10's `npx` rejects the full 40-character form for GitHub specs).
+2. Replace the old 12-character commit in all three files (same value in each).
+3. Run `npx vitest run tests/unit/plugin/plugin-manifest.test.ts` (requires the pin, identical in the
+   three configs), then merge the bump through the normal branch flow. The bump commit itself is not the
+   pinned one; the next round pins it.
+
+Check that the pinned commit is on `main` (`git merge-base --is-ancestor <commit> origin/main`) and that
+its CI is green before you bump. `mbt` (used by the `btp:*` scripts) is pinned the same way as an exact
+devDependency; `tests/unit/server/mbt-pin.test.ts` guards it.
+
 ### Submit to the Community Marketplace (optional)
 
 - **claude.ai** (Team/Enterprise + directory-management access): https://claude.ai/admin-settings/directory/submissions/plugins/new
