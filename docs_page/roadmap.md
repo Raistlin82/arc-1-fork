@@ -1085,7 +1085,14 @@ the client the step ran in when TARSYSTEM has no suffix; whether TPALOG `TPSTAT_
 scenario, how imported requests look in the arrival system's E070/E071/E071K (`TRSTATUS`,
 `AS4DATE`/`AS4TIME` = development release or import time, `TARSYSTEM`), with ADT read-only through a
 dedicated production instance. Residual risk: a wrong `ARC1_IDE_SYSTEM_ID` (copied between instances)
-can attribute TPSTAT rows to the wrong system when TPALOG holds no contradicting row.
+can attribute TPSTAT rows to the wrong system when TPALOG holds no contradicting row. Also open:
+whether TPSTAT has a `TARSYSTEM` column on the customer's release (not read today, so an absent
+column cannot make SAP refuse the TPSTAT query; reading it where present would tighten attribution),
+and whether the SQL `TARSYSTEM LIKE '<SID>%'` filter and the `TPSTAT_KEY IN … AND TARSYSTEM NOT LIKE`
+cross-check run on 7.50/7.51. Settled by the PO on 2026-12-17 after the independent verification (see
+ADR-0017): a read cut at the row cap answers `incomplete`, never `imported`/`failed`; for a `SID`
+target the newest main import over all clients decides, and Nova passes `SID.CLIENT` when it knows
+the client.
 
 **Resume with.** The ECC test system (then production) with 3–5 recently imported change requests,
 including one imported after the last STMS import-history refresh and one with return code 8: compare

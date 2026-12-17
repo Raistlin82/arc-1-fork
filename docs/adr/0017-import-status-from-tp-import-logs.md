@@ -1,6 +1,7 @@
 # ADR 0017 — Import status of released requests from the tp import logs
 
-**Status:** Accepted for the fork, pending live qualification (2026-12-17)
+**Status:** Accepted for the fork, pending live qualification (2026-12-17; amended the same day after
+the independent verification, see "PO decisions of 2026-12-17")
 **Related:** [ADR-0014](0014-released-transport-read-for-double-maintenance.md),
 [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
 [research](../research/2026-12-17-transport-import-status.md), roadmap
@@ -32,25 +33,56 @@ every release). Neither alone is complete; the authoritative ALOG is reachable o
    `SAPRead.TABLE_QUERY` is denied; a deny of `SAPTransport.import_status`, `SAPTransport`,
    `SAPRead.TABLE_QUERY`, `SAPRead` or `SAP.read` denies it at dispatch. Not admitted on multi-target
    routes (deny-by-default allowlist unchanged).
-3. **Conservative rule.** `imported` only with a main-import step `I` whose return code is below 8;
-   `failed` for 8 or higher; `in_progress` for 5000+ or a TPSTAT main import without a code;
-   otherwise `no_evidence` with the TPALOG copy end — never "not imported". RC 152 is ignored. Errors
-   can only delay a carry-over, never advance it.
+3. **Conservative rule.** `imported` only with a main-import step `I` whose return code is below 8
+   (so `0005` and `0007` count, like `0000`–`0006`); `failed` for 8 or higher; `in_progress` for
+   5000+ or a main import (TPALOG or TPSTAT) without a readable return code; `incomplete` when the
+   rows read for the request were cut at the row cap (see 6); otherwise `no_evidence` with the TPALOG
+   copy end — never "not imported". RC 152 is ignored. Errors can only delay a carry-over, never
+   advance it.
 4. **TPSTAT attribution.** TPSTAT rows decide only when the server confirms the connected system is
    the target: `ARC1_IDE_SYSTEM_ID` (the configured real SID) equals the target SID, and no TPSTAT row
    belongs to a tp call (TPSTAT `TIMESTAMP` = TPALOG `TPSTAT_KEY`) that TPALOG records for another
    system. Otherwise they are shown, not used. A wrong `ARC1_IDE_SYSTEM_ID` (for example copied from
-   another instance) is the residual risk; it is documented as safety-relevant. TPALOG rows are
-   filtered by `TARSYSTEM`, so they may answer for another system of the same transport directory.
+   another instance) is the residual risk; it is documented as safety-relevant. TPALOG is filtered
+   by `TARSYSTEM` in SQL (`LIKE '<SID>%'`, exact match client-side), so the rows of other systems of
+   the same transport domain neither answer for the target nor count against the row cap. Because
+   that read no longer returns other systems, the cross-check is a separate bounded query:
+   `TPSTAT_KEY IN (<TPSTAT keys>) AND TARSYSTEM NOT LIKE '<SID>%'` — any row withdraws attribution,
+   and an SAP refusal of that query withdraws it too (the check can no longer be made).
+   **TPSTAT `TARSYSTEM` is not read.** The research lists it only "on newer releases" and its
+   presence per release is not live-qualified; asking for a column that is absent makes SAP refuse
+   the whole TPSTAT query, which would lose the evidence on exactly the older ECC systems Nova reads,
+   and retrying without it would hide real refusals. The configured SID plus the TPALOG cross-check
+   cover attribution; reading the column where it exists is part of FEAT-110.
 5. **Client.** A `SID.CLIENT` target needs the step's client — `TARSYSTEM` suffix, else TPALOG
-   `TRCLI` or TPSTAT `TARCLI` — to equal it or be `ALL`; a blank client is shown, never decisive. A
-   `SID` target counts an import into at least one client. `overallReturnCode` groups one tp call by
-   its key, else the steps after the previous main import.
-6. **Degradation.** An SAP-side refusal of one table (authorization, missing table) answers from the
-   other with `complete: false`, and `no_evidence` then makes no "up to" claim; both refused fails the call.
-   ARC-1's own gates are never degraded.
+   `TRCLI` or TPSTAT `TARCLI` — to equal it or be `ALL`; a blank client is shown, never decisive. For a
+   `SID` target the **newest main import over all clients decides** (PO decision 2026-12-17): a
+   clean import into client 100 followed by a failed one into client 200 answers `failed`. This is
+   the prudent rule — it can only delay a carry-over. A caller that knows the client (Nova, for the
+   client its carry-over rule waits for) passes `SID.CLIENT`; that form is supported and tested.
+   `overallReturnCode` groups one tp call by its key, else the steps after the previous main import.
+6. **Degradation.** An SAP-side refusal of one table (authorization, missing table — only an
+   `AdtApiError`) answers from the other with `complete: false`, and `no_evidence` then makes no "up
+   to" claim; both refused fails the call. ARC-1's own gates (safety ceiling, blocklist, data budget)
+   are never degraded. Rows are read for ten requests at a time, at most 1,000 rows per table and
+   group, without ORDER BY (7.50/7.51 refuse it), so SAP drops arbitrary rows when a group is cut. A
+   request whose TPALOG rows (or attributed TPSTAT rows) were cut is **`incomplete`**: not decided,
+   `importedAt`/`returnCode`/`evidence` null, `stepsComplete: false`, the newest main import seen named
+   only in `outcome` (PO decision 2026-12-17).
 7. **Never writes.** No STMS refresh is triggered; reading TPALOG through data preview does not
    refresh it. Basis is advised to schedule the import-history refresh (Nova retrofit guide).
+
+## PO decisions of 2026-12-17 (after the independent verification)
+
+The verification report (`docs/audit/2026-12-17-verifica-transport-imports.md` on the verification
+branch) found two contract gaps; the PO decided:
+
+1. **A cut read never decides.** With an incomplete TPALOG/TPSTAT read the answer is neither
+   `imported` nor `failed` but the explicit status `incomplete` (point 6); TPALOG is filtered by
+   `TARSYSTEM` in SQL so the cap is reached far less often (point 4).
+2. **The code's rule for a `SID` target stands** (newest main import over all clients decides), as the
+   prudent one; this ADR and `docs_page/tools.md` previously said "at least one client" and were
+   corrected (point 5). Callers that know the client pass `SID.CLIENT`.
 
 ## Consequences
 
@@ -60,6 +92,8 @@ every release). Neither alone is complete; the authoritative ALOG is reachable o
 - The same TPALOG caveat applies to the `nova-retrofit` `alreadyImported` answer.
 - In the PO's "after test/production" scenario Nova reads everything (released list, objects, code,
   remote ATC) from the chosen ECC system through its dedicated read-only ARC-1 instance, development
-  as fallback; `released_list` reports `origin` to tell imported requests from local ones there.
+  as fallback; `released_list` reports `origin` — the prefix of the request number, by convention the
+  SID of the system that created it (not guaranteed after a system copy or rename) — to tell imported
+  requests from local ones there.
 - Live qualification on the customer's ECC (formats, authorizations, refresh mechanism, accelerated
   step `i`) is open — FEAT-110.

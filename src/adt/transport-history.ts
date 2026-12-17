@@ -75,8 +75,9 @@ export interface ReleasedTransportKey {
 
 export interface ReleasedTransport {
   id: string;
-  /** SID of the system that created the request (the TRKORR prefix): on an arrival system it tells
-   *  imported requests apart from the system's own local ones. */
+  /** Prefix of the request number (first three TRKORR characters) — by convention the SID of the
+   *  system that created the request, not guaranteed after a system copy or rename. On an arrival
+   *  system it tells imported requests apart from the system's own local ones. */
   origin: string;
   description: string;
   owner: string;
