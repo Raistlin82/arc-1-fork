@@ -24,8 +24,15 @@ unitari con risposte SAP simulate, nessuna è una prova dal vivo.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `b6a58db` (codice e test). Il commit successivo aggiunge solo
+- **Commit da verificare:** `e575e4d` (codice e test). Il commit successivo aggiunge solo
   l'aggiornamento di questo documento.
+- **Terza verifica (fork):** `docs/audit/2026-12-17-verifica-fork-3.md` sul ramo
+  `verifica/fork-3-2026-12-17` (`938a1df`), verificato a `3f3acda`: ramo pronto per `main`, un SEGUITO
+  (A-S1), corretto in `e575e4d`: il controllo incrociato chiede 11 righe e solo più di 10 contano come
+  risposta tagliata, quindi una risposta completa di esattamente 10 righe non toglie più
+  un'attribuzione giusta. Prova `tests/unit/handlers/transport-imports.verifica3.test.ts` S1 (rossa
+  prima, verde dopo); S1b nuova (11 righe = tagliata); K3–K6 verdi; W2 e K6 ora modellano la risposta
+  tagliata con 11 righe, come la restituisce SAP con la nuova richiesta.
 - **Seconda verifica:** `docs/audit/2026-12-17-verifica-transport-imports-2.md` sul ramo
   `verifica/transport-imports-2-2026-12-17`, verificato a `2d4f681`: 0 BLOCCANTI, 0 IMPORTANTI, tre
   SEGUITI nuovi (N1–N3), tutti corretti qui sotto.
@@ -67,11 +74,11 @@ K1 e K2 (controlli) restano verdi. Le prove W1, W2, K1, K2 sono nel ramo
   `import_status`; su ABAP Cloud SAP rifiuterà quasi certamente TPALOG/TPSTAT e l'azione risponde con un
   errore. Coerente con `released_list source=tables`; la conferma della variante è del PO.
 
-## Gate su `b6a58db`
+## Gate su `e575e4d`
 
 Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
 `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
-(488 file, 13.086 test verdi).
+(489 file, 13.092 test verdi).
 
 ## Roadmap
 
