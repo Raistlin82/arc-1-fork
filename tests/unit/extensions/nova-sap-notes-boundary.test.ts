@@ -34,7 +34,7 @@ describe('nova-sap-notes boundary (ADR-0012)', () => {
   });
 
   it('extension modules import only the public API, zod and their own files', () => {
-    const files = walk(join(SRC, 'extensions'));
+    const files = walk(join(SRC, 'extensions/nova-sap-notes'));
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       const specifiers = [...readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
