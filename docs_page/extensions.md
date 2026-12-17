@@ -204,10 +204,11 @@ Refused with an `AdtSafetyError` unless **all** hold:
     admin sets `SAP_ALLOW_PLUGIN_DATA_READ=true` **and** `SAP_ALLOW_DATA_PREVIEW=true`:
     `await ctx.data.tableQuery('DD25L', { columns: ['VIEWNAME'], where: [{ field: 'VIEWNAME', op: '=', value: name }] })`.
     `SAP_BLOCKED_DATA_SOURCES`, the data-result limits and a `SAP_DENY_ACTIONS` entry on
-    `SAPRead.TABLE_QUERY` apply; columns are required; there is no free SQL. Core does **not** limit
-    which tables a data-scoped extension reads: keep a fixed table allowlist in your extension, load
-    only the extensions an instance needs, and deny a `Custom_*` tool by name to stop it. The audit
-    records the tool call, not the tables read.
+    `SAPRead.TABLE_QUERY` (or `SAP.read`) apply; columns are required; there is no free SQL. The
+    tool must declare the tables it reads in its definition (`dataTables: ['DD25L', …]`); ARC-1
+    refuses any other table, and a tool that declares none cannot read any. Load only the extensions
+    an instance needs and deny a `Custom_*` tool by name to stop it. The audit records the tool call,
+    not the tables read.
 
 !!! tip "Applying the package and transport allowlists yourself: `ctx.gates`"
     When your service creates or changes **repository objects**, ask the server ceiling before the
@@ -217,6 +218,7 @@ Refused with an `AdtSafetyError` unless **all** hold:
     ```ts
     if (!ctx.gates) throw new AdtSafetyError('host without ctx.gates: write refused');
     ctx.gates.checkTransportRequest(transport);     // SAP_ALLOWED_TRANSPORTS (empty = any)
+    ctx.gates.checkTransportWrite();                // SAP_ALLOW_TRANSPORT_WRITES, when you create or fill a request
     await ctx.gates.checkObjectPackage(pkg);        // SAP_ALLOWED_PACKAGES, subtree rules resolved, fail-closed
     if (await ctx.gates.isObjectPackageAllowed('$MYSVC')) throw new AdtSafetyError('service package is writable');
     ```
@@ -424,7 +426,7 @@ const res = await myReportTool.handler({ reportName: 'ZREPORT' }, ctx);
 expect(ctx.programRunCalls).toEqual(['ZREPORT']);
 ```
 
-Pass `gates` (any `{ checkObjectPackage, isObjectPackageAllowed, checkTransportRequest }` double) to test a tool that uses
+Pass `gates` (any `{ checkObjectPackage, isObjectPackageAllowed, checkTransportRequest, checkTransportWrite }` double) to test a tool that uses
 `ctx.gates`; without it the mock context has no gates, as on an older host.
 
 ---

@@ -349,12 +349,25 @@ describe('createPluginGates (ADR-0016)', () => {
     expect(() => denyAll.checkTransportRequest('DEVK900001')).toThrow(AdtSafetyError);
   });
 
+  it('checkTransportWrite needs SAP_ALLOW_WRITES and SAP_ALLOW_TRANSPORT_WRITES', () => {
+    const off = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
+    expect(() => off.checkTransportWrite()).toThrow(/allowWrites=false/);
+    const writesOnly = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowWrites: true }), 'Custom_X');
+    expect(() => writesOnly.checkTransportWrite()).toThrow(/allowTransportWrites=false/);
+    const on = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowWrites: true, allowTransportWrites: true }),
+      'Custom_X',
+    );
+    expect(() => on.checkTransportWrite()).not.toThrow();
+  });
+
   it('is frozen and exposes no configuration', () => {
     const gates = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
     expect(Object.isFrozen(gates)).toBe(true);
     expect(Object.keys(gates).sort()).toEqual([
       'checkObjectPackage',
       'checkTransportRequest',
+      'checkTransportWrite',
       'isObjectPackageAllowed',
     ]);
   });
@@ -368,7 +381,12 @@ describe('createPluginDataReader (ADR-0016)', () => {
 
   it('is off unless SAP_ALLOW_PLUGIN_DATA_READ is set', async () => {
     const { client, runTableQuery } = fakeClient();
-    const reader = createPluginDataReader(client, false, 'data', 'Custom_X');
+    const reader = createPluginDataReader(client, {
+      allowPluginDataRead: false,
+      toolScope: 'data',
+      opLabel: 'Custom_X',
+      dataTables: ['DD25L'],
+    });
     await expect(reader.tableQuery('DD25L', { columns: ['VIEWNAME'] })).rejects.toThrow(/SAP_ALLOW_PLUGIN_DATA_READ/);
     expect(runTableQuery).not.toHaveBeenCalled();
   });
@@ -376,10 +394,20 @@ describe('createPluginDataReader (ADR-0016)', () => {
   it('needs a data-scoped tool and explicit columns', async () => {
     const { client, runTableQuery } = fakeClient();
     await expect(
-      createPluginDataReader(client, true, 'read', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+      createPluginDataReader(client, {
+        allowPluginDataRead: true,
+        toolScope: 'read',
+        opLabel: 'Custom_X',
+        dataTables: ['DD25L'],
+      }).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
     ).rejects.toThrow(/needs scope 'data'/);
     await expect(
-      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: [] }),
+      createPluginDataReader(client, {
+        allowPluginDataRead: true,
+        toolScope: 'data',
+        opLabel: 'Custom_X',
+        dataTables: ['DD25L'],
+      }).tableQuery('DD25L', { columns: [] }),
     ).rejects.toThrow(/explicit columns/);
     expect(runTableQuery).not.toHaveBeenCalled();
   });
@@ -387,7 +415,12 @@ describe('createPluginDataReader (ADR-0016)', () => {
   it("delegates to core's TABLE_QUERY path with copies of the arguments", async () => {
     const { client, runTableQuery } = fakeClient();
     const where = [{ field: 'VIEWNAME', op: '=', value: 'ZV' }];
-    await createPluginDataReader(client, true, 'sql', 'Custom_X').tableQuery('DD25L', {
+    await createPluginDataReader(client, {
+      allowPluginDataRead: true,
+      toolScope: 'sql',
+      opLabel: 'Custom_X',
+      dataTables: ['DD25L'],
+    }).tableQuery('DD25L', {
       columns: ['VIEWNAME'],
       where,
       maxRows: 5,
@@ -399,16 +432,53 @@ describe('createPluginDataReader (ADR-0016)', () => {
     const { client, runTableQuery } = fakeClient();
     for (const deny of ['SAPRead.TABLE_QUERY', 'SAPRead.TABLE_*', 'SAPRead']) {
       await expect(
-        createPluginDataReader(client, true, 'data', 'Custom_X', [deny]).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+        createPluginDataReader(client, {
+          allowPluginDataRead: true,
+          toolScope: 'data',
+          opLabel: 'Custom_X',
+          denyActions: [deny],
+          dataTables: ['DD25L'],
+        }).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
       ).rejects.toThrow(/SAP_DENY_ACTIONS/);
     }
     expect(runTableQuery).not.toHaveBeenCalled();
   });
 
+  it('honors the hyperfocused SAP.read denial and the per-request safety deny list', async () => {
+    const { client, runTableQuery } = fakeClient();
+    const opts = { allowPluginDataRead: true, toolScope: 'data' as const, opLabel: 'Custom_X', dataTables: ['DD25L'] };
+    await expect(
+      createPluginDataReader(client, { ...opts, denyActions: ['SAP.read'] }).tableQuery('DD25L', { columns: ['A'] }),
+    ).rejects.toThrow(/SAP_DENY_ACTIONS/);
+    const denied = { runTableQuery, safety: { denyActions: ['SAPRead.TABLE_QUERY'] } } as unknown as AdtClient;
+    await expect(createPluginDataReader(denied, opts).tableQuery('DD25L', { columns: ['A'] })).rejects.toThrow(
+      /SAP_DENY_ACTIONS/,
+    );
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it('reads only the tables the tool declared (none declared = none)', async () => {
+    const { client, runTableQuery } = fakeClient();
+    const base = { allowPluginDataRead: true, toolScope: 'data' as const, opLabel: 'Custom_X' };
+    await expect(createPluginDataReader(client, base).tableQuery('DD25L', { columns: ['A'] })).rejects.toThrow(
+      /declared dataTables/,
+    );
+    const reader = createPluginDataReader(client, { ...base, dataTables: ['dd25l', 'DD26S'] });
+    await expect(reader.tableQuery('USR02', { columns: ['BNAME'] })).rejects.toThrow(/declared dataTables/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+    await reader.tableQuery(' dd25l ', { columns: ['A'] });
+    expect(runTableQuery).toHaveBeenCalledWith('DD25L', { columns: ['A'] });
+  });
+
   it('still needs SAP_ALLOW_DATA_PREVIEW through the real client', async () => {
     const client = new AdtClient({ safety: { ...defaultSafetyConfig(), allowDataPreview: false } } as never);
     await expect(
-      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+      createPluginDataReader(client, {
+        allowPluginDataRead: true,
+        toolScope: 'data',
+        opLabel: 'Custom_X',
+        dataTables: ['DD25L'],
+      }).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
     ).rejects.toThrow(AdtSafetyError);
   });
 });

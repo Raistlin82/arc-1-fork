@@ -104,6 +104,7 @@ export function sanitizeConfigForUi(config: ServerConfig): Record<string, unknow
       paths: config.plugins,
       allowExecute: config.allowPluginExecute,
       allowRawWrites: config.allowPluginRawWrites,
+      allowDataRead: config.allowPluginDataRead,
     },
     lint: {
       config: config.abaplintConfig,
@@ -197,6 +198,8 @@ export function sanitizeSafetyConfig(config: ServerConfig): Record<string, unkno
     allowFreeSQL: config.allowFreeSQL,
     allowTransportWrites: config.allowTransportWrites,
     allowGitWrites: config.allowGitWrites,
+    allowTransportHistoryRead: config.allowTransportHistoryRead,
+    allowPluginDataRead: config.allowPluginDataRead,
     blockedDataSources: config.blockedDataSources,
     allowedPackages: config.allowedPackages,
     allowedTransports: config.allowedTransports,

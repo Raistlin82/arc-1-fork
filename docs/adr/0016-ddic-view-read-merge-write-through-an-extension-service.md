@@ -46,16 +46,18 @@ of a development system, called by an in-tree extension.
    its own non-ADT service gets checks against the per-request server ceiling:
    `checkObjectPackage(pkg)` and `isObjectPackageAllowed(pkg)` (core's `SAP_ALLOWED_PACKAGES`
    decision including subtree resolution; an undecidable case throws, never answers "no") and
-   `checkTransportRequest(tr)` (`SAP_ALLOWED_TRANSPORTS`). They grant nothing; refusals carry a
+   `checkTransportRequest(tr)` (`SAP_ALLOWED_TRANSPORTS`), and `checkTransportWrite()`
+   (`SAP_ALLOW_WRITES` + `SAP_ALLOW_TRANSPORT_WRITES`, used by `nova-retrofit`). They grant nothing; refusals carry a
    generic message without the allowlists. Plugins are not loaded in multi-target mode; the gates
    refuse there instead of approximating its rules.
    **Second core addition: `ctx.data.tableQuery`** (`createPluginDataReader`), table reads for
    extension tools that declare `data` scope, behind a new default-off opt-in
    `SAP_ALLOW_PLUGIN_DATA_READ`. It is core's `runTableQuery` (SAPQuery `TABLE_QUERY`), so
    `SAP_ALLOW_DATA_PREVIEW`, `SAP_BLOCKED_DATA_SOURCES`, the data-result limits and a
-   `SAP_DENY_ACTIONS` entry on `SAPRead.TABLE_QUERY` apply unchanged; explicit columns are required
-   and there is no free SQL. Core does not restrict which tables a data-scoped extension reads; the
-   table allowlist is the extension's own discipline, and the audit records the tool, not the tables.
+   `SAP_DENY_ACTIONS` entry on `SAPRead.TABLE_QUERY` (or `SAP.read`, from the server or the
+   per-request deny list) apply unchanged; explicit columns are required and there is no free SQL.
+   Each tool declares its tables (`dataTables` in the tool definition); core refuses any other table,
+   and no declaration means no table. The audit records the tool, not the tables.
 3. **The extension `nova-object-writer`** (`src/extensions/nova-object-writer/`) is inert until listed
    in `ARC1_PLUGINS` and has three tools:
    - `Custom_NovaViewRead` (`read`) — `GET <service>/view?name=`; the service reads the active
@@ -140,8 +142,10 @@ Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keepi
 - Nova reads a classic view completely on S/4HANA (ECC: open decision), merges the ECC changes into an adjusted
   S/4HANA copy and writes it on a transport, under the same package and transport ceiling as core
   ADT writes, once each kind is qualified live.
-- `ctx.gates` is available to every extension; it only narrows. `ctx.data` lets any loaded extension
-  with a `data` tool read tables once the admin opts in: load only the extensions an instance needs.
+- `ctx.gates` is available to every extension; it only narrows. `ctx.data` lets a loaded extension's
+  `data` tool read the tables it declares once the admin opts in: load only the extensions an instance
+  needs. A `data`-scoped user can still run `SAPRead TABLE_QUERY` on any non-blocked table; no deny entry
+  separates the two routes yet (roadmap FEAT-109).
 - An update replaces whole sections; a concurrent change makes it refuse (the caller re-reads and
   re-merges), except in the short window described above.
 - A view recorded by `RS_CORR_INSERT` whose `DDIF_VIEW_PUT` then fails leaves a request entry without

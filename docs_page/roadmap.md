@@ -109,6 +109,7 @@ sequence.
 | [FEAT-106](#feat-106) | Live qualification of the Nova retrofit import | P1 | M | Needs environment | Integration |
 | [FEAT-107](#feat-107) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
 | [FEAT-108](#feat-108) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
+| [FEAT-109](#feat-109) | Separate deny key for extension table reads (`ctx.data`) | P3 | S | Revisit on trigger | Security |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -1061,6 +1062,25 @@ needs its own ADR and security review. The manual SE54 step is documented in the
 
 **Resume when.** FEAT-107 qualified the view kinds and the volume of maintenance views makes the
 manual step a bottleneck; start with an SAP-documented generation interface for the target release.
+
+<a id="feat-109"></a>
+### FEAT-109 — Separate deny key for extension table reads (`ctx.data`)
+
+- **Priority / effort / status:** P3 / S / Revisit on trigger
+- **Category:** Security
+
+**Idea.** `ctx.data` (ADR-0016) is refused by the same `SAP_DENY_ACTIONS` entries as
+`SAPRead TABLE_QUERY` (`SAPRead.TABLE_QUERY`, `SAP.read`). An administrator who wants the Nova
+DDIC-table read on ECC but not the free built-in table query for the same `data` users has no entry
+that separates the two: the built-in query then stays open on every table not in
+`SAP_BLOCKED_DATA_SOURCES`. Since ARC-1 now enforces each tool's declared `dataTables`, `ctx.data`
+could get its own key (for example the tool name only), so `SAPRead.TABLE_QUERY` can be denied alone.
+
+**Why it remains.** Decoupling weakens the current rule that denying `TABLE_QUERY` stops every table
+route; it needs a decision on the default and an update of ADR-0016 and R29.
+
+**Resume when.** A Nova ECC instance must offer the DDIC-view read while denying the built-in table
+query, or the security review of FEAT-107 asks for it.
 
 <a id="feat-102"></a>
 ### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service

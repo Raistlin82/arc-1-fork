@@ -56,6 +56,10 @@ export interface PluginGates {
   isObjectPackageAllowed(pkg: string): Promise<boolean>;
   /** Refuse unless `SAP_ALLOWED_TRANSPORTS` (empty = any) allows `transport`. */
   checkTransportRequest(transport: string): void;
+  /** Refuse unless the server allows transport mutations (`SAP_ALLOW_WRITES` and
+   *  `SAP_ALLOW_TRANSPORT_WRITES`), as `SAPTransport` create/release need. Call it before creating a
+   *  request or recording objects in one through a non-ADT service. */
+  checkTransportWrite(): void;
 }
 
 /** One table read through core's TABLE_QUERY path (ADR-0016). */
@@ -123,6 +127,9 @@ export interface PluginToolDefinition {
   /** System-type visibility, enforced in `tools/list`: a non-`all` tool is hidden when the resolved
    *  system type is known and differs (e.g. `btp` tool on an on-prem system). Default `all`. */
   readonly availableOn?: 'all' | 'onprem' | 'btp';
+  /** Tables this tool may read through `ctx.data` (ADR-0016). Enforced by the host on every call;
+   *  a tool that declares none cannot read any table. */
+  readonly dataTables?: readonly string[];
   handler(args: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
 

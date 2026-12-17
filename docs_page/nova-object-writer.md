@@ -118,7 +118,7 @@ Column names and stored formats are **to verify live on ECC**.
 | `SAP_ALLOW_DATA_PREVIEW` | `true` | Core data-preview gate that `TABLE_QUERY` needs. |
 | `SAP_BLOCKED_DATA_SOURCES` | optional | Applies; never list the DD tables above. |
 | `SAP_ALLOW_WRITES` | `false` | No writes on ECC. |
-| scopes | `data` for the Nova users | The tool declares `data`. `SAP_DENY_ACTIONS=SAPRead.TABLE_QUERY` also stops this tool; to stop only the built-in table queries, deny `SAPQuery` instead. |
+| scopes | `data` for the Nova users | The tool declares `data` and may read only the tables it declares (`dataTables`, enforced by ARC-1). `SAP_DENY_ACTIONS=SAPRead.TABLE_QUERY` (or `SAP.read`) also stops this tool. No deny entry stops only the built-in table queries: a user with `data` scope can also run `SAPRead` `TABLE_QUERY` on any table not listed in `SAP_BLOCKED_DATA_SOURCES`. Give `data` only to the Nova users, deny `SAPRead.TABLE_CONTENTS` if the free preview is not wanted, and list sensitive tables (e.g. `USR02`, `PA*`-style HR tables by exact name) in `SAP_BLOCKED_DATA_SOURCES`. |
 
 Every other tool of the extension needs the service and answers with a refusal on ECC.
 

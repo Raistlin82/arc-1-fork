@@ -119,13 +119,13 @@ function makePluginInvoke(def: PluginToolDefinition): (ctx: ToolDispatchContext)
         def.name,
       ),
       gates: createPluginGates(dispatchCtx.client, def.name),
-      data: createPluginDataReader(
-        dispatchCtx.client,
-        dispatchCtx.config.allowPluginDataRead,
-        def.policy.scope,
-        def.name,
-        dispatchCtx.config.denyActions,
-      ),
+      data: createPluginDataReader(dispatchCtx.client, {
+        allowPluginDataRead: dispatchCtx.config.allowPluginDataRead,
+        toolScope: def.policy.scope,
+        opLabel: def.name,
+        denyActions: dispatchCtx.config.denyActions,
+        dataTables: def.dataTables,
+      }),
       logger: pluginLogger(def.name),
       authInfo: dispatchCtx.authInfo
         ? {

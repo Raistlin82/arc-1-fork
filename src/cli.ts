@@ -888,6 +888,7 @@ export function createCliProgram(options: CreateCliProgramOptions = {}): Command
         ['allowTransportWrites', config.allowTransportWrites],
         ['allowGitWrites', config.allowGitWrites],
         ['allowTransportHistoryRead', config.allowTransportHistoryRead],
+        ['allowPluginDataRead', config.allowPluginDataRead],
         ['blockedDataSources', JSON.stringify(config.blockedDataSources)],
         ['allowedPackages', JSON.stringify(config.allowedPackages)],
         ['allowedTransports', JSON.stringify(config.allowedTransports)],

@@ -81,8 +81,10 @@ an instance bound to the ECC source and never in instances that agents use freel
 | `ARC1_PLUGINS` | `/home/vcap/app/dist/extensions/nova-retrofit/index.js` (buildpack) or the absolute path of `dist/extensions/nova-retrofit/index.js` | Loads the extension. |
 | `SAP_ALLOW_WRITES` | `true` | Server write ceiling; the import is a mutation. |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` | `true` | Allows the plugin `POST` to the ICF path. |
+| `SAP_ALLOW_TRANSPORT_WRITES` | `true` | The import records objects in a request or creates one: the same transport ceiling as `SAPTransport create`, checked through `ctx.gates` before any SAP call. |
+| `SAP_ALLOWED_TRANSPORTS` | optional, e.g. `S4DK9*` | Applied to an existing `targetRequest` through `ctx.gates`. A new request (`targetRequestType`) has no number yet and is not matched. |
 | `SAP_DENY_ACTIONS` | at least `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit` | **Required.** Otherwise `SAP_ALLOW_WRITES=true` would let the model rewrite the Nova service. |
-| `SAP_ALLOWED_PACKAGES` | must not match `$ZNOVA` (keep `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package. |
+| `SAP_ALLOWED_PACKAGES` | must not match `$ZNOVA` (keep `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package; the import refuses when it matches. It is **not** applied to each imported object: an import brings the request's customer objects into their own packages as they are. |
 | `NOVA_RETROFIT_SOURCE_SYSTEM` | **required**, e.g. `ECC` | SID of the ECC source; only `<SID>K…` requests are accepted. Must equal the ABAP constant `c_source_system`. |
 | `NOVA_RETROFIT_CUSTOMER_NAMESPACES` | e.g. `/ACME/,/ACME2/` (default empty) | Customer namespaces besides Z/Y. |
 | `NOVA_RETROFIT_LIVE_QUALIFIED` | `false` (default) | The import tool refuses every call until this is `true`. Set it only after the live checks. |

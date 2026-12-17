@@ -134,7 +134,12 @@ function setup(opts: Setup = {}) {
   const checkTransportRequest = vi.fn((tr: string) => {
     if (!tr.startsWith('DEV')) throw new AdtSafetyError(`transport '${tr}' is not allowed`);
   });
-  const gates: PluginGates = { checkObjectPackage, isObjectPackageAllowed, checkTransportRequest };
+  const gates: PluginGates = {
+    checkObjectPackage,
+    isObjectPackageAllowed,
+    checkTransportRequest,
+    checkTransportWrite: vi.fn(),
+  };
   const json = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
   const responses: Record<string, string> = {};
   if (opts.write !== undefined) responses[`${SERVICE}/view`] = json(opts.write);

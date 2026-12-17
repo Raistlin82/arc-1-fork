@@ -59,7 +59,13 @@ must not call (ADR-0009: no RFC or ABAP helpers in core).
    invalid component version, import again. The caller passes each one; the guide explains when each
    is needed for a request of another system (component version differs ECC → S/4HANA).
 6. **Gates** (as for ADR-0012/0013): `SAP_ALLOW_PLUGIN_RAW_WRITES` + `SAP_ALLOW_WRITES` + `write`
-   scope for the import, `read` scope for the preview, `$`-package check of the handler class before
+   scope for the import, plus the transport ceiling through `ctx.gates` (ADR-0016) before any SAP
+   call: `SAP_ALLOW_TRANSPORT_WRITES` (the import records objects in a request or creates one, as
+   `SAPTransport create` does), `SAP_ALLOWED_TRANSPORTS` on an existing target request, and a refusal
+   when `SAP_ALLOWED_PACKAGES` allows `$ZNOVA`; no `ctx.gates` means refused. **Explicit exception:**
+   `SAP_ALLOWED_PACKAGES` is not applied to each imported object, because the import brings the
+   request's customer objects into their own packages as they are (the preview does not read their
+   target packages). `read` scope for the preview, `$`-package check of the handler class before
    every call and in every answer, the import refused until `NOVA_RETROFIT_LIVE_QUALIFIED=true`, the
    tool deniable by name, every call audited. The instance must deny the core write tools and keep
    `$ZNOVA` out of `SAP_ALLOWED_PACKAGES` (operator obligation, as in R26/R27).

@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { MemoryFile, Registry } from '@abaplint/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { AdtClient } from '../../../src/adt/client.js';
+import { DataResultScope } from '../../../src/adt/data-result-context.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { type NovaRetrofitConfig, readConfig } from '../../../src/extensions/nova-retrofit/config.js';
 import {
@@ -15,7 +16,12 @@ import { createNovaRetrofitPlugin } from '../../../src/extensions/nova-retrofit/
 import { createNovaRetrofitTools } from '../../../src/extensions/nova-retrofit/tools.js';
 import { getToolRegistry, handleToolCall } from '../../../src/handlers/dispatch.js';
 import { buildLintConfig } from '../../../src/lint/config-builder.js';
-import { AdtSafetyError, type PluginToolDefinition, type ToolContext } from '../../../src/public/index.js';
+import {
+  AdtSafetyError,
+  type PluginGates,
+  type PluginToolDefinition,
+  type ToolContext,
+} from '../../../src/public/index.js';
 import { createMockToolContext } from '../../../src/public/testing.js';
 import { registerPluginTool } from '../../../src/server/plugin-loader.js';
 import type { ServerConfig } from '../../../src/server/types.js';
@@ -56,7 +62,20 @@ function preview(objects: Array<Record<string, string>>, extra: Record<string, u
 
 const customer = [{ pgmid: 'R3TR', type: 'PROG', name: 'ZPRICING', verdict: 'allowed' }];
 
-function mockCtx(responses: Record<string, unknown>, pkg: string | Error = '$ZNOVA') {
+function openGates(): PluginGates {
+  return {
+    checkObjectPackage: vi.fn(async () => undefined),
+    isObjectPackageAllowed: vi.fn(async () => false),
+    checkTransportRequest: vi.fn(),
+    checkTransportWrite: vi.fn(),
+  };
+}
+
+function mockCtx(
+  responses: Record<string, unknown>,
+  pkg: string | Error = '$ZNOVA',
+  gates: PluginGates | null = openGates(),
+) {
   const resolveObjectPackage = vi.fn(async () => {
     if (pkg instanceof Error) throw pkg;
     return pkg;
@@ -67,8 +86,9 @@ function mockCtx(responses: Record<string, unknown>, pkg: string | Error = '$ZNO
     ),
     client: { resolveObjectPackage } as unknown as ToolContext['client'],
     requestId: 'req-1',
+    ...(gates ? { gates } : {}),
   });
-  return { ctx, resolveObjectPackage };
+  return { ctx, resolveObjectPackage, gates };
 }
 
 const parse = (r: { content: { text: string }[] }) => JSON.parse(r.content[0].text) as Record<string, unknown>;
@@ -237,6 +257,39 @@ describe('nova-retrofit: import', () => {
     expect(out).toMatchObject({ outcome: 'imported', targetRequest: 'S4DK900100', returnCode: 4 });
   });
 
+  it('applies the transport ceiling through ctx.gates before any SAP call (fail-closed)', async () => {
+    const noGates = mockCtx({}, '$ZNOVA', null);
+    await expect(tool('Custom_NovaRetrofitImport').handler(importArgs, noGates.ctx)).rejects.toThrow(/ctx\.gates/);
+    expect(noGates.ctx.httpCalls).toEqual([]);
+
+    const noTransportWrites = openGates();
+    vi.mocked(noTransportWrites.checkTransportWrite).mockImplementation(() => {
+      throw new AdtSafetyError('allowTransportWrites=false');
+    });
+    const a = mockCtx({}, '$ZNOVA', noTransportWrites);
+    await expect(tool('Custom_NovaRetrofitImport').handler(importArgs, a.ctx)).rejects.toThrow(/allowTransportWrites/);
+    expect(a.ctx.httpCalls).toEqual([]);
+    expect(a.resolveObjectPackage).not.toHaveBeenCalled();
+
+    const restricted = openGates();
+    vi.mocked(restricted.checkTransportRequest).mockImplementation(() => {
+      throw new AdtSafetyError('not allowed by SAP_ALLOWED_TRANSPORTS.');
+    });
+    const b = mockCtx({}, '$ZNOVA', restricted);
+    await expect(
+      tool('Custom_NovaRetrofitImport').handler({ request: 'ECCK900010', targetRequest: 's4dk900099' }, b.ctx),
+    ).rejects.toThrow(/SAP_ALLOWED_TRANSPORTS/);
+    expect(restricted.checkTransportRequest).toHaveBeenCalledWith('S4DK900099');
+    expect(b.ctx.httpCalls).toEqual([]);
+
+    const servicePackageWritable = openGates();
+    vi.mocked(servicePackageWritable.isObjectPackageAllowed).mockResolvedValue(true);
+    const c = mockCtx({}, '$ZNOVA', servicePackageWritable);
+    await expect(tool('Custom_NovaRetrofitImport').handler(importArgs, c.ctx)).rejects.toThrow(/service package/);
+    expect(servicePackageWritable.isObjectPackageAllowed).toHaveBeenCalledWith('$ZNOVA');
+    expect(c.ctx.httpCalls).toEqual([]);
+  });
+
   it('refuses a request with an SAP note or SAP object without POSTing', async () => {
     const { ctx } = mockCtx({
       [previewPath]: preview([...customer, { pgmid: 'R3TR', type: 'NOTE', name: '0002267308', verdict: 'sap_note' }], {
@@ -378,7 +431,9 @@ describe('nova-retrofit: boundary and dispatch (ADR-0015)', () => {
   });
 
   it('is scope-gated and deniable by name through the dispatcher', async () => {
-    for (const def of createNovaRetrofitTools(qualified)) registerPluginTool(getToolRegistry(), 'nova-retrofit', def);
+    for (const def of createNovaRetrofitTools(qualified)) {
+      if (!getToolRegistry().has(def.name)) registerPluginTool(getToolRegistry(), 'nova-retrofit', def);
+    }
     const client = { http: {}, safety: unrestrictedSafetyConfig() } as unknown as AdtClient;
     const auth = (scopes: string[]) => ({ token: 't', scopes, clientId: 'c', extra: {} }) as never;
     const config = { systemType: 'onprem', denyActions: [] } as unknown as ServerConfig;
@@ -398,6 +453,32 @@ describe('nova-retrofit: boundary and dispatch (ADR-0015)', () => {
       auth(['admin']),
     );
     expect(denied.content[0].text).toMatch(/SAP_DENY_ACTIONS/);
+  });
+
+  it('needs SAP_ALLOW_TRANSPORT_WRITES through the real ctx.gates, before any SAP call', async () => {
+    for (const def of createNovaRetrofitTools(qualified)) {
+      if (!getToolRegistry().has(def.name)) registerPluginTool(getToolRegistry(), 'nova-retrofit', def);
+    }
+    const post = vi.fn();
+    const resolveObjectPackage = vi.fn(async () => '$ZNOVA');
+    const client = {
+      http: { post, get: vi.fn() },
+      safety: { ...unrestrictedSafetyConfig(), allowTransportWrites: false },
+      resolveObjectPackage,
+      createDataResultScope: () => new DataResultScope(1024 * 1024),
+    } as unknown as AdtClient;
+    const config = { systemType: 'onprem', denyActions: [], allowPluginRawWrites: true } as unknown as ServerConfig;
+    const result = await handleToolCall(
+      client,
+      config,
+      'Custom_NovaRetrofitImport',
+      { request: 'ECCK900010', targetRequestType: 'K', targetText: 'Retrofit' },
+      { token: 't', scopes: ['admin'], clientId: 'c', extra: {} } as never,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/allowTransportWrites=false/);
+    expect(post).not.toHaveBeenCalled();
+    expect(resolveObjectPackage).not.toHaveBeenCalled();
   });
 });
 

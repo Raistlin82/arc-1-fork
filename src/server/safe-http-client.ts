@@ -22,6 +22,7 @@ import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
 import type { AdtHttpClient, AdtResponse } from '../adt/http.js';
 import {
   checkOperation,
+  checkTransport,
   decidePackageAllowed,
   isTransportInWhitelist,
   OperationType,
@@ -299,6 +300,10 @@ export function createPluginGates(client: AdtClient, opLabel: string): PluginGat
     async isObjectPackageAllowed(pkg: string): Promise<boolean> {
       return decide(normalizePackage(pkg));
     },
+    checkTransportWrite(): void {
+      // Same ceiling as SAPTransport create/release: SAP_ALLOW_WRITES and SAP_ALLOW_TRANSPORT_WRITES.
+      checkTransport(client.safety, '', `${opLabel} (transport write)`, true);
+    },
     checkTransportRequest(transport: string): void {
       const upper = typeof transport === 'string' ? transport.trim().toUpperCase() : '';
       if (!TRANSPORT_REQUEST.test(upper)) {
@@ -313,20 +318,43 @@ export function createPluginGates(client: AdtClient, opLabel: string): PluginGat
   });
 }
 
+/** Options of {@link createPluginDataReader}. */
+export interface PluginDataReaderOptions {
+  /** Server opt-in `SAP_ALLOW_PLUGIN_DATA_READ`. */
+  allowPluginDataRead: boolean;
+  /** The calling tool's declared scope; `data` (or `sql`/`admin`) is required. */
+  toolScope: Scope;
+  /** The calling tool's name, for messages. */
+  opLabel: string;
+  /** Server `SAP_DENY_ACTIONS`; the per-request safety's deny list is added to it. */
+  denyActions?: readonly string[];
+  /** The tables the tool declared in `dataTables`; any other table is refused (none declared = none). */
+  dataTables?: readonly string[];
+}
+
+/** Upper-case, trimmed table names; anything else than a plain DDIC name is dropped (never matches). */
+function normalizeDeclaredTables(tables: readonly string[] | undefined): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const t of tables ?? []) {
+    if (typeof t !== 'string') continue;
+    const upper = t.trim().toUpperCase();
+    if (/^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_]{1,30}$/.test(upper)) out.add(upper);
+  }
+  return out;
+}
+
 /**
  * Build `ctx.data` (ADR-0016): table reads for extension tools through core's `runTableQuery`, so
  * `SAP_ALLOW_DATA_PREVIEW` (checkOperation Query), `SAP_BLOCKED_DATA_SOURCES` and the data-result
- * memory limits apply exactly as for `SAPQuery TABLE_QUERY`. On top: the server opt-in
- * `SAP_ALLOW_PLUGIN_DATA_READ`, a tool that declares `data` (or `sql`) scope, explicit columns, and no
- * free SQL. Plugins remain trusted in-process code; this is an API boundary, not a sandbox.
+ * memory limits apply exactly as for `SAPRead TABLE_QUERY`. On top: the server opt-in
+ * `SAP_ALLOW_PLUGIN_DATA_READ`, a tool that declares `data` (or `sql`) scope, the tool's own declared
+ * table allowlist (`dataTables`, enforced here, not by the extension), explicit columns, no free SQL,
+ * and the administrator's denial of the TABLE_QUERY route (also through the hyperfocused `SAP.read`).
+ * Plugins remain trusted in-process code; this is an API boundary, not a sandbox.
  */
-export function createPluginDataReader(
-  client: AdtClient,
-  allowPluginDataRead: boolean,
-  toolScope: Scope,
-  opLabel: string,
-  denyActions: readonly string[] = [],
-): PluginDataReader {
+export function createPluginDataReader(client: AdtClient, options: PluginDataReaderOptions): PluginDataReader {
+  const { allowPluginDataRead, toolScope, opLabel } = options;
+  const declared = normalizeDeclaredTables(options.dataTables);
   const reader: PluginDataReader = {
     async tableQuery(table, query) {
       if (!allowPluginDataRead) {
@@ -340,16 +368,23 @@ export function createPluginDataReader(
           `Extension tool '${opLabel}' declares scope '${toolScope}' and may not read table data (needs scope 'data').`,
         );
       }
-      // The administrator's denial of table queries covers extensions too.
-      if (isActionDenied('SAPRead', 'TABLE_QUERY', [...denyActions])) {
+      // The administrator's denial of table queries covers extensions too, from either deny list.
+      const denies = [...(options.denyActions ?? []), ...(client.safety?.denyActions ?? [])];
+      if (isActionDenied('SAPRead', 'TABLE_QUERY', denies) || isActionDenied('SAP', 'read', denies)) {
         throw new AdtSafetyError(
           `Extension tool '${opLabel}': table queries are denied by SAP_DENY_ACTIONS (SAPRead.TABLE_QUERY).`,
+        );
+      }
+      const upperTable = typeof table === 'string' ? table.trim().toUpperCase() : '';
+      if (!declared.has(upperTable)) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': table '${String(table)}' is not in the tool's declared dataTables; refused.`,
         );
       }
       if (!Array.isArray(query?.columns) || query.columns.length === 0) {
         throw new AdtSafetyError(`Extension tool '${opLabel}': ctx.data.tableQuery needs explicit columns.`);
       }
-      return client.runTableQuery(table, {
+      return client.runTableQuery(upperTable, {
         columns: [...query.columns],
         ...(query.where ? { where: query.where.map((w) => ({ ...w })) } : {}),
         ...(query.maxRows !== undefined ? { maxRows: query.maxRows } : {}),

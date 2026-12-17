@@ -43,7 +43,7 @@ import {
   type WriteResponse,
   writeResponseSchema,
 } from './contract.js';
-import { readViewFromDdic } from './ddic-reader.js';
+import { DDIC_TABLES, readViewFromDdic } from './ddic-reader.js';
 import { mergeViews } from './merge.js';
 
 /** ADT metadata URL used to read a view's REAL package (VIT generic workbench, read only). */
@@ -302,6 +302,7 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
       .strict(),
     policy: { scope: 'data', opType: OperationType.Query },
     availableOn: 'onprem',
+    dataTables: DDIC_TABLES,
     async handler(args, ctx) {
       if (!config.ddicRead) {
         refuse('the DDIC-table read is switched off (NOVA_OBJECT_WRITER_DDIC_READ=false).');

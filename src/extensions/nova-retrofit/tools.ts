@@ -12,8 +12,11 @@
 //   anything not importable, then asks the service to add the request to the import buffer, import
 //   it, read the return code and steps, and record the objects in a target request. Refused while
 //   NOVA_RETROFIT_LIVE_QUALIFIED is not true. Gated by the core raw-write gates on ctx.http.post
-//   (SAP_ALLOW_PLUGIN_RAW_WRITES + SAP_ALLOW_WRITES + this tool's write scope) and SAP's own
-//   authorizations of the caller.
+//   (SAP_ALLOW_PLUGIN_RAW_WRITES + SAP_ALLOW_WRITES + this tool's write scope), by the server's
+//   transport ceiling through ctx.gates (SAP_ALLOW_TRANSPORT_WRITES, SAP_ALLOWED_TRANSPORTS on an
+//   existing target request), by the rule that SAP_ALLOWED_PACKAGES never allows the service package,
+//   and by SAP's own authorizations of the caller. SAP_ALLOWED_PACKAGES is NOT applied per imported
+//   object: an import brings the request's objects as they are (ADR-0015, R28).
 //
 // Before every call the extension checks that the service's handler class belongs to the configured
 // local `$` package. Every call is audited by ARC-1's dispatcher as a plugin tool call.
@@ -23,6 +26,7 @@ import {
   AdtSafetyError,
   defineTool,
   OperationType,
+  type PluginGates,
   type PluginToolDefinition,
   type ToolContext,
 } from '../../public/index.js';
@@ -42,6 +46,30 @@ function requestHeaders(ctx: ToolContext): Record<string, string> {
   // Correlates the service's log with ARC-1's audit; required by the service on POST as a CSRF barrier.
   const requestId = ctx.requestId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64) || 'nova';
   return { ...JSON_HEADERS, 'X-Nova-Request-Id': requestId };
+}
+
+/**
+ * The server's transport ceiling applied to an import (fail-closed): the host must offer ctx.gates,
+ * transport mutations must be allowed (an import records objects in a request, or creates one), an
+ * existing target request must pass SAP_ALLOWED_TRANSPORTS, and SAP_ALLOWED_PACKAGES must not allow
+ * writes into the service package.
+ */
+export async function assertImportGates(
+  gates: PluginGates | undefined,
+  config: NovaRetrofitConfig,
+  targetRequest: string | undefined,
+): Promise<void> {
+  if (!gates) {
+    throw new AdtSafetyError('nova-retrofit: this ARC-1 host offers no write gates (ctx.gates); import refused.');
+  }
+  gates.checkTransportWrite();
+  if (targetRequest) gates.checkTransportRequest(targetRequest);
+  if (await gates.isObjectPackageAllowed(config.localPackage)) {
+    throw new AdtSafetyError(
+      `nova-retrofit: SAP_ALLOWED_PACKAGES allows writes into the service package ${config.localPackage}; ` +
+        'remove it (ADR-0015: the service package stays outside the write allowlist).',
+    );
+  }
 }
 
 /** Fail-closed check that the service's handler class lives in the configured local package. */
@@ -217,6 +245,7 @@ export function createNovaRetrofitTools(config: NovaRetrofitConfig): PluginToolD
         throw new Error('nova-retrofit: targetSystem must be SID, SID.CLIENT or /GROUP/.');
       }
 
+      await assertImportGates(ctx.gates, config, targetRequest);
       await verifyLocalServicePackage(ctx, config);
       const previewed = await readPreview(ctx, config, request);
       const verdict = localVerdict(previewed, config);
