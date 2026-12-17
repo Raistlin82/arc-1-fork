@@ -28,3 +28,18 @@ describe('npx mbt is pinned', () => {
     for (const [name] of using) expect(name.startsWith('btp:')).toBe(true);
   });
 });
+
+describe('the mta-validate CI job uses the pinned mbt', () => {
+  const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8');
+  const job = workflow.slice(workflow.indexOf('  mta-validate:'), workflow.indexOf('\n  gate:'));
+
+  it('downloads no second mbt and links nothing onto the npm bin', () => {
+    expect(job).toContain('npm ci --ignore-scripts');
+    expect(job).not.toMatch(/cloud-mta-build-tool\/releases|ln -s/);
+  });
+
+  it('checks that npx resolves exactly the version of package.json', () => {
+    expect(job).toContain('npx --no-install mbt --version');
+    expect(job).toContain("require('./package.json').devDependencies.mbt");
+  });
+});
