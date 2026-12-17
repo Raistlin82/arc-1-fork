@@ -32,6 +32,7 @@ import {
 import { hasRequiredScope, type Scope } from '../authz/policy.js';
 import { READ_ONLY_CLIENT_KEYS, type ReadOnlyAdtClient } from '../public/read-only-client.js';
 import type { PluginDataReader, PluginGates, PluginRunOps } from '../public/types.js';
+import { isActionDenied } from './deny-actions.js';
 
 /** The gated HTTP surface a plugin tool receives as `ctx.http`. GET/HEAD always; POST/PUT/DELETE to
  *  NON-ADT paths only when the server opts in — see {@link createSafeHttpClient}. */
@@ -324,6 +325,7 @@ export function createPluginDataReader(
   allowPluginDataRead: boolean,
   toolScope: Scope,
   opLabel: string,
+  denyActions: readonly string[] = [],
 ): PluginDataReader {
   const reader: PluginDataReader = {
     async tableQuery(table, query) {
@@ -336,6 +338,12 @@ export function createPluginDataReader(
       if (!hasRequiredScope([toolScope], 'data')) {
         throw new AdtSafetyError(
           `Extension tool '${opLabel}' declares scope '${toolScope}' and may not read table data (needs scope 'data').`,
+        );
+      }
+      // The administrator's denial of table queries covers extensions too.
+      if (isActionDenied('SAPRead', 'TABLE_QUERY', [...denyActions])) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': table queries are denied by SAP_DENY_ACTIONS (SAPRead.TABLE_QUERY).`,
         );
       }
       if (!Array.isArray(query?.columns) || query.columns.length === 0) {

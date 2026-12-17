@@ -222,5 +222,14 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
     );
     expect(JSON.parse(on.content[0].text)).toMatchObject({ source: 'ddic', exists: false });
     expect(runTableQuery.mock.calls.map((call) => (call as unknown[])[0])).toEqual(['DD25L']);
+    const denied = await handleToolCall(
+      c,
+      serverConfig({ allowPluginDataRead: true, denyActions: ['SAPRead.TABLE_QUERY'] } as Partial<ServerConfig>),
+      'Custom_NovaViewReadDdic',
+      { name: 'ZV_ORDERS' },
+      admin,
+    );
+    expect(denied.content[0].text).toMatch(/denied by SAP_DENY_ACTIONS/);
+    expect(runTableQuery).toHaveBeenCalledTimes(1);
   });
 });

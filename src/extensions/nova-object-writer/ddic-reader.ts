@@ -20,8 +20,13 @@ const MAX_ROWS = 400;
 export interface DdicReadResult {
   exists: boolean;
   package?: string;
-  activationState?: 'active' | 'active_with_inactive_version';
+  activationState?: 'active' | 'inactive' | 'active_with_inactive_version';
+  /** Present only when the mapping is complete and faithful; otherwise see `mappingProblems`. */
   definition?: ViewDefinition;
+  /** Why no definition is returned (fail-closed): truncation, negation, unsupported operator or class,
+   *  unmapped joins, a pending inactive version. A partial definition would mislead the merge. */
+  mappingProblems: string[];
+  /** Consistency problems of a complete definition (as from Custom_NovaViewRead). */
   problems: string[];
   /** Tables read, for the audit trail of the answer. */
   tablesRead: DdicTable[];
@@ -43,6 +48,12 @@ const DELIVERY_CLASSES = new Set(['A', 'C', 'L', 'G', 'E', 'S', 'W']);
 const val = (row: Record<string, string>, col: string): string => (row[col] ?? row[col.toLowerCase()] ?? '').trim();
 const num = (row: Record<string, string>, col: string): number => Number.parseInt(val(row, col), 10) || 0;
 
+/** `'O''BRIEN'` → `O'BRIEN`: strip the outer quotes, then unescape doubled quotes (same as the service). */
+export function unquoteConstant(stored: string): string {
+  const inner = /^'(.*)'$/s.exec(stored)?.[1] ?? stored;
+  return inner.replace(/''/g, "'");
+}
+
 /** Read one view from the DDIC tables and map it to the canonical format. */
 export async function readViewFromDdic(
   data: PluginDataReader,
@@ -50,7 +61,7 @@ export async function readViewFromDdic(
   language: string,
 ): Promise<DdicReadResult> {
   const tablesRead: DdicTable[] = [];
-  const problems: string[] = [];
+  const mappingProblems: string[] = [];
   const read = async (
     table: DdicTable,
     columns: string[],
@@ -64,8 +75,7 @@ export async function readViewFromDdic(
       where: where.map((w) => ({ field: w.field, op: '=', value: w.value })),
       maxRows: MAX_ROWS,
     });
-    if (res.rows.length >= MAX_ROWS)
-      problems.push(`${table}: ${MAX_ROWS} rows or more; the definition may be incomplete.`);
+    if (res.rows.length >= MAX_ROWS) mappingProblems.push(`${table}: ${MAX_ROWS} rows or more; definition incomplete.`);
     return res.rows;
   };
 
@@ -76,9 +86,20 @@ export async function readViewFromDdic(
   );
   const active = header.find((r) => val(r, 'AS4LOCAL') === 'A');
   if (!active) {
-    return { exists: false, problems: header.length > 0 ? ['only an inactive version exists'] : [], tablesRead };
+    if (header.length === 0) return { exists: false, mappingProblems, problems: [], tablesRead };
+    return {
+      exists: true,
+      activationState: 'inactive',
+      mappingProblems: [...mappingProblems, 'only an inactive version exists'],
+      problems: [],
+      tablesRead,
+    };
   }
   const activationState = header.some((r) => val(r, 'AS4LOCAL') !== 'A') ? 'active_with_inactive_version' : 'active';
+  if (activationState !== 'active') {
+    // The service read returns the newest (inactive) version: no comparable active definition.
+    mappingProblems.push('an inactive version is pending; activate or discard it, then read again');
+  }
   const tadir = await read(
     'TADIR',
     ['DEVCLASS'],
@@ -97,7 +118,11 @@ export async function readViewFromDdic(
       exists: true,
       ...(pkg ? { package: pkg } : {}),
       activationState,
-      problems: [`view class '${viewClass}' is not supported (database, projection and maintenance views only)`],
+      mappingProblems: [
+        ...mappingProblems,
+        `view class '${viewClass}' is not supported (database, projection and maintenance views only)`,
+      ],
+      problems: [],
       tablesRead,
     };
   }
@@ -106,10 +131,11 @@ export async function readViewFromDdic(
   const texts = await read('DD25T', ['DDLANGUAGE', 'DDTEXT'], [{ field: 'VIEWNAME', value: name }, ...activeOnly]);
   const wanted = language.toUpperCase();
   // VERIFY LIVE: data preview may show the 1-character language key or its 2-character ISO form.
+  // No fallback to another language: the service reads the text in its logon language, so a
+  // different language here would change the fingerprint.
   const text =
     texts.find((r) => val(r, 'DDLANGUAGE').toUpperCase() === wanted) ??
-    texts.find((r) => val(r, 'DDLANGUAGE').toUpperCase().startsWith(wanted.slice(0, 1))) ??
-    texts[0];
+    texts.find((r) => val(r, 'DDLANGUAGE').toUpperCase().slice(0, 1) === wanted.slice(0, 1));
   const description = text ? val(text, 'DDTEXT') : '';
 
   const tables = await read(
@@ -141,22 +167,25 @@ export async function readViewFromDdic(
   condRows.sort((a, b) => num(a, 'POSITION') - num(b, 'POSITION'));
 
   if (kind === 'VIEW_MAINTENANCE' && joinRows.length === 0 && tables.some((t) => val(t, 'FORTABNAME'))) {
-    problems.push('maintenance-view joins are held as foreign-key relations (DD26S) and are not mapped; verify live.');
+    mappingProblems.push('maintenance-view joins are held as foreign-key relations (DD26S) and are not mapped.');
   }
 
   const selections: ViewDefinition['selections'] = [];
   for (const r of condRows) {
     const operator = val(r, 'OPERATOR').toUpperCase();
-    if (val(r, 'NEGATION')) problems.push(`condition on ${val(r, 'FIELDNAME')}: negation is not supported.`);
+    if (val(r, 'NEGATION')) {
+      mappingProblems.push(`condition on ${val(r, 'FIELDNAME')}: negation is not supported.`);
+      continue;
+    }
     if (!OPERATORS.has(operator)) {
-      problems.push(`condition on ${val(r, 'FIELDNAME')}: operator '${operator}' is not supported.`);
+      mappingProblems.push(`condition on ${val(r, 'FIELDNAME')}: operator '${operator}' is not supported.`);
       continue;
     }
     selections.push({
       table: val(r, 'TABNAME'),
       field: val(r, 'FIELDNAME'),
       operator: operator as ViewDefinition['selections'][number]['operator'],
-      value: val(r, 'CONSTANTS').replace(/^'(.*)'$/s, '$1'),
+      value: unquoteConstant(val(r, 'CONSTANTS')),
       connector: val(r, 'AND_OR').toUpperCase() === 'OR' ? 'OR' : 'AND',
     });
   }
@@ -190,13 +219,25 @@ export async function readViewFromDdic(
     })),
     selections,
   };
+  if (mappingProblems.length > 0) {
+    // Fail closed: a partial definition would read as "ECC removed it" in the merge.
+    return {
+      exists: true,
+      ...(pkg ? { package: pkg } : {}),
+      activationState,
+      mappingProblems,
+      problems: [],
+      tablesRead,
+    };
+  }
   const definition = canonicalView(raw);
   return {
     exists: true,
     ...(pkg ? { package: pkg } : {}),
     activationState,
     definition,
-    problems: [...problems, ...viewProblems(definition)],
+    mappingProblems,
+    problems: viewProblems(definition),
     tablesRead,
   };
 }

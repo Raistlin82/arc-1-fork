@@ -90,8 +90,12 @@ empty text, blank constants): it returns it with `problems`.
 | joins | `DD28J` (`LTAB`, `LFIELD`, `RTAB`, `RFIELD`) |
 | selection conditions | `DD28S` (`TABNAME`, `FIELDNAME`, `OPERATOR`, `CONSTANTS`, `AND_OR`, ordered by `POSITION`) |
 
-Active rows only (`AS4LOCAL = 'A'`); a newer inactive version is reported as
-`active_with_inactive_version`. Column names and stored formats are **to verify live on ECC**.
+Active rows only (`AS4LOCAL = 'A'`). **Fail-closed:** a pending inactive version, a negated condition,
+an operator or view class outside the contract, foreign-key joins of a maintenance view, or 400 rows
+in one table give `mappingProblems` and **no definition or fingerprint**. Pass `language` = the logon
+language of the S/4HANA service user (the service reads the text in that language); there is no
+fallback to another language. Constants are unquoted like the service (`'O''BRIEN'` → `O'BRIEN`).
+Column names and stored formats are **to verify live on ECC**.
 
 ## Why this path (evidence)
 
@@ -114,7 +118,7 @@ Active rows only (`AS4LOCAL = 'A'`); a newer inactive version is reported as
 | `SAP_ALLOW_DATA_PREVIEW` | `true` | Core data-preview gate that `TABLE_QUERY` needs. |
 | `SAP_BLOCKED_DATA_SOURCES` | optional | Applies; never list the DD tables above. |
 | `SAP_ALLOW_WRITES` | `false` | No writes on ECC. |
-| scopes | `data` for the Nova users | The tool declares `data`. Deny `SAPQuery` in `SAP_DENY_ACTIONS` if users must not run other table queries. |
+| scopes | `data` for the Nova users | The tool declares `data`. `SAP_DENY_ACTIONS=SAPRead.TABLE_QUERY` also stops this tool; to stop only the built-in table queries, deny `SAPQuery` instead. |
 
 Every other tool of the extension needs the service and answers with a refusal on ECC.
 

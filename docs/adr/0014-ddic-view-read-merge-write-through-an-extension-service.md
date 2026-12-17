@@ -52,8 +52,10 @@ of a development system, called by an in-tree extension.
    **Second core addition: `ctx.data.tableQuery`** (`createPluginDataReader`), table reads for
    extension tools that declare `data` scope, behind a new default-off opt-in
    `SAP_ALLOW_PLUGIN_DATA_READ`. It is core's `runTableQuery` (SAPQuery `TABLE_QUERY`), so
-   `SAP_ALLOW_DATA_PREVIEW`, `SAP_BLOCKED_DATA_SOURCES` and the data-result limits apply unchanged;
-   explicit columns are required and there is no free SQL.
+   `SAP_ALLOW_DATA_PREVIEW`, `SAP_BLOCKED_DATA_SOURCES`, the data-result limits and a
+   `SAP_DENY_ACTIONS` entry on `SAPRead.TABLE_QUERY` apply unchanged; explicit columns are required
+   and there is no free SQL. Core does not restrict which tables a data-scoped extension reads; the
+   table allowlist is the extension's own discipline, and the audit records the tool, not the tables.
 3. **The extension `nova-object-writer`** (`src/extensions/nova-object-writer/`) is inert until listed
    in `ARC1_PLUGINS` and has three tools:
    - `Custom_NovaViewRead` (`read`) — `GET <service>/view?name=`; the service reads the active
@@ -66,8 +68,13 @@ of a development system, called by an in-tree extension.
      a **fixed allowlist** of DDIC tables (`DD25L`, `DD25T`, `DD26S`, `DD27S`, `DD28J`, `DD28S`,
      `TADIR`), explicit columns, equality on the one view name, through `ctx.data` (below), and maps
      it to the **same** canonical format and fingerprint, so the merge is identical for ECC and
-     S/4HANA. Off by default (`NOVA_OBJECT_WRITER_DDIC_READ`); what it cannot map (negations,
-     foreign-key joins of maintenance views, unsupported view classes) is reported as `problems`.
+     S/4HANA. Off by default (`NOVA_OBJECT_WRITER_DDIC_READ`). It **fails closed**: when it cannot map
+     the view faithfully (negation, unsupported operator or view class, foreign-key joins of
+     maintenance views, truncation, a pending inactive version) it returns `mappingProblems` and no
+     definition or fingerprint, because a partial definition would read as "ECC removed it" in the
+     merge. Quotes and the description language are mapped exactly as the service does (the caller
+     passes the service user's logon language); either read gives no fingerprint for a view whose
+     newest version is inactive.
    - `Custom_NovaViewMerge` (`read`, no SAP call) — three-way merge: scalars by value, fields by
      view-field name, joins by tuple; base tables and selection conditions as whole ordered sections
      (their order carries the primary table and the AND/OR logic). One-sided changes win, equal

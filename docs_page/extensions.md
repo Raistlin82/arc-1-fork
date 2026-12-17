@@ -202,8 +202,11 @@ Refused with an `AdtSafetyError` unless **all** hold:
     A tool that declares `data` scope can read a table through core's `TABLE_QUERY` path when the
     admin sets `SAP_ALLOW_PLUGIN_DATA_READ=true` **and** `SAP_ALLOW_DATA_PREVIEW=true`:
     `await ctx.data.tableQuery('DD25L', { columns: ['VIEWNAME'], where: [{ field: 'VIEWNAME', op: '=', value: name }] })`.
-    `SAP_BLOCKED_DATA_SOURCES` and the data-result limits apply; columns are required; there is no
-    free SQL. Keep a fixed table allowlist in your extension.
+    `SAP_BLOCKED_DATA_SOURCES`, the data-result limits and a `SAP_DENY_ACTIONS` entry on
+    `SAPRead.TABLE_QUERY` apply; columns are required; there is no free SQL. Core does **not** limit
+    which tables a data-scoped extension reads: keep a fixed table allowlist in your extension, load
+    only the extensions an instance needs, and deny a `Custom_*` tool by name to stop it. The audit
+    records the tool call, not the tables read.
 
 !!! tip "Applying the package and transport allowlists yourself: `ctx.gates`"
     When your service creates or changes **repository objects**, ask the server ceiling before the

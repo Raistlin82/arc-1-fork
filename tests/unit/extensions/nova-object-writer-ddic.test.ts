@@ -7,7 +7,11 @@ import {
   viewDefinition,
   viewFingerprint,
 } from '../../../src/extensions/nova-object-writer/contract.js';
-import { DDIC_TABLES, readViewFromDdic } from '../../../src/extensions/nova-object-writer/ddic-reader.js';
+import {
+  DDIC_TABLES,
+  readViewFromDdic,
+  unquoteConstant,
+} from '../../../src/extensions/nova-object-writer/ddic-reader.js';
 import { createNovaObjectWriterTools } from '../../../src/extensions/nova-object-writer/tools.js';
 import type { PluginDataReader, PluginTableQuery, ToolContext } from '../../../src/public/index.js';
 import { createMockToolContext } from '../../../src/public/testing.js';
@@ -146,30 +150,59 @@ describe('nova-object-writer: DDIC-table read', () => {
       'ZV_X',
       'E',
     );
-    expect(onlyInactive).toMatchObject({ exists: false, problems: ['only an inactive version exists'] });
+    expect(onlyInactive).toMatchObject({
+      exists: true,
+      activationState: 'inactive',
+      mappingProblems: ['only an inactive version exists'],
+    });
+    expect(onlyInactive.definition).toBeUndefined();
     const both = ddicRows();
     both.DD25L = [...both.DD25L, { ...both.DD25L[0], AS4LOCAL: 'N' }];
-    expect((await readViewFromDdic(reader(both).data, 'ZV_ORDERS', 'E')).activationState).toBe(
-      'active_with_inactive_version',
-    );
+    const pending = await readViewFromDdic(reader(both).data, 'ZV_ORDERS', 'E');
+    expect(pending.activationState).toBe('active_with_inactive_version');
+    // Not comparable with the service read (which returns the newest version): no definition.
+    expect(pending.definition).toBeUndefined();
   });
 
-  it('reports unsupported view classes, negations and unmapped foreign-key joins', async () => {
+  it('fails closed (no definition, no fingerprint) on anything it cannot map faithfully', async () => {
     const help = await readViewFromDdic(
       reader(ddicRows({ DD25L: [{ AS4LOCAL: 'A', VIEWCLASS: 'H' }] })).data,
       'ZV',
       'E',
     );
+    expect(help).toMatchObject({ exists: true });
     expect(help.definition).toBeUndefined();
-    expect(help.problems.join(' ')).toMatch(/view class 'H' is not supported/);
+    expect(help.mappingProblems.join(' ')).toMatch(/view class 'H' is not supported/);
     const rows = ddicRows({ DD28J: [] });
     rows.DD26S = rows.DD26S.map((t) =>
       t.TABNAME === 'ZITEM' ? { ...t, FORTABNAME: 'ZORDER', FORFIELD: 'ORDER_ID' } : t,
     );
     rows.DD28S = [{ ...rows.DD28S[0], NEGATION: 'X' }];
     const r = await readViewFromDdic(reader(rows).data, 'ZV_ORDERS', 'E');
-    expect(r.problems.join(' ')).toMatch(/negation is not supported/);
-    expect(r.problems.join(' ')).toMatch(/foreign-key relations/);
+    expect(r.definition).toBeUndefined();
+    expect(r.mappingProblems.join(' ')).toMatch(/negation is not supported/);
+    expect(r.mappingProblems.join(' ')).toMatch(/foreign-key relations/);
+    const op = ddicRows();
+    op.DD28S = [{ ...op.DD28S[0], OPERATOR: 'BT' }];
+    expect((await readViewFromDdic(reader(op).data, 'ZV_ORDERS', 'E')).definition).toBeUndefined();
+    const many = ddicRows();
+    many.DD27S = Array.from({ length: 400 }, (_, i) => ({ ...many.DD27S[1], OBJPOS: String(i), VIEWFIELD: `F${i}` }));
+    const truncated = await readViewFromDdic(reader(many).data, 'ZV_ORDERS', 'E');
+    expect(truncated.definition).toBeUndefined();
+    expect(truncated.mappingProblems.join(' ')).toMatch(/400 rows or more/);
+  });
+
+  it('unescapes doubled quotes like the service, and never falls back to another language', async () => {
+    expect(unquoteConstant("'O''BRIEN'")).toBe("O'BRIEN");
+    expect(unquoteConstant("'A'")).toBe('A');
+    expect(unquoteConstant('X')).toBe('X');
+    const rows = ddicRows({ DD25T: [{ DDLANGUAGE: 'D', DDTEXT: 'Aufträge' }] });
+    const r = await readViewFromDdic(reader(rows).data, 'ZV_ORDERS', 'E');
+    expect(r.definition?.description).toBe('');
+    const iso = ddicRows({ DD25T: [{ DDLANGUAGE: 'EN', DDTEXT: 'Orders with items' }] });
+    expect((await readViewFromDdic(reader(iso).data, 'ZV_ORDERS', 'E')).definition?.description).toBe(
+      'Orders with items',
+    );
   });
 
   it('the tool is off by default, needs ctx.data, and declares data scope', async () => {

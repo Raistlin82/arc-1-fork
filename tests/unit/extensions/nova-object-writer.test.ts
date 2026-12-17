@@ -363,6 +363,15 @@ describe('nova-object-writer: read', () => {
     expect(r.problems.join(' ')).toMatch(/At least one key field/);
   });
 
+  it('gives no fingerprint when the newest version is inactive', async () => {
+    const { ctx } = setup({
+      read: readAnswer(definition, 'ZMIG', { activationState: 'active_with_inactive_version' }),
+    });
+    const r = out(await call('Custom_NovaViewRead', { name: 'ZV_ORDERS' }, ctx));
+    expect(r.fingerprint).toBeUndefined();
+    expect(r.mappingProblems).toEqual(['an inactive version is pending; no fingerprint']);
+  });
+
   it('reports an absent view', async () => {
     const { ctx } = setup({ read: readAnswer(null) });
     expect(out(await call('Custom_NovaViewRead', { name: 'ZV_ORDERS' }, ctx))).toMatchObject({ exists: false });

@@ -233,7 +233,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       EXPORTING
         name          = iv_name
         state         = 'M'
-        langu         = sy-langu
+        langu         = sy-langu   " the description language: pass the same to Custom_NovaViewReadDdic
       IMPORTING
         gotstate      = lv_state
         dd25v_wa      = ls_dd25v
@@ -271,7 +271,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       add_message( EXPORTING iv_severity = 'E'
                              iv_text = |view class { ls_dd25v-viewclass } is not supported|
                    CHANGING ct_messages = rs_result-messages ).
-      CLEAR rs_result-exists.
+      " The view exists; only its definition is outside the contract (same as the DDIC-table read).
       RETURN.
     ENDIF.
     SORT lt_dd26v BY tabpos.
@@ -291,8 +291,13 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
                       right_table = ls_dd28j-rtab right_field = ls_dd28j-rfield ) TO ls_def-joins.
     ENDLOOP.
     LOOP AT lt_dd28v INTO DATA(ls_dd28v).
+      " Strip the outer quotes, then unescape doubled quotes (same as the extension's DDIC-table read).
       DATA(lv_value) = CONV string( ls_dd28v-constants ).
-      REPLACE ALL OCCURRENCES OF `'` IN lv_value WITH ``.
+      IF strlen( lv_value ) >= 2 AND substring( val = lv_value len = 1 ) = `'`
+          AND substring( val = lv_value off = strlen( lv_value ) - 1 len = 1 ) = `'`.
+        lv_value = substring( val = lv_value off = 1 len = strlen( lv_value ) - 2 ).
+      ENDIF.
+      REPLACE ALL OCCURRENCES OF `''` IN lv_value WITH `'`.
       APPEND VALUE #( table = ls_dd28v-tabname field = ls_dd28v-fieldname operator = ls_dd28v-operator
                       value = lv_value connector = COND #( WHEN ls_dd28v-and_or = 'OR' THEN `OR` ELSE `AND` ) )
         TO ls_def-selections.

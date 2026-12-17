@@ -124,6 +124,7 @@ function makePluginInvoke(def: PluginToolDefinition): (ctx: ToolDispatchContext)
         dispatchCtx.config.allowPluginDataRead,
         def.policy.scope,
         def.name,
+        dispatchCtx.config.denyActions,
       ),
       logger: pluginLogger(def.name),
       authInfo: dispatchCtx.authInfo

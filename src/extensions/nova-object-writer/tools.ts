@@ -248,11 +248,23 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
     async handler(args, ctx) {
       const name = up((args as { name: string }).name);
       const r = await readView(ctx, config, name);
-      if (!r.exists || !r.definition)
-        return jsonResult({ operation: 'read', name, exists: false, messages: r.messages });
+      if (!r.exists || !r.definition) {
+        return jsonResult({
+          operation: 'read',
+          source: 'service',
+          name,
+          exists: r.exists,
+          ...(r.package ? { package: r.package } : {}),
+          ...(r.activationState ? { activationState: r.activationState } : {}),
+          messages: r.messages,
+        });
+      }
       // Report, never refuse, what a write would reject: an existing SAP view stays readable.
       const definition = canonicalView(r.definition);
       const problems = viewProblems(definition);
+      // The newest version may be inactive: it is shown, but it gets no fingerprint (not comparable
+      // with an active definition, and an update would refuse it anyway).
+      const comparable = r.activationState === 'active';
       return jsonResult({
         operation: 'read',
         source: 'service',
@@ -260,9 +272,10 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
         exists: true,
         package: r.package,
         activationState: r.activationState,
-        fingerprint: viewFingerprint(definition),
+        ...(comparable ? { fingerprint: viewFingerprint(definition) } : {}),
         definition,
         ...(problems.length > 0 ? { problems } : {}),
+        ...(comparable ? {} : { mappingProblems: ['an inactive version is pending; no fingerprint'] }),
         messages: r.messages,
       });
     },
@@ -281,7 +294,10 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
           .string()
           .regex(/^[A-Za-z0-9]{1,2}$/)
           .default('E')
-          .describe('Language key of the short text (default E).'),
+          .describe(
+            'Language of the short text (default E). Use the logon language of the S/4HANA service user so the ' +
+              'fingerprints compare.',
+          ),
       })
       .strict(),
     policy: { scope: 'data', opType: OperationType.Query },
@@ -302,7 +318,7 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
           exists: r.exists,
           ...(r.package ? { package: r.package } : {}),
           ...(r.activationState ? { activationState: r.activationState } : {}),
-          problems: r.problems,
+          mappingProblems: r.mappingProblems,
           tablesRead: r.tablesRead,
         });
       }

@@ -395,6 +395,16 @@ describe('createPluginDataReader (ADR-0014)', () => {
     expect(runTableQuery).toHaveBeenCalledWith('DD25L', { columns: ['VIEWNAME'], where, maxRows: 5 });
   });
 
+  it('honors SAP_DENY_ACTIONS on table queries', async () => {
+    const { client, runTableQuery } = fakeClient();
+    for (const deny of ['SAPRead.TABLE_QUERY', 'SAPRead.TABLE_*', 'SAPRead']) {
+      await expect(
+        createPluginDataReader(client, true, 'data', 'Custom_X', [deny]).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+      ).rejects.toThrow(/SAP_DENY_ACTIONS/);
+    }
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
   it('still needs SAP_ALLOW_DATA_PREVIEW through the real client', async () => {
     const client = new AdtClient({ safety: { ...defaultSafetyConfig(), allowDataPreview: false } } as never);
     await expect(
