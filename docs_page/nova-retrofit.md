@@ -129,6 +129,36 @@ the cofile.
    package check. No `S_DEVELOP` change authorization is needed: tp imports with its own identity.
 6. Set the extension settings and restart the Nova ARC-1 instance.
 
+## When a change request is carried over (import status on ECC)
+
+Nova lets the project choose when an ECC change request is carried over to S/4HANA: when it is
+released in development, after its import into the ECC test system, or after its import into ECC
+production (the default). The last two need to know whether, and when, the request was imported. The
+core action `SAPTransport(action="import_status", ids=[…], target="QAS")` answers that read-only,
+run against the **read-only ARC-1 instance of that ECC system** (test or production); it is not part
+of this extension and needs no ABAP. See [tools reference](tools.md#saptransport) and
+[ADR-0017](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0017-import-status-from-tp-import-logs.md).
+
+- `imported` — the main-import step `I` ran on that system with return code below 8.
+- `failed` — the main import ended with return code 8 or higher: do not carry it over.
+- `in_progress` — return code 5000+ (central CTS) or a main import without a return code yet.
+- `no_evidence` — no main import found **up to `tpalogCachedUntil`**. This is not "not imported":
+  ask again later.
+
+Instance settings: `SAP_ALLOW_TRANSPORT_HISTORY_READ=true`, `SAP_ALLOW_DATA_PREVIEW=true`, the `data`
+scope for Nova's key, and `ARC1_IDE_SYSTEM_ID` set to the ECC system's SID so the import monitor
+(TPSTAT) counts as evidence for imports not yet in the STMS history.
+
+**Basis prerequisite (recommended): refresh the STMS import history automatically.** The import
+history table TPALOG is a copy of the transport logs (ALOG) that SAP refreshes only when someone opens
+or refreshes the import history in STMS. Until then a new import shows as `no_evidence`, which only
+delays the carry-over. Basis should schedule the refresh on the ECC test and production systems (the
+exact mechanism — a periodic job or the TMS alert/refresh option available on the release — is
+confirmed in the live checks below), and grant the read-only technical user display authorization
+for `TPALOG`, `TPALOGHDR` and `TPSTAT` (`S_TABU_DIS` for their authorization group, or `S_TABU_NAM`).
+
+The same caveat applies to this extension's `alreadyImported` answer, which also reads TPALOG.
+
 ## Live checks before first use
 
 None of these points has been verified on a SAP system. Record the result per release.
@@ -139,7 +169,7 @@ None of these points has been verified on a SAP system. Record the result per re
 | `TMS_MGR_FORWARD_TR_REQUEST` parameters (`IV_REQUEST`, `IV_TARGET`, `IV_IMPORT_AGAIN`, `IV_MONITOR`, `EV_TP_RET_CODE`, `ES_EXCEPTION` of type `STMSCALERT`) | Add to buffer. |
 | `TMS_MGR_IMPORT_TR_REQUEST` parameters (`IV_SYSTEM`, `IV_REQUEST`, `IV_CLIENT`, `IV_IGNORE_ORIGINALITY`, `IV_IGNORE_REPAIRS`, `IV_IGNORE_TRANSTYPE`, `IV_IGNORE_TABLETYPE`, `IV_IGNORE_CVERS`, `IV_IMPORT_AGAIN`, `IV_MONITOR`) and their mapping to the tp unconditional modes; synchronous behaviour and duration within the ICF timeout | The import and its options. |
 | `TR_READ_GLOBAL_INFO_OF_REQUEST` / `CTSLG_COFILE` fields `SYSTEMS-SYSTEMID`, `STEPS-STEPID`, `STEPS-RC` | Steps in the answer. |
-| `TPALOG` fields `TRKORR`, `TARSYSTEM` mark an import into this system | `alreadyImported`. |
+| `TPALOG` fields `TRKORR`, `TARSYSTEM` mark an import into this system (TPALOG is refreshed only from STMS, see above) | `alreadyImported`. |
 | `TR_INSERT_REQUEST_WITH_TASKS` for K (with task for the caller) and T (with `IV_TARGET`), and `TR_APPEND_TO_COMM_OBJS_KEYS` appending E071/E071K of a foreign request to a task (K) or a T request | Recording the objects in the target request. |
 | `TRNSPACE-ROLE = 'P'` identifies the customer's producer namespaces | Namespace rule. |
 | Minimal authorizations listed above (`S_CTS_ADMI` `IMPS`/`TABL`, `S_TRANSPRT`, `S_DATASET`) | Least privilege. |

@@ -32,6 +32,7 @@ import type { ServerConfig } from '../server/types.js';
 import { resolveIncludeGroup } from './include-group.js';
 import { functionGroupObjectUrl, functionModuleObjectUrl, objectUrlForType } from './object-types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
+import { handleImportStatus } from './transport-imports.js';
 import { handleReleasedList } from './transport-released.js';
 import { handleTransportReview } from './transport-review.js';
 
@@ -266,6 +267,8 @@ export async function handleSAPTransport(
       return handleTransportReview(client, args, config);
     case 'released_list':
       return handleReleasedList(client, args, config);
+    case 'import_status':
+      return handleImportStatus(client, args, config);
     case 'create': {
       const description = String(args.description ?? '');
       if (!description) return errorResult('Description is required for "create" action.');
@@ -717,7 +720,7 @@ export async function handleSAPTransport(
     }
     default:
       return errorResult(
-        `Unknown SAPTransport action: ${action}. Supported: list, get, released_list, create, release, delete, remove_object, reassign, release_recursive, check, history`,
+        `Unknown SAPTransport action: ${action}. Supported: list, get, released_list, import_status, create, release, delete, remove_object, reassign, release_recursive, check, history`,
       );
   }
 }

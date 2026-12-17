@@ -91,6 +91,10 @@ sorts by release time and pages with `nextOffset`. Customizing keys (E071K) need
 `source="tables"`, which the administrator must enable (`SAP_ALLOW_TRANSPORT_HISTORY_READ`) and which
 needs the `data` scope.
 
+Whether a released request reached a test or production system:
+`SAPTransport(action="import_status", ids=["DEVK900001"], target="QAS")`, run against that system.
+`no_evidence` means "not seen yet", never "not imported" (the STMS import history may be stale).
+
 Do not infer `$TMP` from a transport manifest: CTS entries do not expose package, and local-package
 objects normally are not transport contents. Resolve package separately before making such a claim.
 

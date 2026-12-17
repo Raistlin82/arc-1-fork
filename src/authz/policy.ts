@@ -192,6 +192,8 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   // through TABLE_QUERY, so it is synthesized as released_list_tables and carries the data gate.
   'SAPTransport.released_list': { scope: 'read', opType: OperationType.Read, featureGate: 'transport' },
   'SAPTransport.released_list_tables': { scope: 'data', opType: OperationType.Query, featureGate: 'transport' },
+  // import_status always reads TPALOG/TPALOGHDR/TPSTAT through TABLE_QUERY (ADR-0017).
+  'SAPTransport.import_status': { scope: 'data', opType: OperationType.Query, featureGate: 'transport' },
   'SAPTransport.create': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.release': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.release_recursive': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },

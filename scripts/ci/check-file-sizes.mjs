@@ -46,9 +46,11 @@ const BUDGETS = {
   // Fork: +SAPDiagnose atc_results/atc_remote enum + description line, atcResult field and shared
   // objects/timeout refinements (W8); their inputs live in diagnose-fields.ts and atc-results-input.ts.
   // +16: SAPTransport released_list + Customizing create properties (ADR-0014).
-  'src/handlers/tools.ts': 1805, // Combined SHLP/extension guidance and own-method signature selector.
+  // +15: SAPTransport import_status action, enum and descriptions (ADR-0017).
+  'src/handlers/tools.ts': 1820, // Combined SHLP/extension guidance and own-method signature selector.
   // +34: SAPTransport released_list inputs and their action-scoping refinements (ADR-0014).
-  'src/handlers/schemas.ts': 1635, // Includes service-info validation (#1199) and exact-text edit inputs.
+  // +19: SAPTransport import_status enum value and its parameter-scoping refinement (ADR-0017).
+  'src/handlers/schemas.ts': 1654, // Includes service-info validation (#1199) and exact-text edit inputs.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.

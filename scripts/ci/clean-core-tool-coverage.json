@@ -36,6 +36,7 @@
     "SAPTransport.list": "Transport overview, delegated to sap-transport-overview.",
     "SAPTransport.get": "Transport detail, delegated to sap-transport-overview and sap-transport-review.",
     "SAPTransport.released_list": "Released-request delta read for Double Maintenance (ADR-0014); not a clean-core refactoring step.",
+    "SAPTransport.import_status": "Import evidence of released requests on a QAS/PRD system for Double Maintenance (ADR-0017); not a clean-core refactoring step.",
     "SAPTransport.history": "Object transport history, delegated to sap-transport-overview.",
     "SAPTransport.release": "The chain releases with release_recursive, which releases the tasks first.",
     "SAPTransport.delete": "Operator transport management.",

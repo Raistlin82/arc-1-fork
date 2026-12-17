@@ -1341,6 +1341,7 @@ export const SAPTransportSchema = z
       'layers',
       'targets',
       'released_list',
+      'import_status',
     ]),
     id: z.string().optional(),
     description: z.string().optional(),
@@ -1379,7 +1380,25 @@ export const SAPTransportSchema = z
   })
   .strict()
   .superRefine((input, ctx) => {
-    if (input.action !== 'released_list') {
+    if (input.action === 'import_status') {
+      for (const key of [
+        'excludeIds',
+        'releasedFrom',
+        'releasedTo',
+        'source',
+        'offset',
+        'limit',
+        'maxResults',
+      ] as const) {
+        if (input[key] !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `SAPTransport ${key} is not supported for import_status.`,
+          });
+        }
+      }
+    } else if (input.action !== 'released_list') {
       for (const key of ['ids', 'excludeIds', 'releasedFrom', 'releasedTo', 'source'] as const) {
         if (input[key] !== undefined) {
           ctx.addIssue({

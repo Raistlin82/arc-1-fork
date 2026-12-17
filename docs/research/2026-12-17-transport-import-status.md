@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-17 · **Context:** Nova DM plan P16 (PO decision: a CR is carried to S/4 after
 release, after import into ECC QAS, or after import into ECC PRD; default «after PRD») ·
-**Status:** research only — build stopped for a decision (see *Options*). Not live-tested.
+**Status:** option C chosen by the PO (2026-12-17), built as `SAPTransport action=import_status` —
+[ADR-0017](../adr/0017-import-status-from-tp-import-logs.md). Not live-tested (FEAT-110).
 
 ## Question
 
@@ -71,6 +72,18 @@ deleted from the import monitor; STATUS values are not publicly documented. Need
 - ALOG/SLOG files and the cofile: authoritative, but on the transport directory — reachable only via
   ABAP/RFC (`TMS_*` / `TRINT_*` function modules), which this task excludes (ADR-0009: extension).
 
-## Options (sent to the coordinator for a decision)
+## Options and decision
 
-See the message of 2026-12-17; summary in the ADR to be written once an option is chosen.
+| Option | Summary | Outcome |
+|---|---|---|
+| A | TPALOG + TPALOGHDR only; three-state answer | Folded into C |
+| B | TPSTAT only | Rejected: per tp call, semantics undocumented |
+| **C** | TPALOG + TPALOGHDR + TPSTAT, filtered by target, conservative rule | **Chosen** (ADR-0017) |
+| D | ABAP/RFC extension reading ALOG through TMS function modules | Rejected: outside the no-ABAP constraint (ADR-0009) |
+| E | Basis schedules the STMS import-history refresh | Recommended prerequisite (Nova retrofit guide) |
+
+Design points added while building C: TPSTAT has no system column on every release, so it decides only
+when `ARC1_IDE_SYSTEM_ID` confirms the connected system is the target; RC 152 is ignored; the
+accelerated main-import step `i` is shown but not counted (to confirm live); an SAP refusal of one
+table degrades with `complete: false`. The `nova-retrofit` `alreadyImported` check reads TPALOG too
+and inherits the same caveat.
