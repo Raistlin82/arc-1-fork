@@ -775,6 +775,53 @@ describe('import_status — verification follow-ups (2026-12-17)', () => {
     ])('a %s error on TPSTAT fails the call', async (_label, error) => {
       await expect(readImportStatus(fake(error), ['ECCK900080'], { system: 'QAS' }, 'QAS')).rejects.toBe(error);
     });
+
+    // Verification 2, N3: the TPALOGHDR read and the TPSTAT cross-check follow the same rule.
+    const tpstatRow = {
+      TRKORR: 'ECCK900080',
+      TARCLI: '100',
+      STEP: 'I',
+      RETCODE: '0000',
+      MODDATE: '20261215',
+      MODTIME: '143000',
+      TIMESTAMP: '20261215142900',
+    };
+    const fakeAt = (where: 'TPALOGHDR' | 'cross-check', error: Error) =>
+      ({
+        safety: unrestrictedSafetyConfig(),
+        runTableQuery: vi.fn(async (table: string, q: { where?: Array<{ op: string }> }) => {
+          if (where === 'TPALOGHDR' && table === 'TPALOGHDR') throw error;
+          const crossCheck = table === 'TPALOG' && (q.where ?? []).some((w) => w.op === 'NOT LIKE');
+          if (where === 'cross-check' && crossCheck) throw error;
+          if (table === 'TPSTAT') return { columns: Object.keys(tpstatRow), rows: [tpstatRow] };
+          return okRows;
+        }),
+      }) as unknown as Parameters<typeof readImportStatus>[0];
+
+    it.each([['TPALOGHDR' as const], ['cross-check' as const]])(
+      'an AdtApiError on the %s read degrades, never fails the call',
+      async (where) => {
+        const result = await readImportStatus(
+          fakeAt(where, new AdtApiError('No authorization', 403, '/sap/bc/adt/datapreview/freestyle')),
+          ['ECCK900080'],
+          { system: 'QAS' },
+          'QAS',
+        );
+        expect(result).toBeDefined();
+        if (where === 'cross-check') expect(result.tpstatAttributed).toBe(false);
+      },
+    );
+
+    it.each([
+      ['TPALOGHDR' as const, new AdtSafetyError('Data preview is blocked')],
+      ['TPALOGHDR' as const, new Error('DATA_SOURCE_BLOCKED: TPALOGHDR')],
+      ['cross-check' as const, new AdtSafetyError('Data preview is blocked')],
+      ['cross-check' as const, new Error('DATA_SOURCE_BLOCKED: TPALOG')],
+    ])('an ARC-1 error on the %s read fails the call (%s)', async (where, error) => {
+      await expect(readImportStatus(fakeAt(where, error), ['ECCK900080'], { system: 'QAS' }, 'QAS')).rejects.toBe(
+        error,
+      );
+    });
   });
 });
 
