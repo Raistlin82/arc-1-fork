@@ -25,8 +25,11 @@ scaricava l'ultima versione di mbt a ogni build.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `d93c806`. Il commit successivo aggiunge solo l'aggiornamento di questo
+- **Commit da verificare:** `62a251f`. Il commit successivo aggiunge solo l'aggiornamento di questo
   documento.
+- **Terza verifica (fork):** `docs/audit/2026-12-17-verifica-fork-3.md` sul ramo
+  `verifica/fork-3-2026-12-17` (`938a1df`), verificato a `0b3da4f`: 1 IMPORTANTE (B-I1), 1 SEGUITO (B-S1),
+  entrambi corretti (vedi tabella).
 - **Prima verifica:** `docs/audit/2026-12-17-verifica-pin-client-configs.md` sul ramo
   `verifica/pin-client-configs-2026-12-17`, verificato a `287b683`: 2 IMPORTANTI, 7 SEGUITI.
 
@@ -38,6 +41,8 @@ scaricava l'ultima versione di mbt a ogni build.
 | S1 — «CI verde» del commit fissato non verificabile | `ebb3732` | solo documentazione: la procedura lancia `Test` (workflow_dispatch) sul commit da fissare |
 | S3 — una nuova configurazione senza pin non verrebbe fermata | `c18b9ab` | `tests/unit/plugin/fork-pin-scan.test.ts`: rosso con un file di prova tracciato che contiene la specifica senza pin, verde senza |
 | S7 — `docs/security-model.md` MCP04 non cita pin e mbt | `ebb3732` | solo documentazione |
+| B-I1 (terza verifica) — MCP04 e guida non dicevano che il pin si cambia su `main` con un push diretto senza revisione (e che `protect-main` non lo impedirebbe), né che il controllo dei ref gira solo su PR e avvio manuale | `62a251f` | `tests/unit/audit/pin-residual-risk-docs.test.ts` (prova della verifica): 4 rossi prima, verdi dopo |
+| B-S1 (terza verifica) — la guardia S3 riconosceva una sola grafia | `7d236bd` | `tests/unit/audit/fork-pin-scan-variants.test.ts` (prova della verifica, ora importa il rilevatore condiviso `scripts/ci/fork-pin-spec.mjs`): 4 rossi sulla guardia vecchia, verdi dopo; `fork-pin-scan.test.ts` con 10 grafie rifiutate e 7 accettate |
 | I2 — controllo CI: nessun tag o ramo con il nome del pin | `d93c806` | `tests/unit/plugin/fork-pin-ref.test.ts` (3 test). `node scripts/ci/check-fork-pin-ref.mjs .` esce 1 con un tag locale `4556c9090f3e`, 0 senza (provato). Il job `test` lo lancia su `origin`. |
 
 ### Punti aperti, e perché
@@ -47,7 +52,10 @@ scaricava l'ultima versione di mbt a ogni build.
   attivano, perché oggi sul fork scrivono solo il PO e le sessioni Claude. Resta il controllo CI di
   `d93c806`, che **segnala** un tag o ramo con il nome del pin alla CI successiva ma **non impedisce**
   di crearlo; e `main` resta senza protezione da cancellazione e force push. I passi sono pronti nella
-  sezione «Passi per il PO», per quando il PO vorrà attivarle.
+  sezione «Passi per il PO», per quando il PO vorrà attivarle. Il controllo CI gira solo sulle PR verso
+  `main` e sull'avvio manuale; chi può scrivere sul fork può cambiare il pin su `main` con un push diretto
+  senza revisione, e nessun controllo lo vede. Se il controllo debba girare anche sui push a `main` e ogni
+  giorno: decisione del PO in attesa.
 - **S6 (età di mbt 1.2.56):** scelta
   consapevole del PO (17/12): si tiene `mbt` 1.2.56, fissata esatta, anche se la versione è uscita da
   pochi giorni (14/12/2026) e il repository non ha una regola di attesa per le versioni nuove.
@@ -141,11 +149,11 @@ JSON
 Con `bypass_actors` vuoto nemmeno un amministratore può cancellare `main` o riscriverne la storia
 (force push); i push normali su `main` restano possibili.
 
-## Gate su `d93c806`
+## Gate su `62a251f`
 
 Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
 `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
-(488 file, 13.020 test verdi).
+(490 file, 13.045 test verdi).
 
 ## Roadmap
 
