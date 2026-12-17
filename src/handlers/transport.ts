@@ -1,6 +1,6 @@
 /**
- * SAPTransport handler — CTS transport management (create, release, list, current object status, targets,
- * layers).
+ * SAPTransport handler — CTS transport management (create, release, list, released_list, current object
+ * status, targets, layers).
  */
 
 import { type AdtClient, clampSearchResults } from '../adt/client.js';
@@ -32,11 +32,14 @@ import type { ServerConfig } from '../server/types.js';
 import { resolveIncludeGroup } from './include-group.js';
 import { functionGroupObjectUrl, functionModuleObjectUrl, objectUrlForType } from './object-types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
+import { handleReleasedList } from './transport-released.js';
 import { handleTransportReview } from './transport-review.js';
 
 /** Default page size for `list`. Object lists dominate the payload, so the backlog sets the cost. */
 const DEFAULT_TRANSPORT_RESULTS = 50;
 const DEFAULT_TRANSPORT_CHECK_RESULTS = 10;
+/** E07T-AS4TEXT is CHAR 60; a longer Customizing request text is refused, never truncated. */
+const MAX_REQUEST_TEXT = 60;
 
 /**
  * Pre-release guard: find inactive objects that belong to `transportId`. Releasing a transport that
@@ -261,9 +264,19 @@ export async function handleSAPTransport(
     }
     case 'diff':
       return handleTransportReview(client, args, config);
+    case 'released_list':
+      return handleReleasedList(client, args, config);
     case 'create': {
       const description = String(args.description ?? '');
       if (!description) return errorResult('Description is required for "create" action.');
+      const requestTypeRaw =
+        args.requestType === undefined || args.requestType === null || args.requestType === ''
+          ? 'K'
+          : String(args.requestType).trim().toUpperCase();
+      if (requestTypeRaw !== 'K' && requestTypeRaw !== 'W') {
+        return errorResult('"requestType" must be K (Workbench, default) or W (Customizing).');
+      }
+      const customizing = requestTypeRaw === 'W';
       // Distinguish "target omitted" from "target present but empty": an explicit but
       // blank target is a caller mistake, not a request to use the package/layer path.
       const targetProvided = args.target !== undefined && args.target !== null;
@@ -282,6 +295,32 @@ export async function handleSAPTransport(
         'independent of STMS/CTC config). It works on newer ABAP Platform / S/4HANA releases. Workaround here: ' +
         'create the request without "target", then set the Transportziel manually in SE09/SE10 (SAP GUI), which ' +
         'works when CTC and the target group are configured.';
+
+      if (customizing) {
+        // Customizing requests are created only through tm:root/newrequest, which needs a target.
+        if (!explicitTarget) {
+          return errorResult(
+            'requestType="W" (Customizing) needs an explicit target, normally system.client (e.g. "S4Q.100"). ' +
+              'Use SAPTransport(action="targets") to list the valid targets.',
+          );
+        }
+        if (args.package || args.transportLayer) {
+          return errorResult(
+            'requestType="W" (Customizing) does not use package or transportLayer; pass only description and target.',
+          );
+        }
+        if ([...description].length > MAX_REQUEST_TEXT) {
+          return errorResult(
+            `Description has ${[...description].length} characters; a Customizing request text holds at most ${MAX_REQUEST_TEXT} (E07T-AS4TEXT). Shorten it — ARC-1 does not truncate.`,
+          );
+        }
+        if (supportsExplicitTransportTarget(client.http) === false) {
+          return errorResult(
+            "This system's ADT stack cannot create Customizing requests: the tm:root/newrequest action is missing " +
+              '(SAP_BASIS 7.50/7.51). Create the request in SE09/SE10 instead.',
+          );
+        }
+      }
 
       let id: string;
       if (explicitTarget) {
@@ -304,6 +343,7 @@ export async function handleSAPTransport(
             description,
             explicitTarget,
             client.username,
+            customizing ? 'W' : 'K',
           );
         } catch (err) {
           if (err instanceof AdtApiError && (err.statusCode === 400 || err.statusCode === 404)) {
@@ -320,7 +360,11 @@ export async function handleSAPTransport(
             // Fallback for when discovery was not loaded: NW 7.50/7.51 reject tm:root/newrequest
             // with "user action is not supported" (the gate above pre-empts this when discovery is known).
             if (/user action/i.test(err.message) && /not supported/i.test(err.message)) {
-              return errorResult(targetUnsupportedMsg);
+              return errorResult(
+                customizing
+                  ? "This system's ADT stack cannot create Customizing requests (tm:root/newrequest is not supported; SAP_BASIS 7.50/7.51). Create the request in SE09/SE10 instead."
+                  : targetUnsupportedMsg,
+              );
             }
           }
           throw err;
@@ -344,6 +388,23 @@ export async function handleSAPTransport(
       const target = created?.target?.trim() ?? '';
       const targetDesc = created?.targetDesc?.trim() ?? '';
 
+      if (customizing) {
+        if (!created) {
+          return textResult(
+            `Created transport request: ${id}\nRequested type: W (Customizing). The read-back failed, so the type and target are unverified — check SE09.`,
+          );
+        }
+        const createdType = (created.type ?? '').trim();
+        if (createdType !== 'W') {
+          return errorResult(
+            `SAP created transport request ${id}, but it reports type "${createdType || 'unknown'}" instead of W (Customizing). ` +
+              'Do not record Customizing in it; inspect or delete it in SE09.',
+          );
+        }
+        return textResult(
+          `Created Customizing transport request: ${id}\nTransport target: ${target || '<none>'}${targetDesc ? ` (${targetDesc})` : ''}`,
+        );
+      }
       if (!created) return textResult(`Created transport request: ${id}`);
       if (target) {
         return textResult(
@@ -656,7 +717,7 @@ export async function handleSAPTransport(
     }
     default:
       return errorResult(
-        `Unknown SAPTransport action: ${action}. Supported: list, get, create, release, delete, remove_object, reassign, release_recursive, check, history`,
+        `Unknown SAPTransport action: ${action}. Supported: list, get, released_list, create, release, delete, remove_object, reassign, release_recursive, check, history`,
       );
   }
 }

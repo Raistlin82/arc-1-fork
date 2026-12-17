@@ -48,6 +48,13 @@ const MULTI_TARGET_ACTION_RULES = new Map<
         'recursive',
         'removeLockedObjects',
         'resultFormat',
+        // released_list / customizing create are not admitted on multi-target routes.
+        'requestType',
+        'ids',
+        'excludeIds',
+        'releasedFrom',
+        'releasedTo',
+        'source',
       ]),
     },
   ],

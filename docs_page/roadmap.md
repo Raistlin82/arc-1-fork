@@ -105,6 +105,7 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
+| [FEAT-105](#feat-105) | Live qualification of released-transport read and Customizing create | P1 | S | Needs environment | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -974,6 +975,26 @@ the wrapper's program attributes (executable, no logical database) through ADT m
 `RSEL_INFO` radio-button flag the wrapper now uses to refuse a radio-button check parameter; refuse a
 class include that is absent instead of reading SAP's placeholder text; replace the class screen with
 an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
+
+<a id="feat-105"></a>
+### FEAT-105 — Live qualification of released-transport read and Customizing create
+
+- **Priority / effort / status:** P1 / S / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-released-transport-read-for-double-maintenance.md)
+adds `SAPTransport(action="released_list")` (ADT source, and the default-off E070/E07T/E070C/E071/E071K
+table source behind `SAP_ALLOW_TRANSPORT_HISTORY_READ`) and `create` with `requestType="W"`. Only the
+ADT mapping of one released request is backed by a live fixture (a4h 758); everything else is unit
+tests over mocks. Unverified: the organizer list tree carrying `tm:lastchanged_timestamp`,
+`requestStatus=RN`/`requestType=KW`, the organizer resource and freestyle TABLE_QUERY on the
+customer's ECC release, the data-preview formats of AS4DATE/AS4TIME/TABKEY, `S_TABU_*` needs for the
+CTS tables, and `tm:type="W"` creation with a `SYS.CLIENT` target on S/4HANA.
+
+**Resume with.** An ECC test system with released Workbench and Customizing requests and an S/4HANA
+target with CTC: run the checks listed in the
+[research note](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/2026-12-17-released-transport-read.md#open-items-to-verify-live),
+commit sanitized fixtures, and fix the contract in the same change.
 
 <a id="feat-102"></a>
 ### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service

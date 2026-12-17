@@ -1340,6 +1340,7 @@ export const SAPTransportSchema = z
       'history',
       'layers',
       'targets',
+      'released_list',
     ]),
     id: z.string().optional(),
     description: z.string().optional(),
@@ -1367,9 +1368,35 @@ export const SAPTransportSchema = z
     // For diff: object-level paging (cap 40, matching SAP's own transport-diff pageSize ceiling).
     offset: z.coerce.number().optional(),
     limit: z.coerce.number().optional(),
+    // create: K (Workbench, default) or W (Customizing). released_list: filter by category.
+    requestType: z.enum(['K', 'W']).optional(),
+    // released_list: only these requests / exclude these (already processed) / release-time window.
+    ids: z.array(z.string()).optional(),
+    excludeIds: z.array(z.string()).optional(),
+    releasedFrom: z.string().optional(),
+    releasedTo: z.string().optional(),
+    source: z.enum(['adt', 'tables']).optional(),
   })
   .strict()
   .superRefine((input, ctx) => {
+    if (input.action !== 'released_list') {
+      for (const key of ['ids', 'excludeIds', 'releasedFrom', 'releasedTo', 'source'] as const) {
+        if (input[key] !== undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: `SAPTransport ${key} is only supported for released_list.`,
+          });
+        }
+      }
+    }
+    if (input.requestType !== undefined && input.action !== 'create' && input.action !== 'released_list') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['requestType'],
+        message: 'SAPTransport requestType is only supported for create and released_list.',
+      });
+    }
     if (input.timeoutSeconds !== undefined && input.action !== 'release' && input.action !== 'release_recursive') {
       ctx.addIssue({
         code: 'custom',

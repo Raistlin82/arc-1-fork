@@ -67,6 +67,10 @@ export interface ServerConfig {
   allowDataPreview: boolean;
   allowFreeSQL: boolean;
   allowTransportWrites: boolean;
+  /** Opt-in (default false): let `SAPTransport(action="released_list", source="tables")` read the CTS
+   *  tables E070/E07T/E070C/E071/E071K through the governed TABLE_QUERY path (also needs
+   *  allowDataPreview + data scope). Read-only; see ADR-0014. */
+  allowTransportHistoryRead: boolean;
   allowGitWrites: boolean;
   /** Experimental exact-name denylist applied to every SQL/data-preview source and live CDS lineage. */
   blockedDataSources: string[];
@@ -316,6 +320,7 @@ export const DEFAULT_CONFIG: ServerConfig = {
   allowDataPreview: false,
   allowFreeSQL: false,
   allowTransportWrites: false,
+  allowTransportHistoryRead: false,
   allowGitWrites: false,
   blockedDataSources: [],
   allowedPackages: ['$TMP'],

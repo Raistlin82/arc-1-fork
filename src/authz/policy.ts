@@ -188,6 +188,10 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPTransport.history': { scope: 'read', opType: OperationType.Read, featureGate: 'transport' },
   'SAPTransport.layers': { scope: 'read', opType: OperationType.Read, featureGate: 'transport' },
   'SAPTransport.targets': { scope: 'read', opType: OperationType.Read, featureGate: 'transport' },
+  // released_list: the ADT source is a plain transport read; the tables source reads E070/E071/E071K
+  // through TABLE_QUERY, so it is synthesized as released_list_tables and carries the data gate.
+  'SAPTransport.released_list': { scope: 'read', opType: OperationType.Read, featureGate: 'transport' },
+  'SAPTransport.released_list_tables': { scope: 'data', opType: OperationType.Query, featureGate: 'transport' },
   'SAPTransport.create': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.release': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.release_recursive': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
@@ -292,6 +296,14 @@ export function invocationPolicyKey(tool: string, args: Record<string, unknown>)
     ['db', 'both'].includes(args.source.toLowerCase())
   ) {
     return `tadir_lookup_${args.source.toLowerCase()}`;
+  }
+  if (
+    tool === 'SAPTransport' &&
+    args.action === 'released_list' &&
+    typeof args.source === 'string' &&
+    args.source.trim().toLowerCase() === 'tables'
+  ) {
+    return 'released_list_tables';
   }
   const value = tool === 'SAPRead' ? args.type : args.action;
   if (value === undefined || value === null || value === '') return undefined;
