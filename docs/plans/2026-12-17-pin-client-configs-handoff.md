@@ -25,35 +25,40 @@ scaricava l'ultima versione di mbt a ogni build.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `bfada6f`. Il commit successivo aggiunge solo questo documento.
-- Prima verifica: nessun rapporto precedente su questo ramo.
+- **Commit da verificare:** `ebb3732`. Il commit successivo aggiunge solo l'aggiornamento di questo
+  documento.
+- **Prima verifica:** `docs/audit/2026-12-17-verifica-pin-client-configs.md` sul ramo
+  `verifica/pin-client-configs-2026-12-17`, verificato a `287b683`: 2 IMPORTANTI, 7 SEGUITI.
 
-### Prove (rosse prima, verdi dopo)
+### Punti della verifica corretti
 
-| Prova | Prima (file di `main` 4556c90) | Dopo (`bfada6f`) |
+| Punto | Commit | Test (rosso prima, verde dopo) |
 |---|---|---|
-| `tests/unit/plugin/plugin-manifest.test.ts` «pins the fork to one commit…» | rossa | verde |
-| `tests/unit/server/mbt-pin.test.ts` «declares mbt…», «has the same version in the lockfile» | rosse | verdi |
-
-Comando: `npx vitest run tests/unit/plugin/plugin-manifest.test.ts tests/unit/server/mbt-pin.test.ts`.
-`npx mbt --version` dopo `npm ci` → `Cloud MTA Build Tool version 1.2.56`.
+| I1 — job CI `mta-validate`: `ln -s` su `node_modules/.bin/mbt` già creato, e mbt 1.2.51 contro 1.2.56 | `0206a41` | `tests/unit/audit/pin-ci-coherence.test.ts` (prova della verifica, copiata) e `tests/unit/server/mbt-pin.test.ts` «the mta-validate CI job uses the pinned mbt»: 4 rossi sul job vecchio. Il job ora controlla solo che `npx --no-install mbt --version` sia la versione di `package.json`; rifatto in locale in una copia pulita: `npm ci --ignore-scripts`, il passo e `npm run btp:validate` escono 0. |
+| S1 — «CI verde» del commit fissato non verificabile | `ebb3732` | solo documentazione: la procedura lancia `Test` (workflow_dispatch) sul commit da fissare |
+| S3 — una nuova configurazione senza pin non verrebbe fermata | `c18b9ab` | `tests/unit/plugin/fork-pin-scan.test.ts`: rosso con un file di prova tracciato che contiene la specifica senza pin, verde senza |
+| S7 — `docs/security-model.md` MCP04 non cita pin e mbt | `ebb3732` | solo documentazione |
 
 ### Punti aperti, e perché
 
-- **Il commit fissato va aggiornato a mano** a ogni giro su `main` (procedura nella guida). Un
-  aggiornamento automatico non c'è: ogni aggiornamento resta una modifica rivista.
-- **Il test non controlla che il commit sia su `main`**: in CI la storia è parziale. La guida chiede
-  il controllo `git merge-base --is-ancestor` prima dell'aggiornamento.
-- **Avvio del client da git:** `npx` da git installa anche le devDependencies per eseguire `prepare`,
-  quindi ora anche `mbt` (pacchetto fissato, binario dal registro npm). Non provato con un avvio vero
-  del plugin da marketplace in questo ambiente.
+- **I2 — un tag o ramo chiamato come il pin lo scavalca.** Il rischio è scritto in
+  `docs/publishing-guide.md` e in `docs/security-model.md` (MCP04), con il controllo manuale
+  `git ls-remote` nella procedura. Come impedirlo (ruleset, controllo CI) è una decisione del PO, ancora
+  in attesa. Un controllo CI che fallisce se `git ls-remote` mostra un ref con il nome del pin è
+  pronto ma **non spinto**, finché la coordinatrice non conferma.
+- **S2 (proteggere `main`) e S6 (età di mbt 1.2.56):** li porta la coordinatrice al PO; non toccati.
+- **S4 — il pin resta un giro indietro** per costruzione; l'aggiornamento è manuale (procedura nella guida).
+- **S5 — aggiornamento delle installazioni esistenti** e avvio dal marketplace dentro un client vero: non
+  provati in questo ambiente.
+- **Il test non controlla che il commit sia su `main`** (storia parziale in CI): controllo manuale nella
+  procedura.
 - Integrazione ed E2E non lanciati: servono credenziali SAP e non riguardano questa modifica.
 
-## Gate su `bfada6f`
+## Gate su `ebb3732`
 
-Tutti con uscita 0: `npm ci`, `npm run typecheck`, `npm run lint`, `npm run validate:policy`,
-`npm run build`, `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`,
-`npm test` (485 file, 13.011 test verdi).
+Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
+`npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
+(487 file, 13.017 test verdi).
 
 ## Roadmap
 
