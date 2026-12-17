@@ -2,14 +2,18 @@
  * SAPTransport import_status — TPALOG / TPALOGHDR / TPSTAT evidence of imports (ADR-0017).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdtApiError, AdtSafetyError } from '../../../src/adt/errors.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import {
   decideImportStatus,
   type ImportStep,
+  incompleteImportStatus,
   matchesTpalogSystem,
   matchTpalogRow,
   parseImportTarget,
+  readImportStatus,
 } from '../../../src/adt/transport-imports.js';
+import { getToolDefinitions } from '../../../src/handlers/tools.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
 import { mockResponse } from '../../helpers/mock-fetch.js';
 import { AdtClient, mockFetch } from './setup-undici-mock.js';
@@ -361,7 +365,7 @@ describe('SAPTransport import_status', () => {
       }),
     );
     expect(body.complete).toBe(false);
-    expect(body.requests[0]).toMatchObject({ status: 'no_evidence', stepsComplete: false });
+    expect(body.requests[0]).toMatchObject({ status: 'incomplete', stepsComplete: false, evidence: null });
     expect(body.requests[0].steps.length).toBeLessThanOrEqual(30);
   });
 
@@ -604,6 +608,172 @@ describe('SAPTransport import_status', () => {
         expect(result.isError).toBe(true);
       }
       expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('import_status — verification follow-ups (2026-12-17)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  const tpstatRow = {
+    TRKORR: 'ECCK900080',
+    TARCLI: '100',
+    STEP: 'I',
+    RETCODE: '0000',
+    MODDATE: '20261216',
+    MODTIME: '090000',
+    TIMESTAMP: 'TP20261216090000',
+  };
+
+  it('filters TPALOG by the target system in SQL and cross-checks TPSTAT tp keys against other systems', async () => {
+    const sql = install({ ...BASE, TPSTAT: { columns: [...TPSTAT_COLS, 'TIMESTAMP'], rows: [tpstatRow] } });
+    const body = json(
+      await handleToolCall(client(), cfgQas, 'SAPTransport', {
+        action: 'import_status',
+        ids: ['ECCK900080'],
+        target: 'QAS.100',
+      }),
+    );
+    const tpalog = sql.filter((q) => /FROM\s+TPALOG\b/i.test(q));
+    expect(tpalog[0]).toMatch(/TRKORR IN \('ECCK900080'\) AND TARSYSTEM LIKE 'QAS%'/);
+    expect(tpalog.some((q) => /TPSTAT_KEY IN \('TP20261216090000'\) AND TARSYSTEM NOT LIKE 'QAS%'/.test(q))).toBe(true);
+    expect(body.tpstatAttributed).toBe(true);
+    expect(body.requests[0]).toMatchObject({ status: 'imported', evidence: 'TPSTAT' });
+  });
+
+  it('skips the cross-check when TPSTAT cannot decide (not attributed)', async () => {
+    const sql = install({ ...BASE, TPSTAT: { columns: [...TPSTAT_COLS, 'TIMESTAMP'], rows: [tpstatRow] } });
+    await handleToolCall(client(), cfg, 'SAPTransport', {
+      action: 'import_status',
+      ids: ['ECCK900080'],
+      target: 'QAS',
+    });
+    expect(sql.some((q) => /TPSTAT_KEY IN/.test(q))).toBe(false);
+  });
+
+  it('withdraws TPSTAT attribution when SAP refuses the cross-check', async () => {
+    mockFetch.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (String(url).includes('/datapreview/freestyle')) {
+        const body = String(init?.body ?? '');
+        if (/TPSTAT_KEY IN/.test(body)) {
+          return Promise.resolve(
+            mockResponse(403, '<exc:exception><message>No authorization</message></exc:exception>', {}),
+          );
+        }
+        if (/FROM\s+TPSTAT\b/i.test(body)) {
+          return Promise.resolve(mockResponse(200, tableData([...TPSTAT_COLS, 'TIMESTAMP'], [tpstatRow]), {}));
+        }
+        return Promise.resolve(mockResponse(200, tableData([], []), {}));
+      }
+      return Promise.resolve(mockResponse(200, '', { 'x-csrf-token': 'T' }));
+    });
+    const body = json(
+      await handleToolCall(client(), cfgQas, 'SAPTransport', {
+        action: 'import_status',
+        ids: ['ECCK900080'],
+        target: 'QAS',
+      }),
+    );
+    expect(body.tpstatAttributed).toBe(false);
+    expect(body.notes.join(' ')).toContain('cross-check');
+    expect(body.requests[0].status).toBe('no_evidence');
+  });
+
+  it('an attributed TPSTAT read cut at the row cap is incomplete; a non-attributed one does not decide anyway', async () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({
+      ...tpstatRow,
+      STEP: i === 0 ? 'I' : 'G',
+      MODTIME: String(100000 + i).slice(-6),
+    }));
+    install({ ...BASE, TPALOG: { columns: TPALOG_COLS, rows: [] }, TPSTAT: { columns: TPSTAT_COLS, rows: many } });
+    const attributed = json(
+      await handleToolCall(client(), cfgQas, 'SAPTransport', {
+        action: 'import_status',
+        ids: ['ECCK900080'],
+        target: 'QAS',
+      }),
+    );
+    expect(attributed.requests[0]).toMatchObject({ status: 'incomplete', stepsComplete: false });
+    const other = json(
+      await handleToolCall(client(), cfg, 'SAPTransport', {
+        action: 'import_status',
+        ids: ['ECCK900080'],
+        target: 'QAS',
+      }),
+    );
+    expect(other.requests[0]).toMatchObject({ status: 'no_evidence', stepsComplete: false });
+  });
+
+  it('advertises import_status only with the history switch and data preview on', () => {
+    const actions = (config: ServerConfig) => {
+      const tool = getToolDefinitions(config).find((t) => t.name === 'SAPTransport');
+      const props = tool?.inputSchema.properties as Record<string, { enum?: string[]; description?: string }>;
+      return { enum: props.action.enum ?? [], text: `${props.action.description} ${props.target.description}` };
+    };
+    for (const config of [
+      DEFAULT_CONFIG,
+      { ...DEFAULT_CONFIG, allowDataPreview: true },
+      { ...DEFAULT_CONFIG, allowTransportHistoryRead: true },
+    ]) {
+      expect(actions(config).enum).not.toContain('import_status');
+      expect(actions(config).text).not.toContain('import_status');
+    }
+    expect(actions(cfg).enum).toContain('import_status');
+    expect(actions(cfg).text).toContain('import_status');
+  });
+
+  it('overallReturnCode ignores 152 and 5000+ steps of the same run', () => {
+    const s = (step: string, rc: string): ImportStep => ({
+      step,
+      stepText: '',
+      returnCode: rc,
+      at: '2026-12-10T10:00:00',
+      source: 'TPALOG',
+      tpKey: 'K1',
+    });
+    const r = decideImportStatus('X', [s('I', '0004'), s('G', '0152'), s('R', '5004'), s('A', '0006')], null, 'QAS');
+    expect(r).toMatchObject({ status: 'imported', overallReturnCode: '0006' });
+  });
+
+  it('incompleteImportStatus names the newest main import seen but never decides', () => {
+    const r = incompleteImportStatus(
+      'X',
+      [{ step: 'I', stepText: '', returnCode: '0000', at: '2026-12-10T10:00:00', source: 'TPALOG' }],
+      'QAS',
+    );
+    expect(r).toMatchObject({ status: 'incomplete', importedAt: null, returnCode: null, evidence: null });
+    expect(r.outcome).toContain('2026-12-10T10:00:00');
+  });
+
+  describe('only SAP-side refusals (AdtApiError) degrade a table to "unavailable"', () => {
+    const okRows = { columns: [], rows: [] };
+    const fake = (tpstatError: Error) =>
+      ({
+        safety: unrestrictedSafetyConfig(),
+        runTableQuery: vi.fn(async (table: string) => {
+          if (table === 'TPSTAT') throw tpstatError;
+          return okRows;
+        }),
+      }) as unknown as Parameters<typeof readImportStatus>[0];
+
+    it('an AdtApiError on TPSTAT degrades TPSTAT only', async () => {
+      const result = await readImportStatus(
+        fake(new AdtApiError('No authorization', 403, '/sap/bc/adt/datapreview/freestyle')),
+        ['ECCK900080'],
+        { system: 'QAS' },
+        'QAS',
+      );
+      expect(result.tables.TPSTAT).toMatch(/^unavailable/);
+      expect(result.complete).toBe(false);
+    });
+
+    it.each([
+      ['safety ceiling', new AdtSafetyError('Data preview is blocked')],
+      ['blocklist / other ARC-1 gate', new Error('DATA_SOURCE_BLOCKED: TPSTAT')],
+    ])('a %s error on TPSTAT fails the call', async (_label, error) => {
+      await expect(readImportStatus(fake(error), ['ECCK900080'], { system: 'QAS' }, 'QAS')).rejects.toBe(error);
     });
   });
 });

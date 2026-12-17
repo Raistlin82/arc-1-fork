@@ -15,7 +15,9 @@
  *
  * Rule (Nova PO decision P16): "imported" only with a main-import step (tp step `I`) whose return
  * code is below 8; 5000+ means the import started and is not finished; anything else is
- * "no evidence up to X" — never "not imported". Research: docs/research/2026-12-17-transport-import-status.md.
+ * "no evidence up to X" — never "not imported". A read cut at the row cap decides nothing
+ * ("incomplete", PO decision 2026-12-17). For a `SID` target the newest main import over all
+ * clients decides (PO decision 2026-12-17); callers that know the client pass `SID.CLIENT`. Research: docs/research/2026-12-17-transport-import-status.md.
  */
 
 import type { AdtClient } from './client.js';
@@ -62,7 +64,12 @@ const STEP_TEXT: Record<string, string> = {
   '<': 'forward to follow-on systems',
 };
 
-export type ImportStatus = 'imported' | 'failed' | 'in_progress' | 'no_evidence';
+/**
+ * `incomplete` (Nova PO decision 2026-12-17): the rows read for this request were cut at the row cap,
+ * so a newer main import may be among the rows SAP dropped (the query cannot ORDER BY on 7.50/7.51).
+ * Nothing is decided then — neither imported nor failed.
+ */
+export type ImportStatus = 'imported' | 'failed' | 'in_progress' | 'no_evidence' | 'incomplete';
 
 export interface ImportStep {
   step: string;
@@ -207,12 +214,19 @@ interface ReadOutcome {
   state: string;
 }
 
-/** Read one evidence table for the ids in chunks; an SAP-side refusal degrades to "unavailable". */
+type Where = Array<{ field: string; op: string; value?: string }>;
+
+/**
+ * Read one evidence table for the ids in chunks; an SAP-side refusal degrades to "unavailable".
+ * `extraWhere` narrows the rows SAP returns (TPALOG: the target system), so rows of other systems of
+ * the transport domain do not count against the row cap.
+ */
 async function readEvidence(
   client: AdtClient,
   table: 'TPALOG' | 'TPSTAT',
   columns: string[],
   ids: string[],
+  extraWhere: Where = [],
 ): Promise<ReadOutcome> {
   const rows: Row[] = [];
   const cut = new Set<string>();
@@ -220,7 +234,7 @@ async function readEvidence(
     for (const chunk of chunks(ids, ID_CHUNK)) {
       const result = await client.runTableQuery(table, {
         columns,
-        where: [{ field: 'TRKORR', op: 'IN', value: chunk.join(',') }],
+        where: [{ field: 'TRKORR', op: 'IN', value: chunk.join(',') }, ...extraWhere],
         maxRows: ROW_CAP,
       });
       if (result.rows.length >= ROW_CAP) for (const id of chunk) cut.add(id);
@@ -259,6 +273,70 @@ async function readCacheEnd(client: AdtClient): Promise<{ until: string | null; 
     if (err instanceof AdtApiError) return { until: null, state: `unavailable: ${err.message.slice(0, 200)}` };
     throw err;
   }
+}
+
+/** Most tp keys checked per cross-check query (IN list), and rows asked for: one row is enough. */
+const KEY_CHUNK = 10;
+const CROSS_CHECK_ROW_CAP = 10;
+
+/**
+ * SIDs, other than `configuredSid`, that TPALOG records for the tp calls of the given TPSTAT keys.
+ * The main TPALOG read is filtered to the target system, so this separate, bounded query is what
+ * still ties a TPSTAT row to the system tp imported into. Rows are checked client-side as well.
+ */
+async function readContradictingSids(
+  client: AdtClient,
+  tpKeys: string[],
+  configuredSid: string,
+): Promise<{ sids: Set<string>; state: string }> {
+  const sids = new Set<string>();
+  try {
+    for (const chunk of chunks(tpKeys, KEY_CHUNK)) {
+      const { rows } = await client.runTableQuery('TPALOG', {
+        columns: ['TPSTAT_KEY', 'TARSYSTEM'],
+        where: [
+          { field: 'TPSTAT_KEY', op: 'IN', value: chunk.join(',') },
+          { field: 'TARSYSTEM', op: 'NOT LIKE', value: `${configuredSid}%` },
+        ],
+        maxRows: CROSS_CHECK_ROW_CAP,
+      });
+      const wanted = new Set(chunk);
+      for (const r of rows) {
+        const sid = tpalogSid(r.TARSYSTEM ?? '');
+        if (wanted.has((r.TPSTAT_KEY ?? '').trim()) && sid && sid !== configuredSid) sids.add(sid);
+      }
+    }
+  } catch (err) {
+    if (err instanceof AdtApiError) return { sids, state: `unavailable: ${err.message.slice(0, 200)}` };
+    throw err;
+  }
+  return { sids, state: 'read' };
+}
+
+/**
+ * Result for a request whose rows were cut at the row cap: never decided (PO decision 2026-12-17).
+ * Exported for tests.
+ */
+export function incompleteImportStatus(
+  id: string,
+  steps: ImportStep[],
+  target: string,
+): Omit<RequestImportStatus, 'steps' | 'stepsComplete'> {
+  const seen = steps.find((s) => s.step === MAIN_IMPORT_STEP && rcNumber(s.returnCode) !== 152);
+  const hint = seen
+    ? ` The newest main import among the rows read is ${seen.at ?? 'undated'} with return code ${seen.returnCode.trim() || 'none'} (${seen.source}), but a newer one may be among the rows not read.`
+    : '';
+  return {
+    id,
+    status: 'incomplete',
+    importedAt: null,
+    returnCode: null,
+    overallReturnCode: null,
+    outcome:
+      `Not decided: the steps read for this request on ${target} were cut at ${ROW_CAP} rows.${hint} ` +
+      'Ask again with this id alone; if it is still cut, check the import history in STMS.',
+    evidence: null,
+  };
 }
 
 /**
@@ -368,13 +446,19 @@ export async function readImportStatus(
   const notes: string[] = [
     'Times are as recorded by tp/TMS on the system read (SAP system time, not converted).',
     'Rule: imported only with a main-import step (I) and return code below 8; 5000+ is an import in progress; anything else is no evidence, never "not imported".',
+    target.client
+      ? `Only steps for client ${target.client} decide.`
+      : `Target is a SID: the newest main import over all clients of ${target.system} decides. Pass SID.CLIENT when the client is known.`,
   ];
 
+  // TARSYSTEM is SID, SID.CLI or SID:CLI: the prefix filter keeps only the target system's rows
+  // (the exact client match stays client-side, matchTpalogRow).
   const tpalog = await readEvidence(
     client,
     'TPALOG',
     ['TRKORR', 'TARSYSTEM', 'TRCLI', 'TRSTEP', 'RETCODE', 'TRTIME', 'TPSTAT_KEY'],
     ids,
+    [{ field: 'TARSYSTEM', op: 'LIKE', value: `${target.system}%` }],
   );
   const header = await readCacheEnd(client);
   if (header.note) notes.push(header.note);
@@ -393,26 +477,31 @@ export async function readImportStatus(
     );
   }
   // Cross-check the configured SID against SAP's own records: a TPSTAT row whose tp key also appears
-  // in TPALOG names the system that tp call imported into. Any disagreement withdraws attribution.
-  const sidByTpKey = new Map<string, string>();
-  for (const r of tpalog.rows) {
-    const key = (r.TPSTAT_KEY ?? '').trim();
-    const sid = tpalogSid(r.TARSYSTEM ?? '');
-    if (key && sid) sidByTpKey.set(key, sid);
+  // in TPALOG names the system that tp call imported into. Any disagreement withdraws attribution;
+  // so does a cross-check SAP refused (TPALOG itself readable), because it can no longer be made.
+  // TPSTAT has no system column on every release (not live-qualified, FEAT-110): reading one that
+  // is absent makes SAP refuse the whole TPSTAT query, so this check relies on TPALOG instead.
+  let contradicting = new Set<string>();
+  let crossCheckState = 'not needed';
+  if (configuredSid === target.system && tpalog.state === 'read' && tpstat.rows.length > 0) {
+    const keys = [...new Set(tpstat.rows.map((r) => (r.TIMESTAMP ?? '').trim()).filter(Boolean))];
+    if (keys.length > 0) {
+      const check = await readContradictingSids(client, keys, configuredSid);
+      contradicting = check.sids;
+      crossCheckState = check.state;
+    }
   }
-  const contradicting = new Set<string>();
-  for (const r of tpstat.rows) {
-    const sid = sidByTpKey.get((r.TIMESTAMP ?? '').trim());
-    if (sid && sid !== configuredSid) contradicting.add(sid);
-  }
-  const attributed = configuredSid === target.system && contradicting.size === 0;
+  const crossCheckFailed = crossCheckState.startsWith('unavailable');
+  const attributed = configuredSid === target.system && contradicting.size === 0 && !crossCheckFailed;
   if (!attributed) {
     notes.push(
-      contradicting.size > 0
-        ? `TPSTAT rows belong to tp calls that TPALOG records for ${[...contradicting].join(', ')}, not for the configured system ${configuredSid}: check ARC1_IDE_SYSTEM_ID. TPSTAT rows are shown but do not decide the status.`
-        : configuredSid
-          ? `TPSTAT is the import monitor of the connected system ${configuredSid}, not of ${target.system}: its rows are shown but do not decide the status.`
-          : `TPSTAT rows are shown but do not decide the status: the server does not confirm that the connected system is ${target.system} (set ARC1_IDE_SYSTEM_ID).`,
+      crossCheckFailed
+        ? `TPSTAT rows are shown but do not decide the status: SAP refused the TPALOG cross-check of their tp calls (${crossCheckState}).`
+        : contradicting.size > 0
+          ? `TPSTAT rows belong to tp calls that TPALOG records for ${[...contradicting].join(', ')}, not for the configured system ${configuredSid}: check ARC1_IDE_SYSTEM_ID. TPSTAT rows are shown but do not decide the status.`
+          : configuredSid
+            ? `TPSTAT is the import monitor of the connected system ${configuredSid}, not of ${target.system}: its rows are shown but do not decide the status.`
+            : `TPSTAT rows are shown but do not decide the status: the server does not confirm that the connected system is ${target.system} (set ARC1_IDE_SYSTEM_ID).`,
     );
   }
 
@@ -471,14 +560,20 @@ export async function readImportStatus(
   const requests: RequestImportStatus[] = ids.map((id) => {
     const steps = (byId.get(id) ?? []).sort(newestFirst);
     const tpalogComplete = tpalog.state === 'read' && !tpalog.cut.has(id);
-    const decided = decideImportStatus(id, steps, header.until, targetLabel, tpalogComplete);
+    // A cut read never decides: TPALOG rows always count, TPSTAT rows only when attributed.
+    const cutDeciding = tpalog.cut.has(id) || (attributed && tpstat.cut.has(id));
+    const decided = cutDeciding
+      ? incompleteImportStatus(id, steps, targetLabel)
+      : decideImportStatus(id, steps, header.until, targetLabel, tpalogComplete);
     const cutHere = tpalog.cut.has(id) || tpstat.cut.has(id);
     if (cutHere) complete = false;
     const shown = [...steps, ...(context.get(id) ?? []).sort(newestFirst)].slice(0, STEPS_SHOWN);
     return { ...decided, stepsComplete: !cutHere, steps: shown };
   });
   if (!complete && (tpalog.cut.size || tpstat.cut.size)) {
-    notes.push(`Steps were cut at ${ROW_CAP} rows for some requests; read them again in smaller groups of ids.`);
+    notes.push(
+      `Steps were cut at ${ROW_CAP} rows for some requests; those requests are "incomplete" (not decided). Read them again in smaller groups of ids.`,
+    );
   }
 
   return {
