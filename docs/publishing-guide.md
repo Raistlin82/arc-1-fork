@@ -392,9 +392,12 @@ tries it as a commit. A tag or branch named exactly like the 12 characters of th
 three files and without review. The full 40-character commit is not an escape: npm 10's `npx` rejects
 it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). Never create a
 tag or branch whose name is hexadecimal; when you bump the pin, check that no ref carries its name
-(`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0; the `test` CI job runs it too). How the repository
-prevents such names (ruleset, CI check) is an open decision of the Nova product owner. The pin is also
-only as strong as the protection of `main`: the marketplace reads `plugin.json` from its tip.
+(`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0; the `test` CI job runs it too). That CI check only
+flags such a ref after the fact; it does not prevent its creation. Repository rulesets that would
+(hexadecimal branch and tag names refused, `main` protected from deletion and force push) are prepared
+in `docs/plans/2026-12-17-pin-client-configs-handoff.md` but **not active**: the Nova product owner
+accepted the low risk while only the owner and Claude sessions write to the fork (2026-12-17). The pin
+is also only as strong as the protection of `main`: the marketplace reads `plugin.json` from its tip.
 
 ### Submit to the Community Marketplace (optional)
 

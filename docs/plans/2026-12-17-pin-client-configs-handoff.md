@@ -42,10 +42,13 @@ scaricava l'ultima versione di mbt a ogni build.
 
 ### Punti aperti, e perché
 
-- **I2 — la regola sul repository.** Decisione del PO (17/12): regola su GitHub + controllo CI. Il
-  controllo CI è in `d93c806` (vedi tabella). La regola del repository e la protezione di `main` le
-  attiva il PO: passi esatti nella sezione «Passi per il PO» qui sotto.
-- **S2 (proteggere `main`):** la attiva il PO (passo B sotto). **S6 (età di mbt 1.2.56):** scelta
+- **I2 e S2 — regole su GitHub non attive (rischio basso accettato).** Decisione del PO (17/12, 20:20
+  UTC): le tre regole (`no-hex-branch-names`, `no-hex-tag-names`, `protect-main`) per ora **non** si
+  attivano, perché oggi sul fork scrivono solo il PO e le sessioni Claude. Resta il controllo CI di
+  `d93c806`, che **segnala** un tag o ramo con il nome del pin alla CI successiva ma **non impedisce**
+  di crearlo; e `main` resta senza protezione da cancellazione e force push. I passi sono pronti nella
+  sezione «Passi per il PO», per quando il PO vorrà attivarle.
+- **S6 (età di mbt 1.2.56):** scelta
   consapevole del PO (17/12): si tiene `mbt` 1.2.56, fissata esatta, anche se la versione è uscita da
   pochi giorni (14/12/2026) e il repository non ha una regola di attesa per le versioni nuove.
 - **S4 — il pin resta un giro indietro** per costruzione; l'aggiornamento è manuale (procedura nella guida).
@@ -57,7 +60,8 @@ scaricava l'ultima versione di mbt a ogni build.
 
 ## Passi per il PO (regola sui nomi e protezione di `main`)
 
-Le fa il PO, con un account amministratore del repository. Nessuna sessione le ha eseguite.
+**Non attive (decisione del PO del 17/12, rischio basso accettato).** Pronte per quando il PO vorrà
+attivarle; le fa il PO, con un account amministratore del repository. Nessuna sessione le ha eseguite.
 
 **A. Vietare tag e rami con nome esadecimale (I2).** Due regole, una per i rami e una per i tag.
 
