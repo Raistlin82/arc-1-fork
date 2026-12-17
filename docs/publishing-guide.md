@@ -393,11 +393,19 @@ three files and without review. The full 40-character commit is not an escape: n
 it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). Never create a
 tag or branch whose name is hexadecimal; when you bump the pin, check that no ref carries its name
 (`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0; the `test` CI job runs it too). That CI check only
-flags such a ref after the fact; it does not prevent its creation. Repository rulesets that would
-(hexadecimal branch and tag names refused, `main` protected from deletion and force push) are prepared
-in `docs/plans/2026-12-17-pin-client-configs-handoff.md` but **not active**: the Nova product owner
-accepted the low risk while only the owner and Claude sessions write to the fork (2026-12-17). The pin
-is also only as strong as the protection of `main`: the marketplace reads `plugin.json` from its tip.
+flags such a ref after the fact; it does not prevent its creation, and it runs only on pull requests
+to `main` and on manual dispatch of the `Test` workflow — not on pushes to `main`, not on a schedule,
+not when a tag is created. A ref created between two such runs stays unnoticed until the next one.
+
+**Residual risk — the pin itself on `main`.** The marketplace reads the plugin manifest from the tip
+of `main`.
+Anyone with write access to the fork can change the pin on `main` with a direct push, without review;
+no CI job checks a pin changed that way. Of the prepared rulesets
+(`docs/plans/2026-12-17-pin-client-configs-handoff.md`), the name rules would refuse hexadecimal
+branch and tag names, but `protect-main` would only block deletion and force pushes — not a normal
+push that changes the pin, because it requires no pull request (owner decision). None of them is
+active: the Nova product owner accepted both residual risks while only the owner and Claude sessions
+write to the fork (2026-12-17).
 
 ### Submit to the Community Marketplace (optional)
 
