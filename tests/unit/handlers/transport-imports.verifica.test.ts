@@ -23,10 +23,6 @@ function client(safety = unrestrictedSafetyConfig()) {
 const cfg: ServerConfig = { ...DEFAULT_CONFIG, allowTransportHistoryRead: true, allowDataPreview: true };
 const cfgQas: ServerConfig = { ...cfg, ideSystemId: 'QAS' };
 
-function auth(scopes: string[]) {
-  return { token: 't', clientId: 'c', scopes, expiresAt: Math.floor(Date.now() / 1000) + 3600 };
-}
-
 function tableData(columns: string[], rows: Array<Record<string, string>>): string {
   const cols = columns
     .map(
