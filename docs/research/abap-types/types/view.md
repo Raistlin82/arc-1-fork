@@ -98,12 +98,12 @@ release?
 | 7.58 / 8.16 probe fixtures | `/sap/bc/adt/vit/wb/object_type/viewdv/object_name/<N>` → 200 metadata only (`VIEW/DV`); no write evidence. |
 | SAP API release data (private cloud, on-premise) | `DDIF_VIEW_PUT`, `DDIF_VIEW_GET` (FUGR `SDIF`), `RS_CORR_INSERT`, `TR_TADIR_INTERFACE`, `RS_DD_CHECK_ACTIVATE` are classic APIs (level B). `DDIF_VIEW_ACTIVATE` is **not** listed (internal). Only `VIEW_MAINTENANCE_CALL` (runs a dialog) is listed for view maintenance; nothing generates an SE54 dialog. |
 
-**Decision (ADR-0014):** no ADT read or write path on any release Nova targets. On ECC (no ABAP,
+**Decision (ADR-0016):** no ADT read or write path on any release Nova targets. On ECC (no ABAP,
 product owner 17 December 2026) the fork reads the full definition from `DD25L`, `DD25T`, `DD26S`,
 `DD27S`, `DD28J`, `DD28S` and `TADIR` through core's table query. On S/4HANA it reads the full
 definition (`DDIF_VIEW_GET`) and writes customer views (database, projection, maintenance) through
 the `nova-object-writer` extension and a Nova ICF service: `RS_CORR_INSERT` (request), `DDIF_VIEW_PUT`
 (definition), `DDIF_VIEW_ACTIVATE` (activation; or `RS_DD_CHECK_ACTIVATE` if the live check prefers the
 classic API). A canonical JSON format with a fingerprint supports the three-way merge between ECC and
-S/4HANA. The SE54 maintenance dialog is a separate, manual step (FEAT-106). All interfaces: **to
-verify live** (FEAT-105).
+S/4HANA. The SE54 maintenance dialog is a separate, manual step (FEAT-108). All interfaces: **to
+verify live** (FEAT-107).

@@ -2,9 +2,9 @@
 
 !!! warning "Fork extension, not yet qualified live"
     `nova-object-writer` belongs to the Nova fork of ARC-1
-    ([ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md)).
+    ([ADR-0016](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0016-ddic-view-read-merge-write-through-an-extension-service.md)).
     Every write kind ships **switched off**, both in the extension and in the ABAP service, until its
-    live checks pass ([FEAT-105](roadmap.md#feat-105)). Every SAP interface in the ABAP sample is
+    live checks pass ([FEAT-107](roadmap.md#feat-107)). Every SAP interface in the ABAP sample is
     marked `VERIFY LIVE`.
 
 Nova keeps customer objects in ECC and S/4HANA by double maintenance without retrofit. Identical
@@ -103,7 +103,7 @@ Column names and stored formats are **to verify live on ECC**.
 |---|---|---|---|
 | full read | No: VIT `viewdv` URL returns metadata only; `/ddic/views` has no URI mapping on 7.50 | S/4HANA: service → `DDIF_VIEW_GET` (classic API); ECC: DDIC tables through core `TABLE_QUERY` | [view.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/view.md#write-path-evidence-2026-12-17) |
 | write | No: "Table views cannot be maintained using the Dictionary DDL in ADT" | `RS_CORR_INSERT` + `DDIF_VIEW_PUT` (classic) + `DDIF_VIEW_ACTIVATE` (internal) | same |
-| SE54 dialog | No API | manual ([FEAT-106](roadmap.md#feat-106)) | — |
+| SE54 dialog | No API | manual ([FEAT-108](roadmap.md#feat-108)) | — |
 | transactions | No (`/aps/iam/tran` absent) | transport of copies, outside this extension | [tran.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/tran.md#write-path-evidence-2026-12-17) |
 
 ## Enabling it
@@ -175,7 +175,7 @@ and the two classes.
 
 A maintenance view becomes maintainable in SM30 only after SE54 generates its function group,
 screens and `TVDIR` entry. There is no released or classic API for this, and generating code is
-outside ADR-0014. After `Custom_NovaViewWrite` reports `activation: "active"` (and
+outside ADR-0016. After `Custom_NovaViewWrite` reports `activation: "active"` (and
 `maintenanceDialog: "not_generated"`), a developer generates or regenerates the dialog in SE54 on the
 same request, with the function group, screen numbers and authorization group of the ECC original.
 

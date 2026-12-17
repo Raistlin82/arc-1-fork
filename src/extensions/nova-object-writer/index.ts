@@ -1,4 +1,4 @@
-// nova-object-writer — ARC-1 extension (FEAT-61 plugin): read, merge and write classic DDIC views (ADR-0014).
+// nova-object-writer — ARC-1 extension (FEAT-61 plugin): read, merge and write classic DDIC views (ADR-0016).
 //
 // Inert unless an operator lists the BUILT module in ARC1_PLUGINS, e.g.
 //   ARC1_PLUGINS=/home/vcap/app/dist/extensions/nova-object-writer/index.js

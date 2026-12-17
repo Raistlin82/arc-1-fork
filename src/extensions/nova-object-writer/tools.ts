@@ -1,4 +1,4 @@
-// nova-object-writer extension — the Custom_* tools for classic DDIC views (ADR-0014).
+// nova-object-writer extension — the Custom_* tools for classic DDIC views (ADR-0016).
 //
 // - Custom_NovaViewRead: reads one view's full definition through the Nova service (DDIF_VIEW_GET)
 //   in the canonical format, with its fingerprint. Works on ECC (source) and S/4HANA (target).
@@ -7,7 +7,7 @@
 //   whose definition still has the expected fingerprint, and activates it. The SE54 maintenance
 //   dialog is never generated.
 //
-// ADT offers no write resource for classic views (ADR-0014). Before a write reaches SAP it passes,
+// ADT offers no write resource for classic views (ADR-0016). Before a write reaches SAP it passes,
 // in this order: kind switch, customer namespace (view, package, base tables unless configured),
 // transport and package rules of the server ceiling (ctx.gates), the check that the Nova service
 // package is NOT writable through core, the existing-object check against the REAL package, and the
@@ -85,7 +85,7 @@ export async function verifyLocalServicePackage(ctx: ToolContext, config: NovaOb
     if (found !== config.localPackage) {
       refuse(
         `service class ${cls} is in package '${found || '(unknown)'}', not in the local package ` +
-          `${config.localPackage}; call refused (ADR-0014).`,
+          `${config.localPackage}; call refused (ADR-0016).`,
       );
     }
   }
@@ -100,7 +100,7 @@ async function assertServicePackageNotWritable(gates: PluginGates, config: NovaO
   if (await gates.isObjectPackageAllowed(config.localPackage)) {
     refuse(
       `SAP_ALLOWED_PACKAGES allows writes into the Nova service package ${config.localPackage}; remove it ` +
-        '(ADR-0014: the service package stays outside the write allowlist).',
+        '(ADR-0016: the service package stays outside the write allowlist).',
     );
   }
 }
@@ -144,7 +144,7 @@ async function callService<T>(send: () => Promise<{ body: string }>, schema: z.Z
 function assertServicePackage(reported: string, config: NovaObjectWriterConfig): void {
   if (reported.toUpperCase() !== config.localPackage) {
     refuse(
-      `the answer comes from a service in package '${reported}', not in ${config.localPackage}; result refused (ADR-0014).`,
+      `the answer comes from a service in package '${reported}', not in ${config.localPackage}; result refused (ADR-0016).`,
     );
   }
 }
@@ -172,7 +172,7 @@ function checkTables(def: ViewDefinition, config: NovaObjectWriterConfig): void 
   if (foreign.length > 0) {
     refuse(
       `basis tables ${foreign.join(', ')} are not customer tables; NOVA_OBJECT_WRITER_BASE_TABLES=customer refuses ` +
-        'views over SAP tables (ADR-0014).',
+        'views over SAP tables (ADR-0016).',
     );
   }
 }
@@ -188,7 +188,7 @@ async function preflight(
   if (kind && !config.enabledKinds.includes(kind)) {
     refuse(
       `${kind} writes are switched off. The operator enables a kind in NOVA_OBJECT_WRITER_KINDS only after its live ` +
-        'qualification passed (FEAT-105).',
+        'qualification passed (FEAT-107).',
     );
   }
   if (config.enabledKinds.length === 0) refuse('every view kind is switched off (NOVA_OBJECT_WRITER_KINDS is empty).');
@@ -398,7 +398,7 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
       }
       // Fixed body: the validated, canonical definition (contract v1); the service refuses other keys.
       // On update the service re-checks `expectedVersion` right before it writes (narrows, does not close,
-      // the window between this read and DDIF_VIEW_PUT; see ADR-0014).
+      // the window between this read and DDIF_VIEW_PUT; see ADR-0016).
       const body = {
         operation: w.operation,
         name: w.name,

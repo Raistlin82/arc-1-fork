@@ -1,4 +1,4 @@
-# ADR 0014 — DDIC-view read, merge and write through an extension service
+# ADR 0016 — DDIC-view read, merge and write through an extension service
 
 **Status:** Accepted for the fork, pending live qualification (2026-12-17)
 **Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
@@ -7,7 +7,7 @@
 [extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-object-writer.md),
 evidence [VIEW](../research/abap-types/types/view.md#write-path-evidence-2026-12-17) and
 [TRAN](../research/abap-types/types/tran.md#write-path-evidence-2026-12-17),
-roadmap [FEAT-105](../../docs_page/roadmap.md#feat-105), [FEAT-106](../../docs_page/roadmap.md#feat-106),
+roadmap [FEAT-107](../../docs_page/roadmap.md#feat-107), [FEAT-108](../../docs_page/roadmap.md#feat-108),
 [FEAT-62](../../docs_page/roadmap.md#feat-62)
 
 ## Context
@@ -89,7 +89,7 @@ of a development system, called by an in-tree extension.
      view class. This **narrows but does not close** the window for a concurrent SE11/ADT change
      between the re-check and the put (no DDIC enqueue is taken; to verify live whether
      `RS_CORR_INSERT`'s global lock covers it).
-4. **Every write kind is switched off twice** until its live qualification passes (FEAT-105): in the
+4. **Every write kind is switched off twice** until its live qualification passes (FEAT-107): in the
    extension (`NOVA_OBJECT_WRITER_KINDS`, empty by default) and in the ABAP service (`c_verified_*`,
    all `abap_false`). Reads are not switched.
 5. **Basis tables:** by default a written view may use customer tables only
@@ -146,7 +146,7 @@ Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keepi
   re-merges), except in the short window described above.
 - A view recorded by `RS_CORR_INSERT` whose `DDIF_VIEW_PUT` then fails leaves a request entry without
   a definition; the answer reports `failed` and the developer cleans up.
-- Generated maintenance dialogs must still be generated in SE54 by a person (FEAT-106).
+- Generated maintenance dialogs must still be generated in SE54 by a person (FEAT-108).
 - Live behavior is unproven: every SAP interface in the ABAP sample is marked `VERIFY LIVE`, and so is
   the VIT 404 that the extension uses as "absent".
 

@@ -11,7 +11,7 @@ import { getToolRegistry, handleToolCall } from '../../../src/handlers/dispatch.
 import { registerPluginTool } from '../../../src/server/plugin-loader.js';
 import type { ServerConfig } from '../../../src/server/types.js';
 
-// ADR-0009 / ADR-0014: core ARC-1 never loads or depends on an extension. These tests also run the
+// ADR-0009 / ADR-0016: core ARC-1 never loads or depends on an extension. These tests also run the
 // extension through the REAL plugin loader, dispatcher and ctx.gates/ctx.http gates.
 
 const SRC = join(__dirname, '../../../src');
@@ -65,7 +65,7 @@ const admin = { token: 't', scopes: ['admin'], clientId: 'c', extra: {} } as nev
 const serverConfig = (over: Partial<ServerConfig> = {}) =>
   ({ systemType: 'onprem', denyActions: [], allowPluginRawWrites: true, ...over }) as unknown as ServerConfig;
 
-describe('nova-object-writer boundary (ADR-0014)', () => {
+describe('nova-object-writer boundary (ADR-0016)', () => {
   it('no core module imports src/extensions', () => {
     const offenders = walk(SRC)
       .filter((f) => !relative(SRC, f).startsWith('extensions'))

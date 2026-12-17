@@ -105,8 +105,8 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
-| [FEAT-105](#feat-105) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
-| [FEAT-106](#feat-106) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
+| [FEAT-107](#feat-107) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
+| [FEAT-108](#feat-108) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -977,13 +977,13 @@ the wrapper's program attributes (executable, no logical database) through ADT m
 class include that is absent instead of reading SAP's placeholder text; replace the class screen with
 an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
-<a id="feat-105"></a>
-### FEAT-105 — Live qualification of the Nova DDIC-view read, merge and write
+<a id="feat-107"></a>
+### FEAT-107 — Live qualification of the Nova DDIC-view read, merge and write
 
 - **Priority / effort / status:** P1 / M / Needs environment
 - **Category:** Integration
 
-**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md)
+**Remaining gap.** [ADR-0016](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0016-ddic-view-read-merge-write-through-an-extension-service.md)
 and the `nova-object-writer` extension (full view read through `DDIF_VIEW_GET` on S/4HANA and from the DDIC tables on ECC, local three-way merge,
 create/section update through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
 new `ctx.gates`) are covered by unit tests, real-dispatcher boundary tests and an abaplint parse only.
@@ -1002,8 +1002,8 @@ match after a transport of copies), creates and updates one per kind on a test r
 every check in [the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the
 sample and the contract and turn on only the qualified kinds, in the same change.
 
-<a id="feat-106"></a>
-### FEAT-106 — SE54 maintenance-dialog generation for Nova views
+<a id="feat-108"></a>
+### FEAT-108 — SE54 maintenance-dialog generation for Nova views
 
 - **Priority / effort / status:** P2 / M / Needs research
 - **Category:** Integration
@@ -1012,11 +1012,11 @@ sample and the contract and turn on only the qualified kinds, in the same change
 dialog (function group, screens, `TVDIR`) as SE54 does, instead of a manual SE54 step.
 
 **Why it remains.** SAP offers no released or classic API for the generation (only
-`VIEW_MAINTENANCE_CALL`, which runs a dialog); generating code and screens is outside ADR-0014 and
+`VIEW_MAINTENANCE_CALL`, which runs a dialog); generating code and screens is outside ADR-0016 and
 needs its own ADR and security review. The manual SE54 step is documented in the
 [operator guide](nova-object-writer.md#the-maintenance-dialog-se54-is-a-separate-case).
 
-**Resume when.** FEAT-105 qualified the view kinds and the volume of maintenance views makes the
+**Resume when.** FEAT-107 qualified the view kinds and the volume of maintenance views makes the
 manual step a bottleneck; start with an SAP-documented generation interface for the target release.
 
 <a id="feat-102"></a>
@@ -1098,7 +1098,7 @@ fallback behavior, then validate the read/write APIs on two releases.
 contract can be captured.
 
 **Related.** The fork's Nova program copies transactions to S/4HANA by transport of copies; the
-`RPY_TRANSACTION_INSERT` research is kept in the TRAN type evidence (ADR-0014). That does not unblock
+`RPY_TRANSACTION_INSERT` research is kept in the TRAN type evidence (ADR-0016). That does not unblock
 a core `SAPWrite type=TRAN`.
 
 <a id="feat-70"></a>

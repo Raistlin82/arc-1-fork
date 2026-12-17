@@ -1,6 +1,6 @@
 # nova-object-writer — ABAP service sample
 
-Documentation sample for [ADR-0014](../../adr/0014-ddic-view-read-merge-write-through-an-extension-service.md).
+Documentation sample for [ADR-0016](../../adr/0016-ddic-view-read-merge-write-through-an-extension-service.md).
 ARC-1 never installs, generates or deletes these classes. Installation, the live checks and the
 maintenance-dialog procedure are in the [operator guide](../../../docs_page/nova-object-writer.md).
 

@@ -5,7 +5,7 @@
 // DDIF_VIEW_GET), so the three-way merge is identical for ECC and S/4HANA. It reads only the tables in
 // DDIC_TABLES, only through ctx.data (core TABLE_QUERY: SAP_ALLOW_PLUGIN_DATA_READ,
 // SAP_ALLOW_DATA_PREVIEW, SAP_BLOCKED_DATA_SOURCES, data scope, response limits), only with equality
-// conditions on the one view name. Column names and stored value formats: VERIFY LIVE on ECC (FEAT-105).
+// conditions on the one view name. Column names and stored value formats: VERIFY LIVE on ECC (FEAT-107).
 
 import type { PluginDataReader } from '../../public/index.js';
 import { canonicalView, type ViewDefinition, viewProblems } from './contract.js';

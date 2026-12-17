@@ -106,7 +106,7 @@ SAP API release data (SAP/abap-atc-cr-cv-s4hc, private cloud and on-premise, rea
 `RPY_TRANSACTION_INSERT` and `RPY_TRANSACTION_DELETE` (FUGR `STRAN_DT_API`, BC-SEC-AUT-TXN) are
 **classic APIs** (clean-core level B). No `RPY_TRANSACTION_UPDATE` exists in the list.
 
-**Decision (product owner, 17 December 2026; ADR-0014):** transactions are copied as they are, by
+**Decision (product owner, 17 December 2026; ADR-0016):** transactions are copied as they are, by
 transport of copies and TMS import, so neither core nor the fork writes them through an API. If a
 write is ever needed again, `RPY_TRANSACTION_INSERT` (classic API) through an extension service is the
 researched path; its formal parameters, type codes (report, dialog, parameter, variant), the

@@ -6,7 +6,7 @@ import { OBJECT_KINDS } from '../../../src/extensions/nova-object-writer/config.
 import { CONTRACT_VERSION, SERVICE_ID } from '../../../src/extensions/nova-object-writer/contract.js';
 import { buildLintConfig } from '../../../src/lint/config-builder.js';
 
-// The ABAP service of ADR-0014 is a documentation sample (never installed by ARC-1). This guard keeps
+// The ABAP service of ADR-0016 is a documentation sample (never installed by ARC-1). This guard keeps
 // it parseable by abaplint at SAP_BASIS 7.50 and aligned with the extension's wire contract.
 
 const DIR = join(__dirname, '../../../docs/extensions/nova-object-writer/abap');

@@ -1,4 +1,4 @@
-"! Nova object-writer service: HTTP handler (ADR-0014 of the ARC-1 fork), contract version 1.
+"! Nova object-writer service: HTTP handler (ADR-0016 of the ARC-1 fork), contract version 1.
 "! DOCUMENTATION SAMPLE — ARC-1 never installs it. Basis creates it in the local package $ZNOVA of
 "! the development system and attaches it to one HTTP node (SICF), see docs_page/nova-object-writer.md.
 "!

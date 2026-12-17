@@ -13,7 +13,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **Design:** `docs/research/2026-06-17-extension-framework-spec.md` (spec) + `extension-framework-deep-research.md` (rationale).
 - **In-tree extension (fork):** [`nova-sap-notes`](nova-sap-notes.md) — SAP-note download through a local Nova ICF service in the development system (ADR-0012); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
-- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views (on ECC from the DDIC tables through `ctx.data`, no ABAP), three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
+- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views (on ECC from the DDIC tables through `ctx.data`, no ABAP), three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0016); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
 
 ---
 
@@ -224,7 +224,7 @@ Refused with an `AdtSafetyError` unless **all** hold:
     allowlists; `isObjectPackageAllowed` answers `true`/`false` only on an explicit decision and throws
     when it cannot decide (never a silent "no"). They grant nothing. Your
     own service must still enforce the same rules SAP-side. The `nova-object-writer` extension
-    ([ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md))
+    ([ADR-0016](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0016-ddic-view-read-merge-write-through-an-extension-service.md))
     uses them.
 
 `ctx.http.post`, `ctx.run.classRun` and `ctx.run.programRun` do not automatically repeat a request

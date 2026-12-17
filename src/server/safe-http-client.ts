@@ -246,7 +246,7 @@ const ABAP_PACKAGE_NAME = /^(?=.{1,30}$)(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/;
 const TRANSPORT_REQUEST = /^[A-Z0-9]{3}K[0-9]{6}$/;
 
 /**
- * Build `ctx.gates` (ADR-0014): the server ceiling's package and transport rules as checks. An
+ * Build `ctx.gates` (ADR-0016): the server ceiling's package and transport rules as checks. An
  * extension writing through its own non-ADT service cannot be seen by core's package gate, so it
  * asks here with the object's real package. Uses the per-request client's safety (server ceiling ∧
  * user) and its hierarchy resolver, exactly as core's ADT write path does. Refusals carry a generic
@@ -314,7 +314,7 @@ export function createPluginGates(client: AdtClient, opLabel: string): PluginGat
 }
 
 /**
- * Build `ctx.data` (ADR-0014): table reads for extension tools through core's `runTableQuery`, so
+ * Build `ctx.data` (ADR-0016): table reads for extension tools through core's `runTableQuery`, so
  * `SAP_ALLOW_DATA_PREVIEW` (checkOperation Query), `SAP_BLOCKED_DATA_SOURCES` and the data-result
  * memory limits apply exactly as for `SAPQuery TABLE_QUERY`. On top: the server opt-in
  * `SAP_ALLOW_PLUGIN_DATA_READ`, a tool that declares `data` (or `sql`) scope, explicit columns, and no

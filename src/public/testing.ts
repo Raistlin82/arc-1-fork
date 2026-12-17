@@ -37,9 +37,9 @@ export interface MockToolContextOptions {
   classRunOutput?: string;
   /** List output returned by `ctx.run.programRun` (default ''). The mock never gates. */
   programRunOutput?: string;
-  /** `ctx.gates` double (ADR-0014). Omitted: the context has no gates, as on an older host. */
+  /** `ctx.gates` double (ADR-0016). Omitted: the context has no gates, as on an older host. */
   gates?: PluginGates;
-  /** `ctx.data` double (ADR-0014). Omitted: the context has no data reader, as on an older host. */
+  /** `ctx.data` double (ADR-0016). Omitted: the context has no data reader, as on an older host. */
   data?: PluginDataReader;
 }
 

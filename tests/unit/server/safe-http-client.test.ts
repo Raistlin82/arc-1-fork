@@ -284,7 +284,7 @@ describe('createReadOnlyAdtClient (runtime escape-hatch guard, review B1)', () =
   });
 });
 
-describe('createPluginGates (ADR-0014)', () => {
+describe('createPluginGates (ADR-0016)', () => {
   const clientWith = (safety: ReturnType<typeof defaultSafetyConfig>, resolver: unknown = null) =>
     ({ safety, getPackageHierarchyResolver: () => resolver }) as unknown as AdtClient;
 
@@ -360,7 +360,7 @@ describe('createPluginGates (ADR-0014)', () => {
   });
 });
 
-describe('createPluginDataReader (ADR-0014)', () => {
+describe('createPluginDataReader (ADR-0016)', () => {
   const fakeClient = () => {
     const runTableQuery = vi.fn(async () => ({ columns: ['A'], rows: [{ A: '1' }] }));
     return { client: { runTableQuery } as unknown as AdtClient, runTableQuery };

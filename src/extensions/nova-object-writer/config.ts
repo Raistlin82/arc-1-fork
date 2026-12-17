@@ -1,13 +1,13 @@
-// nova-object-writer extension — configuration (ADR-0014).
+// nova-object-writer extension — configuration (ADR-0016).
 //
 // This module belongs to an EXTENSION, not to core ARC-1: nothing under src/ outside
 // src/extensions/ may import it (guarded by tests/unit/extensions/nova-object-writer-boundary.test.ts).
 // It is inert until an operator lists its built module in ARC1_PLUGINS.
 
 /**
- * DDIC view kinds the extension can write (transactions are copied by transport of copies, ADR-0014).
+ * DDIC view kinds the extension can write (transactions are copied by transport of copies, ADR-0016).
  * Object kinds the extension can write. Every kind is OFF until the operator lists it in
- * NOVA_OBJECT_WRITER_KINDS after the live qualification of that kind passed (FEAT-105). The ABAP
+ * NOVA_OBJECT_WRITER_KINDS after the live qualification of that kind passed (FEAT-107). The ABAP
  * service has its own per-kind switch (`c_verified_*`), so both sides must be turned on.
  */
 export const OBJECT_KINDS = ['VIEW_DATABASE', 'VIEW_PROJECTION', 'VIEW_MAINTENANCE'] as const;
@@ -27,7 +27,7 @@ export interface NovaObjectWriterConfig {
   /** Customer namespaces (`/NAME/`) allowed besides Z and Y. Object names outside them are refused. */
   readonly namespaces: readonly string[];
   /** Basis tables a written view may use: `customer` (default: Z, Y, configured namespaces) or `any`
-   *  (SAP tables too; a view can expose a table outside its authorization group, see ADR-0014). */
+   *  (SAP tables too; a view can expose a table outside its authorization group, see ADR-0016). */
   readonly baseTables: 'customer' | 'any';
   /** Custom_NovaViewReadDdic (read a view from the DDIC tables, no ABAP on the system; meant for the
    *  ECC instance). Off by default. Also needs SAP_ALLOW_PLUGIN_DATA_READ and SAP_ALLOW_DATA_PREVIEW. */

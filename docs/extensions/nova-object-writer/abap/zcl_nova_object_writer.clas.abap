@@ -1,4 +1,4 @@
-"! Nova object-writer service: logic (ADR-0014 of the ARC-1 fork), contract version 1.
+"! Nova object-writer service: logic (ADR-0016 of the ARC-1 fork), contract version 1.
 "! DOCUMENTATION SAMPLE — ARC-1 never installs, creates or deletes this class. Basis installs it
 "! manually, in the local package $ZNOVA of the S/4HANA development system only (never on ECC without
 "! a product-owner decision) after the live checks in docs_page/nova-object-writer.md. Every line marked
@@ -96,7 +96,7 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
     CONSTANTS c_allow_sap_base_tables TYPE abap_bool VALUE abap_false.
 
     "! Per-kind write switches. Each stays abap_false until that kind's live qualification passed
-    "! (FEAT-105); the extension has its own switch (NOVA_OBJECT_WRITER_KINDS). Both must be on.
+    "! (FEAT-107); the extension has its own switch (NOVA_OBJECT_WRITER_KINDS). Both must be on.
     "! Reads are never switched.
     CONSTANTS c_verified_view_database TYPE abap_bool VALUE abap_false.
     CONSTANTS c_verified_view_projection TYPE abap_bool VALUE abap_false.
