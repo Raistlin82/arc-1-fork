@@ -105,6 +105,8 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
+| [FEAT-105](#feat-105) | Live qualification of the Nova object writer (TRAN, VIEW) | P1 | M | Needs environment | Integration |
+| [FEAT-106](#feat-106) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -975,6 +977,46 @@ the wrapper's program attributes (executable, no logical database) through ADT m
 class include that is absent instead of reading SAP's placeholder text; replace the class screen with
 an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
+<a id="feat-105"></a>
+### FEAT-105 — Live qualification of the Nova object writer (TRAN, VIEW)
+
+- **Priority / effort / status:** P1 / M / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-transaction-and-view-writes-through-an-extension-service.md)
+and the `nova-object-writer` extension (customer transactions through `RPY_TRANSACTION_INSERT`,
+customer DDIC views through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
+new `ctx.gates`) are covered by unit tests, real-dispatcher boundary tests and an abaplint parse only.
+Every kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verified_*` constants).
+Unverified: the formal parameters and type codes of `RPY_TRANSACTION_INSERT` (report and
+transaction variants, `PARAM_VALUES`), the DD structures, `VIEWCLASS`/`VIEWGRANT` values and `DD28V`
+constants of `DDIF_VIEW_PUT`, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the
+classic `RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent objects, `TRNSPACE` roles for
+customer namespaces, and `S_DEVELOP` checks. Deferred in v1: OO transactions, transaction update (no
+`RPY_TRANSACTION_UPDATE`), deletion.
+
+**Resume with.** A disposable S/4HANA test system where Basis installs the sample in `$ZNOVA`,
+creates one object per kind on a test request, and records every check in
+[the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the sample and the
+contract and turn on only the qualified kinds, in the same change.
+
+<a id="feat-106"></a>
+### FEAT-106 — SE54 maintenance-dialog generation for Nova views
+
+- **Priority / effort / status:** P2 / M / Needs research
+- **Category:** Integration
+
+**Idea.** After `Custom_NovaViewWrite` activates a maintenance view, also generate its maintenance
+dialog (function group, screens, `TVDIR`) as SE54 does, instead of a manual SE54 step.
+
+**Why it remains.** SAP offers no released or classic API for the generation (only
+`VIEW_MAINTENANCE_CALL`, which runs a dialog); generating code and screens is outside ADR-0014 and
+needs its own ADR and security review. The manual SE54 step is documented in the
+[operator guide](nova-object-writer.md#the-maintenance-dialog-se54-is-a-separate-case).
+
+**Resume when.** FEAT-105 qualified the view kinds and the volume of maintenance views makes the
+manual step a bottleneck; start with an SAP-documented generation interface for the target release.
+
 <a id="feat-102"></a>
 ### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service
 
@@ -1052,6 +1094,10 @@ fallback behavior, then validate the read/write APIs on two releases.
 
 **Unblock when.** A supported SAP release advertises a usable ADT endpoint and a live create/read
 contract can be captured.
+
+**Related.** The fork's Nova instances create customer transactions on S/4HANA without ADT through
+the `nova-object-writer` extension ([FEAT-105](#feat-105), ADR-0014); that does not unblock a core
+`SAPWrite type=TRAN`.
 
 <a id="feat-70"></a>
 ### FEAT-70 — Additional table technical settings

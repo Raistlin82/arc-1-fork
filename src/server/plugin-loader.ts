@@ -14,7 +14,12 @@ import { registerManifestTool } from '../plugins/manifest-interpreter.js';
 import type { Plugin, PluginToolDefinition, ToolContext } from '../public/types.js';
 import type { RegistryEntry, ToolDispatchContext, ToolRegistry, ToolResult } from '../registry/tool-registry.js';
 import { logger } from './logger.js';
-import { createPluginRunOps, createReadOnlyAdtClient, createSafeHttpClient } from './safe-http-client.js';
+import {
+  createPluginGates,
+  createPluginRunOps,
+  createReadOnlyAdtClient,
+  createSafeHttpClient,
+} from './safe-http-client.js';
 
 /** The apiVersion this ARC-1 understands. Bump on every breaking change to the plugin API. */
 export const SUPPORTED_API_VERSION = 1;
@@ -112,6 +117,7 @@ function makePluginInvoke(def: PluginToolDefinition): (ctx: ToolDispatchContext)
         def.policy.scope,
         def.name,
       ),
+      gates: createPluginGates(dispatchCtx.client, def.name),
       logger: pluginLogger(def.name),
       authInfo: dispatchCtx.authInfo
         ? {

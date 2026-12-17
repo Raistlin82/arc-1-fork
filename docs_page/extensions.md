@@ -13,6 +13,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **Design:** `docs/research/2026-06-17-extension-framework-spec.md` (spec) + `extension-framework-deep-research.md` (rationale).
 - **In-tree extension (fork):** [`nova-sap-notes`](nova-sap-notes.md) — SAP-note download through a local Nova ICF service in the development system (ADR-0012); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
+- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — create customer transactions and DDIC view definitions in the S/4HANA development system through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
 
 ---
 
@@ -196,6 +197,22 @@ Refused with an `AdtSafetyError` unless **all** hold:
     is no ABAP package in them) — those writes are gated by the opt-in + `allowWrites` + scope +
     the service's own SAP-side auth (+ Cloud Connector resource allowlist on BTP). The
     custom service's ABAP handler owns its locking/transport.
+
+!!! tip "Applying the package and transport allowlists yourself: `ctx.gates`"
+    When your service creates or changes **repository objects**, ask the server ceiling before the
+    POST, with the object's **real** package (read it with `ctx.client.resolveObjectPackage` for an
+    existing object):
+
+    ```ts
+    if (!ctx.gates) throw new AdtSafetyError('host without ctx.gates: write refused');
+    ctx.gates.checkTransportRequest(transport);     // SAP_ALLOWED_TRANSPORTS (empty = any)
+    await ctx.gates.checkObjectPackage(pkg);        // SAP_ALLOWED_PACKAGES, subtree rules resolved, fail-closed
+    ```
+
+    Both throw `AdtSafetyError` when refused; they grant nothing and expose no configuration. Your
+    own service must still enforce the same rules SAP-side. The `nova-object-writer` extension
+    ([ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-transaction-and-view-writes-through-an-extension-service.md))
+    uses them.
 
 `ctx.http.post`, `ctx.run.classRun` and `ctx.run.programRun` do not automatically repeat a request
 after a transient 429/503 or database connection error. A network failure or 429/5xx leaves
@@ -392,6 +409,9 @@ const ctx = createMockToolContext({ programRunOutput: 'Report output' });
 const res = await myReportTool.handler({ reportName: 'ZREPORT' }, ctx);
 expect(ctx.programRunCalls).toEqual(['ZREPORT']);
 ```
+
+Pass `gates` (any `{ checkObjectPackage, checkTransportRequest }` double) to test a tool that uses
+`ctx.gates`; without it the mock context has no gates, as on an older host.
 
 ---
 

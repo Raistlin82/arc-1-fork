@@ -40,6 +40,20 @@ export interface PluginRunOps {
   programRun(programName: string): Promise<string>;
 }
 
+/**
+ * Read-only views of the server's write ceiling (ADR-0014). They let an extension that writes through
+ * its OWN SAP service (non-ADT path, so core cannot see the object) apply the same
+ * `SAP_ALLOWED_PACKAGES` and `SAP_ALLOWED_TRANSPORTS` rules core applies to ADT writes. They check
+ * only; they grant nothing and expose no configuration. Each throws `AdtSafetyError` when refused.
+ */
+export interface PluginGates {
+  /** Refuse unless `SAP_ALLOWED_PACKAGES` allows writes into `pkg` (subtree rules resolved against
+   *  SAP, fail-closed). Mirrors the core package gate for ADT writes. */
+  checkObjectPackage(pkg: string): Promise<void>;
+  /** Refuse unless `SAP_ALLOWED_TRANSPORTS` (empty = any) allows `transport`. */
+  checkTransportRequest(transport: string): void;
+}
+
 /** Minimal structured logger handed to plugins (stderr only — never `console.log`). */
 export interface PluginLogger {
   info(message: string, data?: unknown): void;
@@ -53,6 +67,9 @@ export interface ToolContext {
   readonly http: SafeHttpClient; // the ONLY low-level HTTP path — gated. GET/HEAD always; POST/PUT/DELETE
   // to NON-ADT (OData/ICF) paths only when the admin sets SAP_ALLOW_PLUGIN_RAW_WRITES (+ allowWrites + write scope).
   readonly run: PluginRunOps; // named privileged ops (classRun/programRun) — each gated server-side
+  /** Package/transport checks against the server ceiling (ADR-0014). Optional only for test doubles
+   *  and older hosts: an extension that writes must refuse when it is absent. */
+  readonly gates?: PluginGates;
   readonly logger: PluginLogger;
   readonly authInfo?: { userName?: string; scopes: string[]; clientId?: string };
   readonly requestId: string;

@@ -5,6 +5,7 @@ import { AdtSafetyError } from '../../../src/adt/errors.js';
 import type { AdtHttpClient } from '../../../src/adt/http.js';
 import { defaultSafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import {
+  createPluginGates,
   createPluginRunOps,
   createReadOnlyAdtClient,
   createSafeHttpClient,
@@ -279,5 +280,48 @@ describe('createReadOnlyAdtClient (runtime escape-hatch guard, review B1)', () =
     expect(() => {
       (ro as { http?: unknown }).http = { get: vi.fn() };
     }).toThrow();
+  });
+});
+
+describe('createPluginGates (ADR-0014)', () => {
+  const clientWith = (safety: ReturnType<typeof defaultSafetyConfig>, resolver: unknown = null) =>
+    ({ safety, getPackageHierarchyResolver: () => resolver }) as unknown as AdtClient;
+
+  it('applies SAP_ALLOWED_PACKAGES exactly like core, fail-closed', async () => {
+    const gates = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowedPackages: ['Z*'] }), 'Custom_X');
+    await expect(gates.checkObjectPackage('zmig')).resolves.toBeUndefined();
+    await expect(gates.checkObjectPackage('$ZNOVA')).rejects.toThrow(AdtSafetyError);
+    await expect(gates.checkObjectPackage('SAPPKG')).rejects.toThrow(/blocked by safety configuration/);
+    await expect(gates.checkObjectPackage('bad name!')).rejects.toThrow(/invalid ABAP package name/);
+  });
+
+  it('resolves subtree rules through the client hierarchy resolver', async () => {
+    const resolver = {
+      isDescendantOrSelf: vi.fn(async (root: string, pkg: string) => root === 'ZROOT' && pkg === 'ZCHILD'),
+    };
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedPackages: ['ZROOT/**'] }, resolver),
+      'Custom_X',
+    );
+    await expect(gates.checkObjectPackage('ZCHILD')).resolves.toBeUndefined();
+    await expect(gates.checkObjectPackage('ZOTHER')).rejects.toThrow(AdtSafetyError);
+  });
+
+  it('applies SAP_ALLOWED_TRANSPORTS and validates the request number', () => {
+    const open = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
+    expect(() => open.checkTransportRequest('devk900001')).not.toThrow();
+    expect(() => open.checkTransportRequest('*')).toThrow(/invalid transport request/);
+    const restricted = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedTransports: ['DEVK9*'] }),
+      'Custom_X',
+    );
+    expect(() => restricted.checkTransportRequest('DEVK900001')).not.toThrow();
+    expect(() => restricted.checkTransportRequest('QASK900001')).toThrow(/blocked by safety configuration/);
+  });
+
+  it('is frozen and exposes no configuration', () => {
+    const gates = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
+    expect(Object.isFrozen(gates)).toBe(true);
+    expect(Object.keys(gates).sort()).toEqual(['checkObjectPackage', 'checkTransportRequest']);
   });
 });

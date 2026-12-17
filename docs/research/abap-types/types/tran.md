@@ -84,3 +84,29 @@ This dated section concerns read-only relationship roots, not new SAPRead operat
 ```
 
 Qualification and limitations: [per-type research](../../2026-09-10-live-relations-types.md). CI binds every qualified native identity to this document and replays the independent recorded fixtures. This proves the observed 758 shapes, not support on other releases or relationship completeness.
+
+
+## Write path evidence (2026-12-17)
+
+Question (Nova Fase F, ECC → S/4HANA double maintenance): is there an official ADT way to create or
+update a transaction per release?
+
+| Release | ADT write resource | Evidence |
+|---|---|---|
+| 7.50 (NPL SP02 fixture, ECC EhP8 SP31 probe) | none: `/sap/bc/adt/aps/iam/tran` not in discovery | [2026-04-28 research](../../2026-04-28-adt-transaction-source-write.md) |
+| 7.58 (S/4HANA 2023) | none: absent from discovery, collection/object/source 404 | same research, live GET probes |
+| 8.16 (S/4HANA 2025) | none: 404 | [TTYP plan](../../../plans/completed/2026-06-25-ttyp-read-write.md) |
+| any | `/sap/bc/adt/vit/wb/object_type/trant/object_name/<N>` is a read-only metadata view (`TRAN/T`) | section above |
+
+The server-driven `TRAN/T` object (blue XML, `application/vnd.sap.adt.blues.v1/v2+xml`, JSON source
+`application/json`, creation content `application/vnd.sap.adt.serverdriven.content.v1+json`) is known
+only from sapcli; no tested on-premise release exposes it. Core keeps it as FEAT-62.
+
+SAP API release data (SAP/abap-atc-cr-cv-s4hc, private cloud and on-premise, read 2026-12-17):
+`RPY_TRANSACTION_INSERT` and `RPY_TRANSACTION_DELETE` (FUGR `STRAN_DT_API`, BC-SEC-AUT-TXN) are
+**classic APIs** (clean-core level B). No `RPY_TRANSACTION_UPDATE` exists in the list.
+
+**Decision (ADR-0014):** the fork creates customer transactions through the `nova-object-writer`
+extension and a Nova ICF service calling `RPY_TRANSACTION_INSERT`; create only; kinds report, dialog,
+parameter, variant; OO deferred. Parameter names, type codes and variant handling: **to verify live**
+(FEAT-105).

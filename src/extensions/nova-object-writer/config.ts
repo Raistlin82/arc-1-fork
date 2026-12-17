@@ -1,0 +1,125 @@
+// nova-object-writer extension — configuration (ADR-0014).
+//
+// This module belongs to an EXTENSION, not to core ARC-1: nothing under src/ outside
+// src/extensions/ may import it (guarded by tests/unit/extensions/nova-object-writer-boundary.test.ts).
+// It is inert until an operator lists its built module in ARC1_PLUGINS.
+
+/**
+ * Object kinds the extension can write. Every kind is OFF until the operator lists it in
+ * NOVA_OBJECT_WRITER_KINDS after the live qualification of that kind passed (FEAT-105). The ABAP
+ * service has its own per-kind switch (`c_verified_*`), so both sides must be turned on.
+ */
+export const OBJECT_KINDS = [
+  'TRAN_REPORT',
+  'TRAN_DIALOG',
+  'TRAN_PARAMETER',
+  'TRAN_VARIANT',
+  'VIEW_DATABASE',
+  'VIEW_PROJECTION',
+  'VIEW_MAINTENANCE',
+] as const;
+export type ObjectKind = (typeof OBJECT_KINDS)[number];
+
+export interface NovaObjectWriterConfig {
+  /** ICF path of the Nova object-writer service, e.g. `/sap/bc/znova_obj_writer`. Never an ADT path. */
+  readonly servicePath: string;
+  /** Local (non-transportable) package that must own the service's handler class, e.g. `$ZNOVA`. */
+  readonly localPackage: string;
+  /** Handler class of the service; its package is verified before every call. */
+  readonly handlerClass: string;
+  /** Kinds the operator turned on after live qualification. Empty (default) = every write refused. */
+  readonly enabledKinds: readonly ObjectKind[];
+  /** Customer namespaces (`/NAME/`) allowed besides Z and Y. Object names outside them are refused. */
+  readonly namespaces: readonly string[];
+}
+
+export const DEFAULT_CONFIG: NovaObjectWriterConfig = {
+  servicePath: '/sap/bc/znova_obj_writer',
+  localPackage: '$ZNOVA',
+  handlerClass: 'ZCL_NOVA_OBJECT_WRITER_HTTP',
+  enabledKinds: [],
+  namespaces: [],
+};
+
+// ICF path segments: letters, digits, underscore. No dots (no traversal), no query, no encoding.
+const SERVICE_PATH = /^\/sap(?:\/[A-Za-z0-9_]+)+$/;
+// A `$` package is local: SAP never records it on a transport request.
+const LOCAL_PACKAGE = /^\$[A-Z0-9_]{1,29}$/;
+// The handler class itself must be customer code.
+const CUSTOMER_CLASS = /^(?:\/[A-Z0-9_]{1,10}\/[A-Z0-9_]{1,19}|[ZY][A-Z0-9_]{0,29})$/;
+// A registered customer namespace, e.g. /NOVA/. SAP's own namespaces are refused below.
+const NAMESPACE = /^\/[A-Z0-9_]{1,8}\/$/;
+const SAP_NAMESPACES = new Set(['/SAP/', '/SAPAPO/', '/SAPTRX/', '/SAPSLL/', '/SAPCND/', '/SAPPO/', '/SAPSRM/']);
+
+function pick(env: Record<string, string | undefined>, key: string): string | undefined {
+  const value = env[key]?.trim();
+  return value ? value : undefined;
+}
+
+function csv(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const items = raw.split(',').map((s) => s.trim().toUpperCase());
+  if (items.some((s) => s === '')) throw new Error('empty entry');
+  return [...new Set(items)];
+}
+
+/**
+ * Read and validate the extension's configuration. Throws on any invalid value so the plugin
+ * loader refuses server start (fail-fast) instead of calling an unexpected endpoint.
+ */
+export function readConfig(env: Record<string, string | undefined>): NovaObjectWriterConfig {
+  const servicePath = pick(env, 'NOVA_OBJECT_WRITER_SERVICE_PATH') ?? DEFAULT_CONFIG.servicePath;
+  if (!SERVICE_PATH.test(servicePath) || `${servicePath}/`.toLowerCase().startsWith('/sap/bc/adt/')) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_SERVICE_PATH must be an ICF path under /sap/ (letters, digits, '_' ` +
+        `segments, no ADT path); got '${servicePath}'.`,
+    );
+  }
+  const localPackage = (pick(env, 'NOVA_OBJECT_WRITER_PACKAGE') ?? DEFAULT_CONFIG.localPackage).toUpperCase();
+  if (!LOCAL_PACKAGE.test(localPackage)) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_PACKAGE must be a local package starting with '$' (never ` +
+        `transported); got '${localPackage}'.`,
+    );
+  }
+  const handlerClass = (pick(env, 'NOVA_OBJECT_WRITER_HANDLER_CLASS') ?? DEFAULT_CONFIG.handlerClass).toUpperCase();
+  if (!CUSTOMER_CLASS.test(handlerClass)) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_HANDLER_CLASS must be a customer class (Z, Y or /NAMESPACE/); ` +
+        `got '${handlerClass}'.`,
+    );
+  }
+  let kinds: string[];
+  let namespaces: string[];
+  try {
+    kinds = csv(pick(env, 'NOVA_OBJECT_WRITER_KINDS'));
+  } catch {
+    throw new Error('nova-object-writer: NOVA_OBJECT_WRITER_KINDS has an empty entry (stray comma).');
+  }
+  const unknown = kinds.filter((k) => !(OBJECT_KINDS as readonly string[]).includes(k));
+  if (unknown.length > 0) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_KINDS has unknown kinds ${unknown.join(', ')}; ` +
+        `allowed: ${OBJECT_KINDS.join(', ')}.`,
+    );
+  }
+  try {
+    namespaces = csv(pick(env, 'NOVA_OBJECT_WRITER_NAMESPACES'));
+  } catch {
+    throw new Error('nova-object-writer: NOVA_OBJECT_WRITER_NAMESPACES has an empty entry (stray comma).');
+  }
+  const badNamespace = namespaces.filter((n) => !NAMESPACE.test(n) || SAP_NAMESPACES.has(n));
+  if (badNamespace.length > 0) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_NAMESPACES must list customer namespaces like /NOVA/ ` +
+        `(never SAP's); got ${badNamespace.join(', ')}.`,
+    );
+  }
+  return {
+    servicePath,
+    localPackage,
+    handlerClass,
+    enabledKinds: kinds as ObjectKind[],
+    namespaces,
+  };
+}

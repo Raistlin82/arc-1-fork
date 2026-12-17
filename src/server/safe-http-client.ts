@@ -20,10 +20,17 @@
 import type { AdtClient } from '../adt/client.js';
 import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
 import type { AdtHttpClient, AdtResponse } from '../adt/http.js';
-import { checkOperation, OperationType, type OperationTypeCode, type SafetyConfig } from '../adt/safety.js';
+import {
+  checkOperation,
+  checkPackage,
+  checkTransport,
+  OperationType,
+  type OperationTypeCode,
+  type SafetyConfig,
+} from '../adt/safety.js';
 import { hasRequiredScope, type Scope } from '../authz/policy.js';
 import { READ_ONLY_CLIENT_KEYS, type ReadOnlyAdtClient } from '../public/read-only-client.js';
-import type { PluginRunOps } from '../public/types.js';
+import type { PluginGates, PluginRunOps } from '../public/types.js';
 
 /** The gated HTTP surface a plugin tool receives as `ctx.http`. GET/HEAD always; POST/PUT/DELETE to
  *  NON-ADT paths only when the server opts in — see {@link createSafeHttpClient}. */
@@ -229,4 +236,34 @@ export function createPluginRunOps(
       return res.body;
     },
   };
+}
+
+/** ABAP package name: optional namespace, then letters/digits/underscore/`$`; at most 30 characters. */
+const ABAP_PACKAGE_NAME = /^(?=.{1,30}$)(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/;
+/** Transport request number: `<SID>K<6 digits>`. */
+const TRANSPORT_REQUEST = /^[A-Z0-9]{3}K[0-9]{6}$/;
+
+/**
+ * Build `ctx.gates` (ADR-0014): the server ceiling's package and transport rules as checks. An
+ * extension writing through its own non-ADT service cannot be seen by core's package gate, so it
+ * asks here with the object's real package. Uses the per-request client's safety (server ceiling ∧
+ * user) and its hierarchy resolver, exactly as core's ADT write path does.
+ */
+export function createPluginGates(client: AdtClient, opLabel: string): PluginGates {
+  return Object.freeze({
+    async checkObjectPackage(pkg: string): Promise<void> {
+      const upper = typeof pkg === 'string' ? pkg.trim().toUpperCase() : '';
+      if (!ABAP_PACKAGE_NAME.test(upper)) {
+        throw new AdtSafetyError(`Extension tool '${opLabel}': invalid ABAP package name '${String(pkg)}'.`);
+      }
+      await checkPackage(client.safety, upper, client.getPackageHierarchyResolver());
+    },
+    checkTransportRequest(transport: string): void {
+      const upper = typeof transport === 'string' ? transport.trim().toUpperCase() : '';
+      if (!TRANSPORT_REQUEST.test(upper)) {
+        throw new AdtSafetyError(`Extension tool '${opLabel}': invalid transport request '${String(transport)}'.`);
+      }
+      checkTransport(client.safety, upper, `Custom:${opLabel}`, false);
+    },
+  });
 }
