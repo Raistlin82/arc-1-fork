@@ -127,6 +127,11 @@ jobs:
       - name: Check size and schema budgets
         run: npm run check:sizes
 
+      # npm resolves the pin after `#` as a ref name first: a branch or tag named like it would
+      # override the pinned commit of the client configs (docs/publishing-guide.md).
+      - name: No branch or tag shadows the fork pin
+        run: node scripts/ci/check-fork-pin-ref.mjs origin
+
       # The Clean Core graph is not vendored: download the pinned files (sha256-verified, fail closed)
       # before the skill checks read them. A no-op when `npm ci` already ran the build.
       - name: Sync pinned Clean Core graph
