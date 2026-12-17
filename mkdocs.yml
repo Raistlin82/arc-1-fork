@@ -87,6 +87,7 @@ nav:
       - Extensions (Custom Tools): extensions.md
       - Nova SAP-note download (extension): nova-sap-notes.md
       - Nova SPAU support (extension): nova-spau.md
+      - Nova retrofit import (extension): nova-retrofit.md
       - MCP Usage Guide: mcp-usage.md
       - Open Objects in Your Editor: ide-integration.md
       - SQL Notebook Authoring: sql-notebook-authoring.md
