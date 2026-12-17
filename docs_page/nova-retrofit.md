@@ -134,16 +134,24 @@ the cofile.
 Nova lets the project choose when an ECC change request is carried over to S/4HANA: when it is
 released in development, after its import into the ECC test system, or after its import into ECC
 production (the default). The last two need to know whether, and when, the request was imported. The
-core action `SAPTransport(action="import_status", ids=[…], target="QAS")` answers that read-only,
+core action `SAPTransport(action="import_status", ids=[…], target="QAS.100")` answers that read-only,
 run against the **read-only ARC-1 instance of that ECC system** (test or production); it is not part
 of this extension and needs no ABAP. See [tools reference](tools.md#saptransport) and
 [ADR-0017](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0017-import-status-from-tp-import-logs.md).
+Nova passes `SID.CLIENT` (for example `QAS.100`) for the client its carry-over rule waits for. A bare
+`SID` decides on the newest main import over all clients of that system, so a later failed import
+into another client answers `failed`.
 
 - `imported` — the main-import step `I` ran on that system with return code below 8.
 - `failed` — the main import ended with return code 8 or higher: do not carry it over.
 - `in_progress` — return code 5000+ (central CTS) or a main import without a return code yet.
 - `no_evidence` — no main import found **up to `tpalogCachedUntil`**. This is not "not imported":
   ask again later.
+- `incomplete` — SAP returned only part of the rows for that request (row cap), so nothing is
+  decided: `importedAt`, `returnCode` and `evidence` are empty. Do not carry it over; ask again with
+  this id alone, and if it is still cut, ask Basis to check the import history in STMS.
+
+Treat any status not listed here as "not yet": carry a request over only on `imported`.
 
 Instance settings: `SAP_ALLOW_TRANSPORT_HISTORY_READ=true`, `SAP_ALLOW_DATA_PREVIEW=true`, the `data`
 scope for Nova's key, and `ARC1_IDE_SYSTEM_ID` set to the ECC system's SID so the import monitor

@@ -92,8 +92,11 @@ sorts by release time and pages with `nextOffset`. Customizing keys (E071K) need
 needs the `data` scope.
 
 Whether a released request reached a test or production system:
-`SAPTransport(action="import_status", ids=["DEVK900001"], target="QAS")`, run against that system.
-`no_evidence` means "not seen yet", never "not imported" (the STMS import history may be stale).
+`SAPTransport(action="import_status", ids=["DEVK900001"], target="QAS.100")`, run against that system
+(`SID.CLIENT` for one client; a bare `SID` decides on the newest main import over all its clients).
+Statuses: `imported`, `failed`, `in_progress`, `no_evidence` ("not seen yet", never "not imported": the
+STMS import history may be stale) and `incomplete` (rows cut at the cap: nothing decided, ask again with
+that id alone).
 
 Do not infer `$TMP` from a transport manifest: CTS entries do not expose package, and local-package
 objects normally are not transport contents. Resolve package separately before making such a claim.
