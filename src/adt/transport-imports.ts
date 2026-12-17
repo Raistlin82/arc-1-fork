@@ -73,8 +73,13 @@ export interface ImportStep {
   source: 'TPALOG' | 'TPSTAT';
   /** TPALOG TARSYSTEM as stored (SID, SID.CLI or SID:CLI); absent for TPSTAT. */
   system?: string;
-  /** TPSTAT TARCLI (target client); absent for TPALOG. */
+  /** Client of the step: TARSYSTEM suffix or TRCLI (TPALOG), TARCLI (TPSTAT); '' when SAP left it blank. */
   client?: string;
+  /** tp call key (TPALOG TPSTAT_KEY / TPSTAT TIMESTAMP): steps of one import run share it. */
+  tpKey?: string;
+  /** False for a step shown for context that cannot decide the status (client undetermined, TPSTAT
+   *  not attributed to the target). */
+  decides?: false;
 }
 
 export interface RequestImportStatus {
@@ -124,19 +129,37 @@ export function parseImportTarget(raw: unknown): ImportTarget {
   return { system: m[1], ...(m[2] ? { client: m[2] } : {}) };
 }
 
-/** TPALOG TARSYSTEM forms: SID, SID.CLI, SID:CLI, SID.ALL (extended transport control). */
-export function matchesTpalogSystem(tarsystem: string, target: ImportTarget): boolean {
-  const value = tarsystem.trim().toUpperCase();
-  const m = /^([A-Z0-9]{3})(?:[.:](\w{3}))?$/.exec(value);
-  if (!m || m[1] !== target.system) return false;
-  if (!target.client || !m[2]) return true;
-  return m[2] === target.client || m[2] === 'ALL';
+/** How a row relates to the target: it decides, it is only context, or it is about something else. */
+export type TargetMatch = 'decides' | 'context' | 'other';
+
+function clientMatch(client: string, target: ImportTarget): TargetMatch {
+  if (!target.client) return 'decides';
+  const value = client.trim().toUpperCase();
+  // A blank client cannot prove an import into the requested client: show it, never decide with it.
+  if (!value) return 'context';
+  return value === target.client || value === 'ALL' ? 'decides' : 'other';
 }
 
-function matchesTpstatClient(tarcli: string, target: ImportTarget): boolean {
-  const value = tarcli.trim().toUpperCase();
-  if (!target.client || !value) return true;
-  return value === target.client || value === 'ALL';
+/** SID part of a TPALOG TARSYSTEM (SID, SID.CLI, SID:CLI, SID.ALL), or '' when malformed. */
+function tpalogSid(tarsystem: string): string {
+  return /^([A-Z0-9]{3})(?:[.:]\w{3})?$/.exec(tarsystem.trim().toUpperCase())?.[1] ?? '';
+}
+
+/**
+ * Match a TPALOG row against the target. The client comes from the TARSYSTEM suffix (extended
+ * transport control) or, without one, from TRCLI; for a `SID.CLIENT` target a row whose client is
+ * blank is context only.
+ */
+export function matchTpalogRow(tarsystem: string, trcli: string, target: ImportTarget): TargetMatch {
+  const value = tarsystem.trim().toUpperCase();
+  const m = /^([A-Z0-9]{3})(?:[.:](\w{3}))?$/.exec(value);
+  if (!m || m[1] !== target.system) return 'other';
+  return clientMatch(m[2] ?? trcli, target);
+}
+
+/** Kept for callers that only need a yes/no: true when the row decides for the target. */
+export function matchesTpalogSystem(tarsystem: string, target: ImportTarget, trcli = ''): boolean {
+  return matchTpalogRow(tarsystem, trcli, target) === 'decides';
 }
 
 function chunks<T>(values: T[], size: number): T[][] {
@@ -247,12 +270,18 @@ export function decideImportStatus(
   steps: ImportStep[],
   cachedUntil: string | null,
   target: string,
+  /** False when TPALOG was not read or its rows were cut for this request: no "up to" claim then. */
+  tpalogComplete = true,
 ): Omit<RequestImportStatus, 'steps' | 'stepsComplete'> {
   // 152 = "tp found nothing to do": it neither proves nor disproves an import.
   const main = steps.filter((s) => s.step === MAIN_IMPORT_STEP && rcNumber(s.returnCode) !== 152);
   const latest = main[0];
   if (!latest) {
-    const until = cachedUntil ? ` up to ${cachedUntil} (end of the import history copied into TPALOG)` : '';
+    const until = !tpalogComplete
+      ? ' (TPALOG was not read in full for this request)'
+      : cachedUntil
+        ? ` up to ${cachedUntil} (end of the import history copied into TPALOG)`
+        : '';
     return {
       id,
       status: 'no_evidence',
@@ -266,7 +295,17 @@ export function decideImportStatus(
     };
   }
   const rc = rcNumber(latest.returnCode);
-  const sameRun = steps.filter((s) => momentKey(s.at) >= momentKey(latest.at));
+  // Steps of the same tp call: same tp key when SAP recorded one; otherwise every step after the
+  // previous main import (DDIC import and activation run before the main import in one call).
+  const previous = main[1];
+  const sameRun = latest.tpKey
+    ? steps.filter((s) => s.tpKey === latest.tpKey)
+    : latest.at === null
+      ? [latest]
+      : steps.filter((s) => {
+          const k = momentKey(s.at);
+          return k !== '' && (!previous?.at || k > momentKey(previous.at));
+        });
   let overall: number | null = null;
   for (const s of sameRun) {
     const n = rcNumber(s.returnCode);
@@ -334,17 +373,17 @@ export async function readImportStatus(
   const tpalog = await readEvidence(
     client,
     'TPALOG',
-    ['TRKORR', 'TARSYSTEM', 'TRCLI', 'TRSTEP', 'RETCODE', 'TRTIME'],
+    ['TRKORR', 'TARSYSTEM', 'TRCLI', 'TRSTEP', 'RETCODE', 'TRTIME', 'TPSTAT_KEY'],
     ids,
   );
   const header = await readCacheEnd(client);
   if (header.note) notes.push(header.note);
 
-  const attributed = connectedSystemId.trim().toUpperCase() === target.system;
+  const configuredSid = connectedSystemId.trim().toUpperCase();
   const tpstat = await readEvidence(
     client,
     'TPSTAT',
-    ['TRKORR', 'TARCLI', 'STEP', 'RETCODE', 'MODDATE', 'MODTIME'],
+    ['TRKORR', 'TARCLI', 'STEP', 'RETCODE', 'MODDATE', 'MODTIME', 'TIMESTAMP'],
     ids,
   );
   if (tpalog.state !== 'read' && tpstat.state !== 'read') {
@@ -353,45 +392,74 @@ export async function readImportStatus(
         'The SAP user needs display authorization for these tables (S_TABU_DIS/S_TABU_NAM).',
     );
   }
+  // Cross-check the configured SID against SAP's own records: a TPSTAT row whose tp key also appears
+  // in TPALOG names the system that tp call imported into. Any disagreement withdraws attribution.
+  const sidByTpKey = new Map<string, string>();
+  for (const r of tpalog.rows) {
+    const key = (r.TPSTAT_KEY ?? '').trim();
+    const sid = tpalogSid(r.TARSYSTEM ?? '');
+    if (key && sid) sidByTpKey.set(key, sid);
+  }
+  const contradicting = new Set<string>();
+  for (const r of tpstat.rows) {
+    const sid = sidByTpKey.get((r.TIMESTAMP ?? '').trim());
+    if (sid && sid !== configuredSid) contradicting.add(sid);
+  }
+  const attributed = configuredSid === target.system && contradicting.size === 0;
   if (!attributed) {
     notes.push(
-      connectedSystemId
-        ? `TPSTAT is the import monitor of the connected system ${connectedSystemId.toUpperCase()}, not of ${target.system}: its rows are shown but do not decide the status.`
-        : `TPSTAT rows are shown but do not decide the status: the server does not confirm that the connected system is ${target.system} (set ARC1_IDE_SYSTEM_ID).`,
+      contradicting.size > 0
+        ? `TPSTAT rows belong to tp calls that TPALOG records for ${[...contradicting].join(', ')}, not for the configured system ${configuredSid}: check ARC1_IDE_SYSTEM_ID. TPSTAT rows are shown but do not decide the status.`
+        : configuredSid
+          ? `TPSTAT is the import monitor of the connected system ${configuredSid}, not of ${target.system}: its rows are shown but do not decide the status.`
+          : `TPSTAT rows are shown but do not decide the status: the server does not confirm that the connected system is ${target.system} (set ARC1_IDE_SYSTEM_ID).`,
     );
   }
 
   const byId = new Map<string, ImportStep[]>(ids.map((id) => [id, []]));
+  const context = new Map<string, ImportStep[]>();
+  const add = (id: string, entry: ImportStep, match: TargetMatch) => {
+    if (match === 'other' || !byId.has(id)) return;
+    if (match === 'decides') byId.get(id)?.push(entry);
+    else context.set(id, [...(context.get(id) ?? []), { ...entry, decides: false }]);
+  };
   for (const r of tpalog.rows) {
-    const id = (r.TRKORR ?? '').trim().toUpperCase();
     const system = (r.TARSYSTEM ?? '').trim();
-    const list = byId.get(id);
-    if (!list || !matchesTpalogSystem(system, target)) continue;
+    const suffix = /[.:](\w{3})$/.exec(system.toUpperCase())?.[1];
     const step = (r.TRSTEP ?? '').trim();
-    list.push({
-      step,
-      stepText: stepText(step),
-      returnCode: (r.RETCODE ?? '').trim(),
-      at: tstampMoment(r.TRTIME ?? ''),
-      source: 'TPALOG',
-      system,
-    });
+    const tpKey = (r.TPSTAT_KEY ?? '').trim();
+    add(
+      (r.TRKORR ?? '').trim().toUpperCase(),
+      {
+        step,
+        stepText: stepText(step),
+        returnCode: (r.RETCODE ?? '').trim(),
+        at: tstampMoment(r.TRTIME ?? ''),
+        source: 'TPALOG',
+        system,
+        client: suffix ?? (r.TRCLI ?? '').trim(),
+        ...(tpKey ? { tpKey } : {}),
+      },
+      matchTpalogRow(system, r.TRCLI ?? '', target),
+    );
   }
-  const tpstatShown = new Map<string, ImportStep[]>();
   for (const r of tpstat.rows) {
-    const id = (r.TRKORR ?? '').trim().toUpperCase();
-    if (!byId.has(id) || !matchesTpstatClient(r.TARCLI ?? '', target)) continue;
     const step = (r.STEP ?? '').trim();
-    const entry: ImportStep = {
-      step,
-      stepText: stepText(step),
-      returnCode: (r.RETCODE ?? '').trim(),
-      at: formatReleaseMoment(r.MODDATE ?? '', r.MODTIME ?? ''),
-      source: 'TPSTAT',
-      client: (r.TARCLI ?? '').trim(),
-    };
-    if (attributed) byId.get(id)?.push(entry);
-    else tpstatShown.set(id, [...(tpstatShown.get(id) ?? []), entry]);
+    const tpKey = (r.TIMESTAMP ?? '').trim();
+    const match = clientMatch(r.TARCLI ?? '', target);
+    add(
+      (r.TRKORR ?? '').trim().toUpperCase(),
+      {
+        step,
+        stepText: stepText(step),
+        returnCode: (r.RETCODE ?? '').trim(),
+        at: formatReleaseMoment(r.MODDATE ?? '', r.MODTIME ?? ''),
+        source: 'TPSTAT',
+        client: (r.TARCLI ?? '').trim(),
+        ...(tpKey ? { tpKey } : {}),
+      },
+      match === 'decides' && !attributed ? 'context' : match,
+    );
   }
 
   const newestFirst = (a: ImportStep, b: ImportStep) => {
@@ -402,10 +470,11 @@ export async function readImportStatus(
   let complete = tpalog.state === 'read' && tpstat.state === 'read';
   const requests: RequestImportStatus[] = ids.map((id) => {
     const steps = (byId.get(id) ?? []).sort(newestFirst);
-    const decided = decideImportStatus(id, steps, header.until, targetLabel);
+    const tpalogComplete = tpalog.state === 'read' && !tpalog.cut.has(id);
+    const decided = decideImportStatus(id, steps, header.until, targetLabel, tpalogComplete);
     const cutHere = tpalog.cut.has(id) || tpstat.cut.has(id);
     if (cutHere) complete = false;
-    const shown = [...steps, ...(tpstatShown.get(id) ?? []).sort(newestFirst)].slice(0, STEPS_SHOWN);
+    const shown = [...steps, ...(context.get(id) ?? []).sort(newestFirst)].slice(0, STEPS_SHOWN);
     return { ...decided, stepsComplete: !cutHere, steps: shown };
   });
   if (!complete && (tpalog.cut.size || tpstat.cut.size)) {

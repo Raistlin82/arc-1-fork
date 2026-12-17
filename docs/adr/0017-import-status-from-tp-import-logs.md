@@ -37,12 +37,19 @@ every release). Neither alone is complete; the authoritative ALOG is reachable o
    otherwise `no_evidence` with the TPALOG copy end — never "not imported". RC 152 is ignored. Errors
    can only delay a carry-over, never advance it.
 4. **TPSTAT attribution.** TPSTAT rows decide only when the server confirms the connected system is
-   the target: `ARC1_IDE_SYSTEM_ID` (the configured real SID) equals the target SID. Otherwise they
-   are shown, not used. TPALOG rows are filtered by `TARSYSTEM`, so they may answer for another system
-   of the same transport directory.
-5. **Degradation.** An SAP-side refusal of one table (authorization, missing table) answers from the
-   other with `complete: false`; both refused fails the call. ARC-1's own gates are never degraded.
-6. **Never writes.** No STMS refresh is triggered; reading TPALOG through data preview does not
+   the target: `ARC1_IDE_SYSTEM_ID` (the configured real SID) equals the target SID, and no TPSTAT row
+   belongs to a tp call (TPSTAT `TIMESTAMP` = TPALOG `TPSTAT_KEY`) that TPALOG records for another
+   system. Otherwise they are shown, not used. A wrong `ARC1_IDE_SYSTEM_ID` (for example copied from
+   another instance) is the residual risk; it is documented as safety-relevant. TPALOG rows are
+   filtered by `TARSYSTEM`, so they may answer for another system of the same transport directory.
+5. **Client.** A `SID.CLIENT` target needs the step's client — `TARSYSTEM` suffix, else TPALOG
+   `TRCLI` or TPSTAT `TARCLI` — to equal it or be `ALL`; a blank client is shown, never decisive. A
+   `SID` target counts an import into at least one client. `overallReturnCode` groups one tp call by
+   its key, else the steps after the previous main import.
+6. **Degradation.** An SAP-side refusal of one table (authorization, missing table) answers from the
+   other with `complete: false`, and `no_evidence` then makes no "up to" claim; both refused fails the call.
+   ARC-1's own gates are never degraded.
+7. **Never writes.** No STMS refresh is triggered; reading TPALOG through data preview does not
    refresh it. Basis is advised to schedule the import-history refresh (Nova retrofit guide).
 
 ## Consequences
@@ -51,5 +58,8 @@ every release). Neither alone is complete; the authoritative ALOG is reachable o
   the last STMS refresh stays `no_evidence` unless TPSTAT is attributed or Basis refreshes the history.
 - The read-only technical user needs display authorization for TPALOG, TPALOGHDR and TPSTAT.
 - The same TPALOG caveat applies to the `nova-retrofit` `alreadyImported` answer.
+- In the PO's "after test/production" scenario Nova reads everything (released list, objects, code,
+  remote ATC) from the chosen ECC system through its dedicated read-only ARC-1 instance, development
+  as fallback; `released_list` reports `origin` to tell imported requests from local ones there.
 - Live qualification on the customer's ECC (formats, authorizations, refresh mechanism, accelerated
   step `i`) is open — FEAT-110.

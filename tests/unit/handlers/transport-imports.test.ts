@@ -7,6 +7,7 @@ import {
   decideImportStatus,
   type ImportStep,
   matchesTpalogSystem,
+  matchTpalogRow,
   parseImportTarget,
 } from '../../../src/adt/transport-imports.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
@@ -127,7 +128,12 @@ describe('import_status helpers', () => {
     expect(matchesTpalogSystem('QAS.200', { system: 'QAS' })).toBe(true);
     expect(matchesTpalogSystem('QAS:200', { system: 'QAS', client: '200' })).toBe(true);
     expect(matchesTpalogSystem('QAS.ALL', { system: 'QAS', client: '200' })).toBe(true);
-    expect(matchesTpalogSystem('QAS', { system: 'QAS', client: '200' })).toBe(true);
+    // Without a TARSYSTEM suffix the client comes from TRCLI; a blank one cannot decide.
+    expect(matchesTpalogSystem('QAS', { system: 'QAS', client: '200' })).toBe(false);
+    expect(matchesTpalogSystem('QAS', { system: 'QAS', client: '200' }, '200')).toBe(true);
+    expect(matchesTpalogSystem('QAS', { system: 'QAS', client: '200' }, '100')).toBe(false);
+    expect(matchTpalogRow('QAS', '', { system: 'QAS', client: '200' })).toBe('context');
+    expect(matchTpalogRow('QAS.200', '100', { system: 'QAS', client: '200' })).toBe('decides');
     expect(matchesTpalogSystem('QAS.100', { system: 'QAS', client: '200' })).toBe(false);
     expect(matchesTpalogSystem('PRD', { system: 'QAS' })).toBe(false);
     expect(matchesTpalogSystem('QASX', { system: 'QAS' })).toBe(false);
@@ -159,6 +165,49 @@ describe('import_status helpers', () => {
     expect(d.status).toBe('no_evidence');
     expect(d.outcome).toContain('2026-12-13T12:00:00');
     expect(d.outcome).toContain('does not prove');
+  });
+
+  it('a DDIC error before a clean main import of the same run is reported in overallReturnCode', () => {
+    const d = decideImportStatus(
+      'X',
+      [step('I', '0004', '2026-12-02T10:05:00'), step('H', '0008', '2026-12-02T10:00:00')],
+      null,
+      'QAS',
+    );
+    expect(d).toMatchObject({ status: 'imported', overallReturnCode: '0008' });
+    expect(d.outcome).toContain('check the transport log');
+  });
+
+  it('groups a run by tp key, so a later separate run does not leak into overallReturnCode', () => {
+    const keyed = (s: string, rc: string, at: string, tpKey: string): ImportStep => ({ ...step(s, rc, at), tpKey });
+    const d = decideImportStatus(
+      'X',
+      [
+        keyed('G', '0012', '2026-12-03T09:00:00', 'K2'),
+        keyed('I', '0000', '2026-12-02T10:05:00', 'K1'),
+        keyed('H', '0004', '2026-12-02T10:00:00', 'K1'),
+      ],
+      null,
+      'QAS',
+    );
+    expect(d).toMatchObject({ status: 'imported', overallReturnCode: '0004' });
+  });
+
+  it('a main import without a time still decides, and alone forms its run', () => {
+    const d = decideImportStatus(
+      'X',
+      [step('G', '0008', '2026-12-02T10:00:00'), { ...step('I', '0000', ''), at: null }],
+      null,
+      'QAS',
+    );
+    expect(d).toMatchObject({ status: 'imported', importedAt: null, overallReturnCode: '0000' });
+  });
+
+  it('does not claim "up to" when TPALOG was not read in full', () => {
+    const d = decideImportStatus('X', [], '2026-12-13T12:00:00', 'QAS', false);
+    expect(d.status).toBe('no_evidence');
+    expect(d.outcome).not.toContain('up to');
+    expect(d.outcome).toContain('not read in full');
   });
 
   it('decides on the newest main import (a re-import after a failure)', () => {
@@ -316,6 +365,118 @@ describe('SAPTransport import_status', () => {
     expect(body.requests[0].steps.length).toBeLessThanOrEqual(30);
   });
 
+  describe('client and attribution (review B1, S1, S2)', () => {
+    const one = (rows: Array<Record<string, string>>, extra: Partial<Tables> = {}): Tables => ({
+      ...BASE,
+      TPALOG: { columns: [...TPALOG_COLS, 'TPSTAT_KEY'], rows },
+      TPSTAT: { columns: TPSTAT_COLS, rows: [] },
+      ...extra,
+    });
+    const call = async (target: string, config: ServerConfig = cfgQas) =>
+      json(
+        await handleToolCall(client(), config, 'SAPTransport', {
+          action: 'import_status',
+          ids: ['ECCK900080'],
+          target,
+        }),
+      ).requests[0];
+    const row = { TRKORR: 'ECCK900080', TARSYSTEM: 'QAS', TRSTEP: 'I', RETCODE: '0000', TRTIME: '20261216080000' };
+
+    it('a main import into client 100 is not an import into client 200 (TRCLI without CTC)', async () => {
+      install(one([{ ...row, TRCLI: '100' }]));
+      expect((await call('QAS.200')).status).toBe('no_evidence');
+      expect((await call('QAS.100')).status).toBe('imported');
+      expect((await call('QAS')).status).toBe('imported');
+    });
+
+    it('a TPALOG row with a blank client is context only for a SID.CLIENT target', async () => {
+      install(one([{ ...row, TRCLI: '' }]));
+      const r = await call('QAS.100');
+      expect(r.status).toBe('no_evidence');
+      expect(r.steps[0]).toMatchObject({ step: 'I', decides: false });
+    });
+
+    it('a TPSTAT row with a blank client is context only for a SID.CLIENT target', async () => {
+      const tpstat = {
+        columns: TPSTAT_COLS,
+        rows: [
+          { TRKORR: 'ECCK900080', TARCLI: '', STEP: 'I', RETCODE: '0000', MODDATE: '20261216', MODTIME: '090000' },
+        ],
+      };
+      install(one([], { TPSTAT: tpstat }));
+      const r = await call('QAS.100');
+      expect(r.status).toBe('no_evidence');
+      expect(r.steps[0]).toMatchObject({ source: 'TPSTAT', decides: false });
+      expect((await call('QAS')).status).toBe('imported');
+    });
+
+    it('a TPSTAT main import without a return code is in progress', async () => {
+      const tpstat = {
+        columns: TPSTAT_COLS,
+        rows: [{ TRKORR: 'ECCK900080', TARCLI: '100', STEP: 'I', RETCODE: '', MODDATE: '20261216', MODTIME: '090000' }],
+      };
+      install(one([], { TPSTAT: tpstat }));
+      expect(await call('QAS')).toMatchObject({ status: 'in_progress', evidence: 'TPSTAT' });
+    });
+
+    it('withdraws TPSTAT attribution when TPALOG ties its tp call to another system', async () => {
+      const tpstat = {
+        columns: [...TPSTAT_COLS, 'TIMESTAMP'],
+        rows: [
+          {
+            TRKORR: 'ECCK900080',
+            TARCLI: '100',
+            STEP: 'I',
+            RETCODE: '0000',
+            MODDATE: '20261216',
+            MODTIME: '090000',
+            TIMESTAMP: 'TP20261216090000',
+          },
+        ],
+      };
+      // TPALOG says that tp call imported into PRD, yet the server is configured as QAS.
+      install(one([{ ...row, TARSYSTEM: 'PRD', TRCLI: '100', TPSTAT_KEY: 'TP20261216090000' }], { TPSTAT: tpstat }));
+      const body = json(
+        await handleToolCall(client(), cfgQas, 'SAPTransport', {
+          action: 'import_status',
+          ids: ['ECCK900080'],
+          target: 'QAS',
+        }),
+      );
+      expect(body.tpstatAttributed).toBe(false);
+      expect(body.notes.join(' ')).toContain('PRD');
+      expect(body.requests[0].status).toBe('no_evidence');
+    });
+
+    it('answers without the cache end when only TPALOGHDR is refused', async () => {
+      install({ ...BASE, TPALOGHDR: 'forbidden' });
+      const body = json(
+        await handleToolCall(client(), cfgQas, 'SAPTransport', {
+          action: 'import_status',
+          ids: ['ECCK900010', 'ECCK900060'],
+          target: 'QAS',
+        }),
+      );
+      expect(body.tables.TPALOGHDR).toMatch(/^unavailable/);
+      expect(body.tpalogCachedUntil).toBeNull();
+      expect(body.requests[0].status).toBe('imported');
+      expect(body.requests[1].outcome).not.toContain('up to');
+    });
+
+    it('no_evidence does not claim "up to" when TPALOG is refused', async () => {
+      install({ ...BASE, TPALOG: 'forbidden' });
+      const body = json(
+        await handleToolCall(client(), cfgQas, 'SAPTransport', {
+          action: 'import_status',
+          ids: ['ECCK900060'],
+          target: 'QAS',
+        }),
+      );
+      expect(body.complete).toBe(false);
+      expect(body.requests[0].outcome).not.toContain('up to');
+    });
+  });
+
   describe('gates', () => {
     it('is refused while SAP_ALLOW_TRANSPORT_HISTORY_READ is off', async () => {
       const result = await handleToolCall(client(), { ...DEFAULT_CONFIG, allowDataPreview: true }, 'SAPTransport', {
@@ -347,7 +508,19 @@ describe('SAPTransport import_status', () => {
         auth(['read']),
       );
       expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain("'data' required");
       expect(mockFetch).not.toHaveBeenCalled();
+
+      install();
+      const allowed = await handleToolCall(
+        client(),
+        { ...cfgQas, toolMode: 'hyperfocused' },
+        'SAP',
+        { action: 'transport', params: { action: 'import_status', ids: ['ECCK900010'], target: 'QAS' } },
+        auth(['read', 'data']),
+      );
+      expect(allowed.isError).toBeUndefined();
+      expect(json(allowed).requests[0].status).toBe('imported');
     });
 
     it.each([['SAPTransport.import_status'], ['SAPTransport'], ['SAPRead.TABLE_QUERY'], ['SAPRead'], ['SAP.read']])(

@@ -459,7 +459,7 @@ are only for Eclipse presentation; they never select the SAP connection or grant
 | Flag | Env var | Default | Effect |
 |---|---|---|---|
 | `--ide-links` | `ARC1_IDE_LINKS` | `off` | `eclipse` enables up to eight links in a separate text block. HTTP also requires `Arc1-Ide-Client: eclipse` on each request. Source/JSON remains unchanged; no extra SAP calls. |
-| `--ide-system-id` | `ARC1_IDE_SYSTEM_ID` | — | Real three-character SAP SID (uppercase, starting with a letter), required for single-target Eclipse links on stdio/HTTP. Multi-target uses the selected destination's `sap-sysid` and rejects a global value. The SID does not guarantee an exact local-project match. Also confirms the connected system for `SAPTransport(action="import_status")`: TPSTAT import-monitor rows count as evidence only when `target` names this SID. |
+| `--ide-system-id` | `ARC1_IDE_SYSTEM_ID` | — | Real three-character SAP SID (uppercase, starting with a letter), required for single-target Eclipse links on stdio/HTTP. Multi-target uses the selected destination's `sap-sysid` and rejects a global value. The SID does not guarantee an exact local-project match. Also confirms the connected system for `SAPTransport(action="import_status")`: TPSTAT import-monitor rows count as evidence only when `target` names this SID (and TPALOG does not tie those tp calls to another system). Safety-relevant there: set the real SID of this instance's system and never copy the value between instances. |
 
 ---
 
