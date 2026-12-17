@@ -12,7 +12,7 @@
 "!  - c_check_parameter is still the placeholder VERIFY_ME (Basis has not verified it on this release);
 "!  - this report is not in the local package c_local_package;
 "!  - RSUPG_AUTO_ADJ_SPAU is not an executable report on this release (outcome "not_available");
-"!  - the verified parameter is not a PARAMETER of the report's selection screen.
+"!  - the verified parameter is not a PARAMETER of the report's selection screen, or is a radio button.
 "! The only SUBMIT passes exactly one selection row: the check-mode parameter = 'X'.
 "! Output: one record per line, prefixed NOVA-SPAU| (see src/extensions/nova-spau/contract.ts).
 REPORT znova_spau_auto_adj_check LINE-SIZE 1023 NO STANDARD PAGE HEADING.

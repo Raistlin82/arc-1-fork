@@ -47,7 +47,7 @@ use freely.
 | `SAP_ALLOW_WRITES` | `true` | Server write ceiling; the download is a mutation. |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` | `true` | Allows a plugin `POST` to a non-ADT (ICF) path. |
 | `SAP_DENY_ACTIONS` | at least `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit` | **Required.** `SAP_ALLOW_WRITES=true` would otherwise let the model rewrite the Nova service classes that schedule the download jobs. |
-| `SAP_ALLOWED_PACKAGES` | must not match `$ZNOVA` (keep the default `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package. |
+| `SAP_ALLOWED_PACKAGES` | must not match the configured `NOVA_SAP_NOTES_PACKAGE` (default `$ZNOVA`; keep the default `$TMP`, never `$*` or `*`) | Second barrier against ABAP writes into the Nova package. |
 | `NOVA_SAP_NOTES_SERVICE_PATH` | default `/sap/bc/znova_sap_notes` | ICF path of the HTTP node; never under `/sap/bc/adt/`. |
 | `NOVA_SAP_NOTES_PACKAGE` | default `$ZNOVA` | Local package that must own the handler class; must start with `$`. Change it together with the ABAP constant `c_local_package`. |
 | `NOVA_SAP_NOTES_HANDLER_CLASS` | default `ZCL_NOVA_SAP_NOTES_HTTP` | Class whose package is checked. Change it together with the ABAP constant `c_handler_class`. |
@@ -56,7 +56,7 @@ use freely.
 An invalid value stops server start. The user needs the `write` scope for the download and the
 `data` scope for status and text, plus the SAP authorizations below.
 
-**Emergency switch.** `SAP_DENY_ACTIONS=Custom_NovaSapNotesDownload` refuses the download and keeps
+**Emergency switch.** Adding `Custom_NovaSapNotesDownload` to `SAP_DENY_ACTIONS` (next to the required core tools) refuses the download and keeps
 the reads. Over stdio no scopes apply. Removing the path from `ARC1_PLUGINS` unloads everything. Both need a restart (on CF,
 `cf restart` after `cf set-env`, or the next deploy).
 
@@ -114,6 +114,7 @@ None of these points has been verified on a SAP system. Record the result for ea
 | Client role check (`T000-CCCATEGORY`) matches how the customer marks the development client | Avoid refusing the right client or accepting a wrong one. |
 | Authorizations for download-only (no implementation), and whether `S_TCODE SNOTE` is the right check | Least privilege; the service's only explicit check. |
 | `JOB_CLOSE` `job_was_released` and `BP_JOB_DELETE` behave as the sample assumes | Failed scheduling must not leave jobs behind. |
+| `JOB_OPEN` commits its `TBTCO` row before returning (visible to other sessions), and `TBTCO-SDLDATE`/`SDLTIME` hold the scheduling time in system time | The re-check after `JOB_OPEN` that stops two concurrent calls from both scheduling depends on both. |
 | Default ICF path and node creation (`IF_HTTP_EXTENSION` handler in SICF) | The path is configurable; confirm the customer's naming. |
 | Note language key is the 1-character SAP key (`E`), text format (HTML or ITF lines) | Shape of the status and text answers. |
 | On S/4HANA Cloud Private Edition, who may configure SNOTE and HTTP nodes (SAP ECS) | Ownership. |

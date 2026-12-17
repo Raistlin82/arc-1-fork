@@ -107,9 +107,12 @@ not a call-time gate.
   of the note-text reader, digitally signed note download, SAP connections, authorizations) are
   listed in the operator guide and FEAT-101 and must be verified on a test system before use.
 - The duplicate-job check and `JOB_OPEN` are not atomic. The service re-checks after `JOB_OPEN`
-  (counting another call's unreleased job too) and deletes its own job if one exists, so two racing
-  calls never both schedule; both may back off and the caller retries. Residual: an unreleased job
-  that the service failed to delete blocks that note until Basis removes it in SM37.
+  (also counting another call's unreleased job opened in the last 10 minutes) and deletes its own job
+  if one exists, so two racing calls never both schedule; both may back off and the caller retries.
+  This rests on two unverified assumptions listed in the live checks: `JOB_OPEN` commits its `TBTCO`
+  row (visible to other sessions), and `SDLDATE`/`SDLTIME` hold the scheduling time. Residual: an
+  unreleased job left by a dump, timeout or failed delete between `JOB_OPEN` and `JOB_CLOSE` blocks
+  that note for up to 10 minutes and stays in SM37 until Basis removes it.
 
 ## Alternatives rejected
 

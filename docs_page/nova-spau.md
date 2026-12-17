@@ -91,7 +91,7 @@ loaded extension with a `write`-scoped tool: load only the extensions you need i
 extension cannot see the server configuration, so it cannot check the two write barriers itself:
 they are an operator obligation of this instance.
 
-**Emergency switch.** `SAP_DENY_ACTIONS=Custom_NovaSpauAutoAdjustCheck` refuses the check run;
+**Emergency switch.** Adding `Custom_NovaSpauAutoAdjustCheck` to `SAP_DENY_ACTIONS` (next to the required core tools) refuses the check run;
 add `Custom_NovaSpauWorklist` to refuse the worklist too. Removing the path from `ARC1_PLUGINS`
 unloads everything. Both need a restart (on CF, `cf restart` after `cf set-env`, or the next deploy).
 Over stdio no scopes apply. ARC-1's audit records every call with the plugin name, user and outcome.

@@ -60,11 +60,16 @@ describe('nova-sap-notes ABAP sample', () => {
   it('re-checks for a concurrent job after JOB_OPEN and before SUBMIT', () => {
     const logic = source('zcl_nova_sap_notes.clas.abap');
     const open = logic.indexOf("CALL FUNCTION 'JOB_OPEN'");
-    const recheck = logic.search(/jobcount <> @lv_job_count AND status IN \('P','S','Y','Z','R'\)/);
+    const recheck = logic.search(/jobname = @lv_job_name AND jobcount <> @lv_job_count/);
     const submit = logic.indexOf('SUBMIT (c_download_report)');
     expect(open).toBeGreaterThan(0);
     expect(recheck).toBeGreaterThan(open);
     expect(submit).toBeGreaterThan(recheck);
+    // Released/ready/running jobs always count; unreleased ('P') ones only when recent, so a leftover
+    // from a dump cannot block the note forever.
+    expect(logic.slice(recheck, submit)).toContain("status IN ('S','Y','Z','R')");
+    expect(logic.slice(recheck, submit)).toMatch(/status = 'P' AND \( sdldate > @lv_since_date/);
+    expect(logic).toContain('DATA(lv_since_time) = CONV t( sy-uzeit - 600 ).');
     // Our own job is removed when another one exists.
     expect(logic.slice(recheck, submit)).toMatch(
       /delete_job\( iv_job_name = lv_job_name iv_job_count = lv_job_count \)/,

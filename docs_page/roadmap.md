@@ -939,7 +939,8 @@ and the `nova-sap-notes` extension with its ABAP service sample are covered by u
 abaplint parse only. Unverified: the existence and selection parameter of `SCWN_NOTE_DOWNLOAD`, its
 behavior for already downloaded or obsolete notes, digitally signed note download (SAP Note 2836302)
 and the SAP connection, the `CWB*` field names, the `SCWB_NOTE_READ` interface and text format,
-`/UI2/CL_JSON`, the client-role check and download-only authorizations. Plugin GETs are not gated
+`/UI2/CL_JSON`, the client-role check and download-only authorizations, and that `JOB_OPEN` commits
+its `TBTCO` row (the concurrent-job re-check relies on it). Plugin GETs are not gated
 by `SAP_ALLOW_DATA_PREVIEW` (FEAT-61 v1), so the read tools rely on `data` scope and deny-by-name.
 
 **Resume with.** A disposable test system (A4H or the fork's 7.58/8.16 systems) where Basis

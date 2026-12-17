@@ -190,7 +190,8 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
       RETURN.
     ENDIF.
     " One job per note; never a second one while the first is released, ready or running. Status 'P'
-    " (scheduled, not released) is not counted: a failed scheduling deletes its job below.
+    " (scheduled, not released) is not counted here: a failed scheduling deletes its job below, and the
+    " re-check after JOB_OPEN counts only recent 'P' jobs.
     DATA(lv_job_name) = CONV btcjob( |{ c_job_prefix }{ iv_note }| ).
     SELECT COUNT(*) FROM tbtco WHERE jobname = @lv_job_name AND status IN ('S','Y','Z','R').
     IF sy-dbcnt > 0.
@@ -210,14 +211,25 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
       RETURN.
     ENDIF.
     " The check above and JOB_OPEN are not atomic: a concurrent call may have opened a job for the same
-    " note meanwhile. Re-check now, counting the other call's still unreleased job (status 'P') too;
-    " if one exists, delete ours. Two racing calls may both back off, but never both schedule.
+    " note meanwhile. Re-check now, also counting another call's unreleased job (status 'P') opened in
+    " the last 10 minutes; if one exists, delete ours. Two racing calls may both back off, but never both
+    " schedule. Older 'P' jobs are leftovers (dump or timeout before JOB_CLOSE) and must not block the
+    " note forever. VERIFY LIVE: JOB_OPEN commits its TBTCO row (visible to other sessions) and
+    " SDLDATE/SDLTIME hold the scheduling date and time in system time.
+    DATA(lv_since_date) = sy-datum.
+    DATA(lv_since_time) = CONV t( sy-uzeit - 600 ).
+    IF sy-uzeit < '001000'.
+      lv_since_date = sy-datum - 1.
+    ENDIF.
     SELECT COUNT(*) FROM tbtco
-      WHERE jobname = @lv_job_name AND jobcount <> @lv_job_count AND status IN ('P','S','Y','Z','R').
+      WHERE jobname = @lv_job_name AND jobcount <> @lv_job_count
+        AND ( status IN ('S','Y','Z','R')
+              OR ( status = 'P' AND ( sdldate > @lv_since_date
+                                      OR ( sdldate = @lv_since_date AND sdltime >= @lv_since_time ) ) ) ).
     IF sy-dbcnt > 0.
       delete_job( iv_job_name = lv_job_name iv_job_count = lv_job_count ).
       rs_result-outcome = `refused`.
-      rs_result-message = `another download job for this note was opened at the same time; retry later`.
+      rs_result-message = `another download job for this note was opened at the same time; retry in a few minutes`.
       RETURN.
     ENDIF.
 
@@ -262,7 +274,8 @@ CLASS zcl_nova_sap_notes IMPLEMENTATION.
                 forcedmode = abap_true
       EXCEPTIONS OTHERS    = 1.
     IF sy-subrc <> 0.
-      " Nothing else to do: the duplicate check ignores 'P' jobs, so a leftover does not block a retry.
+      " Nothing else to do: the first check ignores 'P' jobs and the re-check only counts recent ones,
+      " so a leftover blocks retries for at most 10 minutes.
       RETURN.
     ENDIF.
   ENDMETHOD.
