@@ -22,11 +22,12 @@ import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
 import type { AdtHttpClient, AdtResponse } from '../adt/http.js';
 import {
   checkOperation,
-  checkPackage,
-  checkTransport,
+  decidePackageAllowed,
+  isTransportInWhitelist,
   OperationType,
   type OperationTypeCode,
   type SafetyConfig,
+  SUBTREE_SUFFIX,
 } from '../adt/safety.js';
 import { hasRequiredScope, type Scope } from '../authz/policy.js';
 import { READ_ONLY_CLIENT_KEYS, type ReadOnlyAdtClient } from '../public/read-only-client.js';
@@ -247,23 +248,66 @@ const TRANSPORT_REQUEST = /^[A-Z0-9]{3}K[0-9]{6}$/;
  * Build `ctx.gates` (ADR-0014): the server ceiling's package and transport rules as checks. An
  * extension writing through its own non-ADT service cannot be seen by core's package gate, so it
  * asks here with the object's real package. Uses the per-request client's safety (server ceiling ∧
- * user) and its hierarchy resolver, exactly as core's ADT write path does.
+ * user) and its hierarchy resolver, exactly as core's ADT write path does. Refusals carry a generic
+ * message: the allowlists themselves are never revealed to the extension.
  */
 export function createPluginGates(client: AdtClient, opLabel: string): PluginGates {
+  const normalizePackage = (pkg: string): string => {
+    const upper = typeof pkg === 'string' ? pkg.trim().toUpperCase() : '';
+    if (!ABAP_PACKAGE_NAME.test(upper)) {
+      throw new AdtSafetyError(`Extension tool '${opLabel}': invalid ABAP package name '${String(pkg)}'.`);
+    }
+    return upper;
+  };
+  /** true/false on an explicit decision; throws when the decision cannot be made (fail-closed). */
+  async function decide(pkg: string): Promise<boolean> {
+    const safety = client.safety;
+    // Plugins are not loaded in multi-target mode; refuse rather than approximate its two-list rule.
+    if (safety.multiTargetWrite) {
+      throw new AdtSafetyError(`Extension tool '${opLabel}': package gates are unavailable in multi-target mode.`);
+    }
+    const decision = decidePackageAllowed(safety, pkg);
+    if (decision !== 'needs-hierarchy') return decision === 'allowed';
+    const resolver = client.getPackageHierarchyResolver();
+    let matched = false;
+    for (const rule of safety.allowedPackages) {
+      const upper = rule.toUpperCase();
+      if (!upper.endsWith(SUBTREE_SUFFIX)) continue;
+      const root = upper.slice(0, -SUBTREE_SUFFIX.length);
+      if (!root) continue;
+      try {
+        if (await resolver.isDescendantOrSelf(root, pkg)) matched = true;
+      } catch {
+        // Every root is evaluated; any failure makes the whole decision unknown (never "denied").
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': the package hierarchy of '${pkg}' could not be verified; refused.`,
+        );
+      }
+    }
+    return matched;
+  }
   return Object.freeze({
     async checkObjectPackage(pkg: string): Promise<void> {
-      const upper = typeof pkg === 'string' ? pkg.trim().toUpperCase() : '';
-      if (!ABAP_PACKAGE_NAME.test(upper)) {
-        throw new AdtSafetyError(`Extension tool '${opLabel}': invalid ABAP package name '${String(pkg)}'.`);
+      const upper = normalizePackage(pkg);
+      if (!(await decide(upper))) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': package '${upper}' is not allowed by SAP_ALLOWED_PACKAGES.`,
+        );
       }
-      await checkPackage(client.safety, upper, client.getPackageHierarchyResolver());
+    },
+    async isObjectPackageAllowed(pkg: string): Promise<boolean> {
+      return decide(normalizePackage(pkg));
     },
     checkTransportRequest(transport: string): void {
       const upper = typeof transport === 'string' ? transport.trim().toUpperCase() : '';
       if (!TRANSPORT_REQUEST.test(upper)) {
         throw new AdtSafetyError(`Extension tool '${opLabel}': invalid transport request '${String(transport)}'.`);
       }
-      checkTransport(client.safety, upper, `Custom:${opLabel}`, false);
+      if (!isTransportInWhitelist(client.safety, upper)) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': transport request '${upper}' is not allowed by SAP_ALLOWED_TRANSPORTS.`,
+        );
+      }
     },
   });
 }

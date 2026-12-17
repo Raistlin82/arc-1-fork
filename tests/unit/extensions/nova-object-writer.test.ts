@@ -11,11 +11,14 @@ import {
   MAX_RESPONSE_BYTES,
   normalizeView,
   parseServiceResponse,
+  readResponseSchema,
   SERVICE_ID,
-  type ViewInput,
-  viewInput,
+  type ViewDefinition,
+  viewDefinition,
+  viewFingerprint,
 } from '../../../src/extensions/nova-object-writer/contract.js';
 import plugin from '../../../src/extensions/nova-object-writer/index.js';
+import { mergeViews } from '../../../src/extensions/nova-object-writer/merge.js';
 import { createNovaObjectWriterTools, metadataUrl } from '../../../src/extensions/nova-object-writer/tools.js';
 import {
   AdtSafetyError,
@@ -27,10 +30,12 @@ import { createMockToolContext } from '../../../src/public/testing.js';
 
 const ON: NovaObjectWriterConfig = {
   ...DEFAULT_CONFIG,
-  enabledKinds: ['TRAN_REPORT', 'TRAN_PARAMETER', 'VIEW_DATABASE', 'VIEW_MAINTENANCE', 'VIEW_PROJECTION'],
+  enabledKinds: ['VIEW_DATABASE', 'VIEW_MAINTENANCE', 'VIEW_PROJECTION'],
 };
 const SERVICE = DEFAULT_CONFIG.servicePath;
-const CLASS_URL = '/sap/bc/adt/oo/classes/zcl_nova_object_writer_http';
+const HANDLER_URL = '/sap/bc/adt/oo/classes/zcl_nova_object_writer_http';
+const LOGIC_URL = '/sap/bc/adt/oo/classes/zcl_nova_object_writer';
+const READ_PATH = `${SERVICE}/view?name=ZV_ORDERS`;
 
 function tool(name: string, config = ON): PluginToolDefinition {
   const found = createNovaObjectWriterTools(config).find((t) => t.name === name);
@@ -38,22 +43,9 @@ function tool(name: string, config = ON): PluginToolDefinition {
   return found;
 }
 
-const reportTran = {
-  kind: 'TRAN_REPORT',
-  name: 'zmy_report',
-  description: 'My report',
-  package: 'zmig',
-  transport: 'devk900001',
-  program: 'zr_my_report',
-};
-
-const view: Record<string, unknown> = {
-  operation: 'create',
+const definition: ViewDefinition = viewDefinition.parse({
   kind: 'VIEW_DATABASE',
-  name: 'zv_orders',
   description: 'Orders with items',
-  package: 'ZMIG',
-  transport: 'DEVK900001',
   baseTables: ['ZORDER', 'ZITEM'],
   fields: [
     { name: 'MANDT', table: 'ZORDER', field: 'MANDT', key: true },
@@ -65,24 +57,54 @@ const view: Record<string, unknown> = {
     { leftTable: 'ZORDER', leftField: 'MANDT', rightTable: 'ZITEM', rightField: 'MANDT' },
     { leftTable: 'ZORDER', leftField: 'ORDER_ID', rightTable: 'ZITEM', rightField: 'ORDER_ID' },
   ],
-};
+});
 
-interface Setup {
-  packages?: Record<string, string | Error>;
-  answer?: unknown;
-  gates?: PluginGates | null;
-  allowed?: (pkg: string) => boolean;
-}
+const createArgs = {
+  operation: 'create',
+  name: 'zv_orders',
+  package: 'zmig',
+  transport: 'devk900001',
+  definition,
+};
 
 function notFound(): Error {
   return new AdtApiError('not found', 404, '/x');
 }
 
+const env = (servicePackage = '$ZNOVA') => ({ service: SERVICE_ID, contractVersion: CONTRACT_VERSION, servicePackage });
+const readAnswer = (def: ViewDefinition | null = definition, pkg = 'ZMIG') => ({
+  ...env(),
+  result: def
+    ? { name: 'ZV_ORDERS', exists: true, package: pkg, activationState: 'active', definition: def }
+    : { name: 'ZV_ORDERS' },
+});
+const writeAnswer = (result: Record<string, unknown>, servicePackage = '$ZNOVA') => ({
+  ...env(servicePackage),
+  result: {
+    objectType: 'VIEW',
+    name: 'ZV_ORDERS',
+    kind: 'VIEW_DATABASE',
+    outcome: 'created',
+    package: 'ZMIG',
+    transport: 'DEVK900001',
+    activation: 'active',
+    ...result,
+  },
+});
+
+interface Setup {
+  packages?: Record<string, string | Error>;
+  write?: unknown;
+  read?: unknown;
+  gates?: PluginGates | null;
+  allowed?: (pkg: string) => boolean | 'error';
+}
+
 function setup(opts: Setup = {}) {
   const packages: Record<string, string | Error> = {
-    [CLASS_URL]: '$ZNOVA',
-    [metadataUrl('TRAN', 'ZMY_REPORT')]: notFound(),
-    [metadataUrl('VIEW', 'ZV_ORDERS')]: notFound(),
+    [HANDLER_URL]: '$ZNOVA',
+    [LOGIC_URL]: '$ZNOVA',
+    [metadataUrl('ZV_ORDERS')]: notFound(),
     ...opts.packages,
   };
   const resolveObjectPackage = vi.fn(async (url: string) => {
@@ -92,344 +114,405 @@ function setup(opts: Setup = {}) {
     return v;
   });
   const allowed = opts.allowed ?? ((pkg: string) => pkg.startsWith('Z'));
+  const decide = async (pkg: string) => {
+    const d = allowed(pkg);
+    if (d === 'error') throw new AdtSafetyError('hierarchy could not be verified');
+    return d;
+  };
   const checkObjectPackage = vi.fn(async (pkg: string) => {
-    if (!allowed(pkg)) throw new AdtSafetyError(`blocked ${pkg}`);
+    if (!(await decide(pkg))) throw new AdtSafetyError(`package '${pkg}' is not allowed`);
   });
+  const isObjectPackageAllowed = vi.fn(decide);
   const checkTransportRequest = vi.fn((tr: string) => {
-    if (!tr.startsWith('DEV')) throw new AdtSafetyError(`blocked ${tr}`);
+    if (!tr.startsWith('DEV')) throw new AdtSafetyError(`transport '${tr}' is not allowed`);
   });
-  const gates: PluginGates = { checkObjectPackage, checkTransportRequest };
+  const gates: PluginGates = { checkObjectPackage, isObjectPackageAllowed, checkTransportRequest };
+  const json = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
   const responses: Record<string, string> = {};
-  if (opts.answer !== undefined) {
-    const body = typeof opts.answer === 'string' ? opts.answer : JSON.stringify(opts.answer);
-    responses[`${SERVICE}/transaction`] = body;
-    responses[`${SERVICE}/view`] = body;
-  }
+  if (opts.write !== undefined) responses[`${SERVICE}/view`] = json(opts.write);
+  if (opts.read !== undefined) responses[READ_PATH] = json(opts.read);
   const ctx = createMockToolContext({
     responses,
     client: { resolveObjectPackage } as unknown as ToolContext['client'],
     ...(opts.gates === null ? {} : { gates: opts.gates ?? gates }),
     requestId: 'req-1\r\nX-Evil: 1',
   });
-  return { ctx, resolveObjectPackage, checkObjectPackage, checkTransportRequest };
+  return { ctx, resolveObjectPackage, checkObjectPackage, isObjectPackageAllowed, checkTransportRequest };
 }
-
-function answer(result: Record<string, unknown>, servicePackage = '$ZNOVA') {
-  return { service: SERVICE_ID, contractVersion: CONTRACT_VERSION, servicePackage, result };
-}
-
-const tranCreated = answer({
-  objectType: 'TRAN',
-  name: 'ZMY_REPORT',
-  kind: 'TRAN_REPORT',
-  outcome: 'created',
-  package: 'ZMIG',
-  transport: 'DEVK900001',
-  activation: 'not_applicable',
-});
 
 async function call(name: string, args: unknown, ctx: ToolContext, config = ON) {
   const t = tool(name, config);
-  const parsed = t.schema.parse(args);
-  return t.handler(parsed, ctx);
+  return t.handler(t.schema.parse(args), ctx);
 }
+const out = (res: { content: { text: string }[] }) => JSON.parse(res.content[0].text);
 
 describe('nova-object-writer: configuration', () => {
-  it('defaults to every kind switched off', () => {
+  it('defaults to every kind switched off and customer basis tables only', () => {
     expect(readConfig({})).toEqual(DEFAULT_CONFIG);
     expect(DEFAULT_CONFIG.enabledKinds).toEqual([]);
-    expect(DEFAULT_CONFIG.localPackage).toBe('$ZNOVA');
+    expect(DEFAULT_CONFIG.baseTables).toBe('customer');
+    expect(DEFAULT_CONFIG.logicClass).toBe('ZCL_NOVA_OBJECT_WRITER');
   });
 
-  it('accepts known kinds and customer namespaces', () => {
+  it('accepts known kinds, namespaces and the base-table policy', () => {
     const c = readConfig({
-      NOVA_OBJECT_WRITER_KINDS: 'tran_report, VIEW_DATABASE',
+      NOVA_OBJECT_WRITER_KINDS: 'view_database, VIEW_MAINTENANCE',
       NOVA_OBJECT_WRITER_NAMESPACES: '/nova/',
-      NOVA_OBJECT_WRITER_PACKAGE: '$znova_dev',
+      NOVA_OBJECT_WRITER_BASE_TABLES: 'ANY',
     });
-    expect(c.enabledKinds).toEqual(['TRAN_REPORT', 'VIEW_DATABASE']);
+    expect(c.enabledKinds).toEqual(['VIEW_DATABASE', 'VIEW_MAINTENANCE']);
     expect(c.namespaces).toEqual(['/NOVA/']);
-    expect(c.localPackage).toBe('$ZNOVA_DEV');
+    expect(c.baseTables).toBe('any');
   });
 
   it.each([
     [{ NOVA_OBJECT_WRITER_SERVICE_PATH: '/sap/bc/adt/x' }, /ICF path/],
-    [{ NOVA_OBJECT_WRITER_SERVICE_PATH: '/sap/../x' }, /ICF path/],
     [{ NOVA_OBJECT_WRITER_PACKAGE: 'ZNOVA' }, /local package/],
     [{ NOVA_OBJECT_WRITER_HANDLER_CLASS: 'CL_SAP' }, /customer class/],
-    [{ NOVA_OBJECT_WRITER_KINDS: 'TRAN_OO' }, /unknown kinds/],
-    [{ NOVA_OBJECT_WRITER_KINDS: 'TRAN_REPORT,' }, /empty entry/],
+    [{ NOVA_OBJECT_WRITER_LOGIC_CLASS: 'ZCL_NOVA_OBJECT_WRITER_HTTP' }, /other than the handler/],
+    [{ NOVA_OBJECT_WRITER_KINDS: 'TRAN_REPORT' }, /unknown kinds/],
+    [{ NOVA_OBJECT_WRITER_KINDS: 'VIEW_DATABASE,' }, /empty entry/],
     [{ NOVA_OBJECT_WRITER_NAMESPACES: '/SAP/' }, /customer namespaces/],
-    [{ NOVA_OBJECT_WRITER_NAMESPACES: 'NOVA' }, /customer namespaces/],
-  ])('refuses %j', (env, message) => {
-    expect(() => readConfig(env)).toThrow(message);
+    [{ NOVA_OBJECT_WRITER_BASE_TABLES: 'some' }, /'customer' or 'any'/],
+  ])('refuses %j', (e, message) => {
+    expect(() => readConfig(e)).toThrow(message);
   });
 
-  it('the default export loads with tools for transactions and views', () => {
-    expect(plugin.name).toBe('nova-object-writer');
-    expect(plugin.tools.map((t) => t.name)).toEqual(['Custom_NovaTransactionCreate', 'Custom_NovaViewWrite']);
-    for (const t of plugin.tools) {
-      expect(t.policy.scope).toBe('write');
-      expect(t.availableOn).toBe('onprem');
-    }
+  it('the default export has the read, merge and write tools only', () => {
+    expect(plugin.tools.map((t) => [t.name, t.policy.scope])).toEqual([
+      ['Custom_NovaViewRead', 'read'],
+      ['Custom_NovaViewMerge', 'read'],
+      ['Custom_NovaViewWrite', 'write'],
+    ]);
   });
 });
 
-describe('nova-object-writer: contract', () => {
+describe('nova-object-writer: canonical format', () => {
   it('recognizes customer names only', () => {
     expect(isCustomerName('ZV_X', [])).toBe(true);
-    expect(isCustomerName('YTX', [])).toBe(true);
-    expect(isCustomerName('SE38', [])).toBe(false);
+    expect(isCustomerName('MARA', [])).toBe(false);
     expect(isCustomerName('/NOVA/X', ['/NOVA/'])).toBe(true);
-    expect(isCustomerName('/NOVA/', ['/NOVA/'])).toBe(false);
     expect(isCustomerName('/OTHER/X', ['/NOVA/'])).toBe(false);
   });
 
-  it('rejects unknown keys, bad names and quotes in selection values', () => {
-    expect(() => tool('Custom_NovaTransactionCreate').schema.parse({ ...reportTran, implement: true })).toThrow();
-    expect(() => tool('Custom_NovaTransactionCreate').schema.parse({ ...reportTran, kind: 'TRAN_OO' })).toThrow();
-    expect(() => tool('Custom_NovaTransactionCreate').schema.parse({ ...reportTran, name: 'Z;DROP' })).toThrow();
-    expect(() =>
-      viewInput.parse({ ...view, selections: [{ table: 'ZITEM', field: 'X', operator: 'EQ', value: "A' OR '1" }] }),
-    ).toThrow();
-    expect(() =>
-      tool('Custom_NovaTransactionCreate').schema.parse({ ...reportTran, transport: 'DEV900001' }),
-    ).toThrow();
+  it('fingerprints are stable across case and defaults', () => {
+    const lower = viewDefinition.parse({
+      ...definition,
+      baseTables: ['zorder', 'zitem'],
+      fields: definition.fields.map((f) => ({ ...f, name: f.name.toLowerCase() })),
+    });
+    expect(viewFingerprint(lower)).toBe(viewFingerprint(definition));
+    expect(viewFingerprint({ ...definition, description: 'Other' })).not.toBe(viewFingerprint(definition));
   });
 
-  it('checks view consistency after upper-casing', () => {
-    const ok = normalizeView(viewInput.parse(view) as ViewInput);
-    expect(ok.name).toBe('ZV_ORDERS');
-    const bad = (patch: Record<string, unknown>) => () =>
-      normalizeView(viewInput.parse({ ...view, ...patch }) as ViewInput);
+  it('checks consistency', () => {
+    const bad = (patch: Partial<ViewDefinition>) => () => normalizeView({ ...definition, ...patch });
     expect(bad({ joins: [] })).toThrow(/needs join conditions/);
     expect(bad({ kind: 'VIEW_PROJECTION' })).toThrow(/exactly one basis table/);
-    expect(bad({ baseTables: ['ZORDER', 'zorder'] })).toThrow(/duplicates/);
-    expect(
-      bad({
-        fields: [
-          { name: 'A', table: 'ZORDER', field: 'A' },
-          { name: 'B', table: 'ZORDER', field: 'B', key: true },
-        ],
-      }),
-    ).toThrow(/Key fields must be listed before/);
-    expect(bad({ fields: [{ name: 'A', table: 'ZOTHER', field: 'A', key: true }] })).toThrow(/not a basis table/);
+    expect(bad({ fields: [{ name: 'A', table: 'ZORDER', field: 'A', key: false }] })).toThrow(/At least one key/);
     expect(bad({ deliveryClass: 'A' })).toThrow(/maintenance views only/);
   });
 
-  it('refuses foreign, malformed and oversized answers', () => {
-    expect(() => parseServiceResponse('<html/>')).toThrow(/not JSON/);
-    expect(() => parseServiceResponse(JSON.stringify({ ...tranCreated, service: 'other' }))).toThrow(/unrecognized/);
-    expect(() => parseServiceResponse(' '.repeat(MAX_RESPONSE_BYTES + 1))).toThrow(/exceeds/);
+  it('rejects quotes in selection values and unknown keys', () => {
+    expect(() =>
+      viewDefinition.parse({
+        ...definition,
+        selections: [{ table: 'ZITEM', field: 'X', operator: 'EQ', value: "A' OR '1" }],
+      }),
+    ).toThrow();
+    expect(() => tool('Custom_NovaViewWrite').schema.parse({ ...createArgs, extra: 1 })).toThrow();
+    expect(() => tool('Custom_NovaViewWrite').schema.parse({ ...createArgs, package: '$TMP' })).toThrow();
+  });
+
+  it('refuses foreign, malformed and oversized answers, and surfaces service refusals', () => {
+    expect(() => parseServiceResponse('<html/>', readResponseSchema)).toThrow(/not JSON/);
+    expect(() => parseServiceResponse(JSON.stringify({ ...readAnswer(), service: 'x' }), readResponseSchema)).toThrow(
+      /unrecognized/,
+    );
+    expect(() => parseServiceResponse(' '.repeat(MAX_RESPONSE_BYTES + 1), readResponseSchema)).toThrow(/exceeds/);
+    expect(() =>
+      parseServiceResponse(
+        JSON.stringify({ ...env(), error: 'client 100 is not a development client' }),
+        readResponseSchema,
+      ),
+    ).toThrow(/service refused the request: client 100/);
   });
 });
 
-describe('nova-object-writer: transaction create', () => {
-  it('runs every gate, then POSTs only the validated fields', async () => {
-    const { ctx, checkObjectPackage, checkTransportRequest } = setup({ answer: tranCreated });
-    const res = await call('Custom_NovaTransactionCreate', reportTran, ctx);
-    const out = JSON.parse(res.content[0].text);
-    expect(out).toMatchObject({ operation: 'create', outcome: 'created', name: 'ZMY_REPORT' });
+describe('nova-object-writer: three-way merge', () => {
+  const field = (name: string, extra: Record<string, unknown> = {}) => ({
+    name,
+    table: 'ZITEM',
+    field: name,
+    key: false,
+    ...extra,
+  });
+
+  it('takes one-sided changes from both sides', () => {
+    const current = { ...definition, description: 'Adjusted in S/4' };
+    const incoming = { ...definition, fields: [...definition.fields, field('CURRENCY')] };
+    const r = mergeViews(definition, current, incoming);
+    expect(r.clean).toBe(true);
+    expect(r.merged.description).toBe('Adjusted in S/4');
+    expect(r.merged.fields.map((f) => f.name)).toEqual(['MANDT', 'ORDER_ID', 'ITEM', 'AMOUNT', 'CURRENCY']);
+  });
+
+  it('reports conflicting changes and keeps current', () => {
+    const current = {
+      ...definition,
+      fields: definition.fields.map((f) => (f.name === 'AMOUNT' ? { ...f, dataElement: 'ZAMOUNT_S4' } : f)),
+    };
+    const incoming = {
+      ...definition,
+      fields: definition.fields.map((f) => (f.name === 'AMOUNT' ? { ...f, field: 'NETWR' } : f)),
+    };
+    const r = mergeViews(definition, current, incoming);
+    expect(r.clean).toBe(false);
+    expect(r.conflicts).toEqual([expect.objectContaining({ section: 'fields', key: 'AMOUNT' })]);
+    expect(r.merged.fields.find((f) => f.name === 'AMOUNT')?.dataElement).toBe('ZAMOUNT_S4');
+  });
+
+  it('treats removal versus change as a conflict and removal on one side as removal', () => {
+    const removed = { ...definition, fields: definition.fields.filter((f) => f.name !== 'AMOUNT') };
+    const changed = {
+      ...definition,
+      fields: definition.fields.map((f) => (f.name === 'AMOUNT' ? { ...f, field: 'NETWR' } : f)),
+    };
+    expect(mergeViews(definition, removed, changed).conflicts[0]).toMatchObject({ section: 'fields', key: 'AMOUNT' });
+    const r = mergeViews(definition, removed, definition);
+    expect(r.clean).toBe(true);
+    expect(r.merged.fields.map((f) => f.name)).not.toContain('AMOUNT');
+  });
+
+  it('conflicts on a changed primary table and reports consistency problems', () => {
+    const c = { ...definition, baseTables: ['ZITEM', 'ZORDER'] };
+    const n = { ...definition, baseTables: ['ZORDER2', 'ZITEM'] };
+    expect(mergeViews(definition, c, n).conflicts.map((x) => x.section)).toContain('baseTables');
+    const nonKeyFirst = { ...definition, fields: [field('X'), ...definition.fields] };
+    const r = mergeViews(definition, nonKeyFirst, definition);
+    expect(r.problems.join(' ')).toMatch(/Key fields must be listed before/);
+    expect(r.clean).toBe(false);
+  });
+
+  it('the merge tool calls no SAP API', async () => {
+    const { ctx } = setup();
+    const r = out(
+      await call('Custom_NovaViewMerge', { base: definition, current: definition, incoming: definition }, ctx),
+    );
+    expect(r).toMatchObject({ operation: 'merge', clean: true, fingerprint: viewFingerprint(definition) });
+    expect(ctx.httpCalls).toEqual([]);
+  });
+});
+
+describe('nova-object-writer: read', () => {
+  it('reads the canonical definition with its fingerprint after the package check', async () => {
+    const { ctx, resolveObjectPackage } = setup({ read: readAnswer() });
+    const r = out(await call('Custom_NovaViewRead', { name: 'zv_orders' }, ctx));
+    expect(r).toMatchObject({ exists: true, package: 'ZMIG', fingerprint: viewFingerprint(definition) });
+    expect(resolveObjectPackage).toHaveBeenCalledWith(LOGIC_URL);
+    expect(ctx.httpCalls).toEqual([{ method: 'GET', path: READ_PATH }]);
+  });
+
+  it('reports an absent view', async () => {
+    const { ctx } = setup({ read: readAnswer(null) });
+    expect(out(await call('Custom_NovaViewRead', { name: 'ZV_ORDERS' }, ctx))).toMatchObject({ exists: false });
+  });
+
+  it('refuses when the logic class is not in the local package', async () => {
+    const { ctx } = setup({ packages: { [LOGIC_URL]: 'ZTRANSPORTABLE' }, read: readAnswer() });
+    await expect(call('Custom_NovaViewRead', { name: 'ZV_ORDERS' }, ctx)).rejects.toThrow(
+      /ZCL_NOVA_OBJECT_WRITER is in package/,
+    );
+    expect(ctx.httpCalls).toEqual([]);
+  });
+});
+
+describe('nova-object-writer: write (create)', () => {
+  it('runs every gate, then POSTs the canonical definition only', async () => {
+    const { ctx, checkObjectPackage, isObjectPackageAllowed, checkTransportRequest } = setup({
+      write: writeAnswer({}),
+    });
+    const res = await call('Custom_NovaViewWrite', createArgs, ctx);
+    expect(res.isError).toBeUndefined();
+    expect(out(res)).toMatchObject({
+      operation: 'create',
+      outcome: 'created',
+      fingerprint: viewFingerprint(definition),
+    });
     expect(checkTransportRequest).toHaveBeenCalledWith('DEVK900001');
-    // The service package must be refused by the ceiling, the object package allowed.
-    expect(checkObjectPackage.mock.calls.map((c) => c[0])).toEqual(['$ZNOVA', 'ZMIG']);
+    expect(isObjectPackageAllowed).toHaveBeenCalledWith('$ZNOVA');
+    expect(checkObjectPackage).toHaveBeenCalledWith('ZMIG');
     const posts = ctx.httpCalls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
-    expect(posts[0].path).toBe(`${SERVICE}/transaction`);
-    expect(JSON.parse(posts[0].body ?? '')).toEqual({
-      kind: 'TRAN_REPORT',
-      name: 'ZMY_REPORT',
-      description: 'My report',
+    const body = JSON.parse(posts[0].body ?? '');
+    expect(Object.keys(body).sort()).toEqual(
+      [
+        'baseTables',
+        'description',
+        'fields',
+        'joins',
+        'kind',
+        'maintenanceStatus',
+        'name',
+        'operation',
+        'package',
+        'selections',
+        'transport',
+      ].sort(),
+    );
+    expect(body).toMatchObject({
+      name: 'ZV_ORDERS',
       package: 'ZMIG',
       transport: 'DEVK900001',
-      program: 'ZR_MY_REPORT',
-      screen: '1000',
+      maintenanceStatus: 'read_only',
     });
   });
 
   it('refuses a kind that is switched off before any SAP call', async () => {
-    const { ctx, resolveObjectPackage } = setup({ answer: tranCreated });
+    const { ctx, resolveObjectPackage } = setup({ write: writeAnswer({}) });
     await expect(
-      call('Custom_NovaTransactionCreate', reportTran, ctx, { ...ON, enabledKinds: ['VIEW_DATABASE'] }),
-    ).rejects.toThrow(/TRAN_REPORT writes are switched off/);
+      call('Custom_NovaViewWrite', createArgs, ctx, { ...ON, enabledKinds: ['VIEW_MAINTENANCE'] }),
+    ).rejects.toThrow(/VIEW_DATABASE writes are switched off/);
     expect(resolveObjectPackage).not.toHaveBeenCalled();
-    expect(ctx.httpCalls).toEqual([]);
   });
 
   it.each([
-    [{ name: 'SE38X' }, /not in the customer namespace/],
-    [{ package: '$TMP' }, /letters, digits/],
+    [{ name: 'V_SAPVIEW' }, /not in the customer namespace/],
     [{ package: 'SAPPKG' }, /not a customer package/],
-  ])('refuses %j before any SAP call', async (patch, message) => {
-    const { ctx } = setup({ answer: tranCreated });
-    await expect(call('Custom_NovaTransactionCreate', { ...reportTran, ...patch }, ctx)).rejects.toThrow(message);
+    [{ transport: 'QASK900001' }, /transport 'QASK900001' is not allowed/],
+  ])('refuses %j before any SAP write', async (patch, message) => {
+    const { ctx } = setup({ write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', { ...createArgs, ...patch }, ctx)).rejects.toThrow(message);
     expect(ctx.httpCalls).toEqual([]);
   });
 
-  it('refuses without ctx.gates (older host)', async () => {
-    const { ctx } = setup({ answer: tranCreated, gates: null });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, ctx)).rejects.toThrow(/ctx.gates/);
-  });
-
-  it('refuses a transport outside SAP_ALLOWED_TRANSPORTS', async () => {
-    const { ctx } = setup({ answer: tranCreated });
-    await expect(call('Custom_NovaTransactionCreate', { ...reportTran, transport: 'QASK900001' }, ctx)).rejects.toThrow(
-      /blocked QASK900001/,
+  it('refuses SAP basis tables unless NOVA_OBJECT_WRITER_BASE_TABLES=any', async () => {
+    const sapDef = {
+      ...definition,
+      baseTables: ['VBAK', 'ZITEM'],
+      fields: definition.fields.map((f) => (f.table === 'ZORDER' ? { ...f, table: 'VBAK' } : f)),
+      joins: [{ leftTable: 'VBAK', leftField: 'MANDT', rightTable: 'ZITEM', rightField: 'MANDT' }],
+    };
+    const a = setup({ write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', { ...createArgs, definition: sapDef }, a.ctx)).rejects.toThrow(
+      /VBAK are not customer tables/,
     );
-    expect(ctx.httpCalls).toEqual([]);
+    const b = setup({ write: writeAnswer({}) });
+    await expect(
+      call('Custom_NovaViewWrite', { ...createArgs, definition: sapDef }, b.ctx, { ...ON, baseTables: 'any' }),
+    ).resolves.toBeDefined();
   });
 
-  it('refuses when SAP_ALLOWED_PACKAGES would let core write the Nova service package', async () => {
-    const { ctx } = setup({ answer: tranCreated, allowed: () => true });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, ctx)).rejects.toThrow(
-      /service package stays outside/,
-    );
-    expect(ctx.httpCalls).toEqual([]);
+  it('refuses without ctx.gates', async () => {
+    const { ctx } = setup({ write: writeAnswer({}), gates: null });
+    await expect(call('Custom_NovaViewWrite', createArgs, ctx)).rejects.toThrow(/ctx.gates/);
   });
 
-  it('refuses a package outside SAP_ALLOWED_PACKAGES', async () => {
-    const { ctx } = setup({ answer: tranCreated, allowed: (p) => p === 'ZOTHER' });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, ctx)).rejects.toThrow(/blocked ZMIG/);
+  it('refuses when the allowlist admits the service package, or cannot decide it (no fail-open)', async () => {
+    const open = setup({ write: writeAnswer({}), allowed: () => true });
+    await expect(call('Custom_NovaViewWrite', createArgs, open.ctx)).rejects.toThrow(/service package stays outside/);
+    const unknown = setup({ write: writeAnswer({}), allowed: (p) => (p === '$ZNOVA' ? 'error' : true) });
+    await expect(call('Custom_NovaViewWrite', createArgs, unknown.ctx)).rejects.toThrow(/could not be verified/);
+    expect(unknown.ctx.httpCalls).toEqual([]);
   });
 
-  it('refuses an existing transaction and an unverifiable lookup', async () => {
-    const exists = setup({ packages: { [metadataUrl('TRAN', 'ZMY_REPORT')]: 'ZMIG' }, answer: tranCreated });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, exists.ctx)).rejects.toThrow(/already exists/);
-    const broken = setup({
-      packages: { [metadataUrl('TRAN', 'ZMY_REPORT')]: new Error('timeout') },
-      answer: tranCreated,
-    });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, broken.ctx)).rejects.toThrow(/cannot check/);
-    expect(broken.ctx.httpCalls).toEqual([]);
+  it('refuses an existing view, an unverifiable lookup and a service class outside $ZNOVA', async () => {
+    const exists = setup({ packages: { [metadataUrl('ZV_ORDERS')]: 'ZMIG' }, write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', createArgs, exists.ctx)).rejects.toThrow(/already exists/);
+    const broken = setup({ packages: { [metadataUrl('ZV_ORDERS')]: new Error('timeout') }, write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', createArgs, broken.ctx)).rejects.toThrow(/cannot check/);
+    const moved = setup({ packages: { [HANDLER_URL]: 'ZX' }, write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', createArgs, moved.ctx)).rejects.toThrow(/not in the local package/);
+    expect(moved.ctx.httpCalls).toEqual([]);
   });
 
-  it('refuses when the service class is not in the local package', async () => {
-    const { ctx } = setup({ packages: { [CLASS_URL]: 'ZTRANSPORTABLE' }, answer: tranCreated });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, ctx)).rejects.toThrow(/not in the local package/);
-    expect(ctx.httpCalls).toEqual([]);
+  it('refuses answers from another package, object or transport', async () => {
+    const a = setup({ write: writeAnswer({}, 'ZX') });
+    await expect(call('Custom_NovaViewWrite', createArgs, a.ctx)).rejects.toThrow(/package 'ZX'/);
+    const b = setup({ write: writeAnswer({ name: 'ZOTHER' }) });
+    await expect(call('Custom_NovaViewWrite', createArgs, b.ctx)).rejects.toThrow(/answer is for VIEW ZOTHER/);
+    const c = setup({ write: writeAnswer({ transport: 'DEVK900002' }) });
+    await expect(call('Custom_NovaViewWrite', createArgs, c.ctx)).rejects.toThrow(/reports package/);
   });
 
-  it('refuses answers from another package, for another object or with another transport', async () => {
-    const wrongPkg = setup({ answer: { ...tranCreated, servicePackage: 'ZX' } });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, wrongPkg.ctx)).rejects.toThrow(/package 'ZX'/);
-    const other = setup({ answer: answer({ ...tranCreated.result, name: 'ZOTHER' }) });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, other.ctx)).rejects.toThrow(
-      /not for TRAN ZMY_REPORT/,
-    );
-    const tr = setup({ answer: answer({ ...tranCreated.result, transport: 'DEVK900002' }) });
-    await expect(call('Custom_NovaTransactionCreate', reportTran, tr.ctx)).rejects.toThrow(/reports package/);
-  });
-
-  it('passes a refusal from the service through', async () => {
-    const { ctx } = setup({
-      answer: answer({
-        objectType: 'TRAN',
-        name: 'ZMY_REPORT',
-        kind: 'TRAN_REPORT',
+  it('marks refused, failed and not-activated outcomes as errors', async () => {
+    const refused = setup({
+      write: writeAnswer({
         outcome: 'refused',
-        messages: [{ severity: 'E', text: 'kind TRAN_REPORT is switched off in this service' }],
+        package: undefined,
+        messages: [{ severity: 'E', text: 'switched off' }],
       }),
     });
-    const out = JSON.parse((await call('Custom_NovaTransactionCreate', reportTran, ctx)).content[0].text);
-    expect(out.outcome).toBe('refused');
-    expect(out.messages[0].text).toMatch(/switched off/);
+    const r1 = await call('Custom_NovaViewWrite', createArgs, refused.ctx);
+    expect(r1.isError).toBe(true);
+    const inactive = setup({ write: writeAnswer({ activation: 'failed' }) });
+    expect((await call('Custom_NovaViewWrite', createArgs, inactive.ctx)).isError).toBe(true);
   });
 
-  it('sends a parameter transaction with upper-cased fields and verbatim values', async () => {
-    const { ctx } = setup({
-      packages: { [metadataUrl('TRAN', 'ZSM30_ORDERS')]: notFound() },
-      answer: answer({
-        objectType: 'TRAN',
-        name: 'ZSM30_ORDERS',
-        kind: 'TRAN_PARAMETER',
-        outcome: 'created',
-        package: 'ZMIG',
-        transport: 'DEVK900001',
-      }),
-    });
-    await call(
-      'Custom_NovaTransactionCreate',
-      {
-        kind: 'TRAN_PARAMETER',
-        name: 'zsm30_orders',
-        description: 'Maintain orders',
-        package: 'ZMIG',
-        transport: 'DEVK900001',
-        parentTransaction: 'sm30',
-        parameters: [
-          { field: 'viewname', value: 'ZV_ORDERS' },
-          { field: 'update', value: 'X' },
-        ],
-      },
-      ctx,
+  it('turns a 4xx service refusal into a readable error', async () => {
+    const { ctx } = setup();
+    ctx.http.post = async () => {
+      throw new AdtApiError(
+        'bad',
+        409,
+        '/x',
+        JSON.stringify({ ...env(), error: 'client 100 is not a development client' }),
+      );
+    };
+    await expect(call('Custom_NovaViewWrite', createArgs, ctx)).rejects.toThrow(
+      /service refused the request: client 100/,
     );
-    const body = JSON.parse(ctx.httpCalls.find((c) => c.method === 'POST')?.body ?? '');
-    expect(body).toMatchObject({
-      parentTransaction: 'SM30',
-      skipFirstScreen: true,
-      parameters: [
-        { field: 'VIEWNAME', value: 'ZV_ORDERS' },
-        { field: 'UPDATE', value: 'X' },
-      ],
-    });
   });
 });
 
-describe('nova-object-writer: view write', () => {
-  const viewCreated = answer({
-    objectType: 'VIEW',
+describe('nova-object-writer: write (update)', () => {
+  const fp = viewFingerprint(definition);
+  const updateArgs = {
+    operation: 'update',
     name: 'ZV_ORDERS',
-    kind: 'VIEW_DATABASE',
-    outcome: 'created',
     package: 'ZMIG',
     transport: 'DEVK900001',
-    activation: 'active',
-  });
+    expectedFingerprint: fp,
+    changes: { description: 'Adjusted for S/4HANA' },
+  };
+  const existing = { [metadataUrl('ZV_ORDERS')]: 'ZMIG' };
 
-  it('creates a view after all gates', async () => {
-    const { ctx } = setup({ answer: viewCreated });
-    const out = JSON.parse((await call('Custom_NovaViewWrite', view, ctx)).content[0].text);
-    expect(out).toMatchObject({ operation: 'create', outcome: 'created', activation: 'active' });
-    const post = ctx.httpCalls.find((c) => c.method === 'POST');
-    expect(post?.path).toBe(`${SERVICE}/view`);
-    expect(JSON.parse(post?.body ?? '').baseTables).toEqual(['ZORDER', 'ZITEM']);
-  });
-
-  it('updates only an existing view in its real package', async () => {
-    const updated = answer({ ...viewCreated.result, outcome: 'updated' });
-    const missing = setup({ answer: updated });
-    await expect(call('Custom_NovaViewWrite', { ...view, operation: 'update' }, missing.ctx)).rejects.toThrow(
-      /does not exist/,
-    );
-    const moved = setup({ packages: { [metadataUrl('VIEW', 'ZV_ORDERS')]: 'ZOTHER' }, answer: updated });
-    await expect(call('Custom_NovaViewWrite', { ...view, operation: 'update' }, moved.ctx)).rejects.toThrow(
-      /is in package ZOTHER/,
-    );
-    const ok = setup({ packages: { [metadataUrl('VIEW', 'ZV_ORDERS')]: 'ZMIG' }, answer: updated });
-    const out = JSON.parse(
-      (await call('Custom_NovaViewWrite', { ...view, operation: 'update' }, ok.ctx)).content[0].text,
-    );
-    expect(out.outcome).toBe('updated');
-  });
-
-  it('reports that the maintenance dialog is not generated', async () => {
-    const { ctx } = setup({
-      answer: answer({
-        ...viewCreated.result,
-        kind: 'VIEW_MAINTENANCE',
-        maintenanceDialog: 'not_generated',
-      }),
+  it('applies only the given sections to the current definition', async () => {
+    const { ctx } = setup({ packages: existing, read: readAnswer(), write: writeAnswer({ outcome: 'updated' }) });
+    const r = out(await call('Custom_NovaViewWrite', updateArgs, ctx));
+    expect(r).toMatchObject({
+      outcome: 'updated',
+      fingerprint: viewFingerprint({ ...definition, description: 'Adjusted for S/4HANA' }),
     });
-    const out = JSON.parse(
-      (await call('Custom_NovaViewWrite', { ...view, kind: 'VIEW_MAINTENANCE', deliveryClass: 'C' }, ctx)).content[0]
-        .text,
-    );
-    expect(out.maintenanceDialog).toBe('not_generated');
+    const body = JSON.parse(ctx.httpCalls.find((c) => c.method === 'POST')?.body ?? '');
+    expect(body.description).toBe('Adjusted for S/4HANA');
+    expect(body.fields).toHaveLength(4);
+    expect(body.joins).toHaveLength(2);
   });
 
-  it('refuses an inconsistent definition before any SAP call', async () => {
-    const { ctx } = setup({ answer: viewCreated });
-    await expect(call('Custom_NovaViewWrite', { ...view, joins: [] }, ctx)).rejects.toThrow(/join conditions/);
-    expect(ctx.httpCalls).toEqual([]);
+  it('refuses when the view changed since it was read (lost-update guard)', async () => {
+    const changed = { ...definition, description: 'Changed by someone else' };
+    const { ctx } = setup({
+      packages: existing,
+      read: readAnswer(changed),
+      write: writeAnswer({ outcome: 'updated' }),
+    });
+    await expect(call('Custom_NovaViewWrite', updateArgs, ctx)).rejects.toThrow(/fingerprint mismatch/);
+    expect(ctx.httpCalls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
+  it('refuses a missing view, a moved view and an inconsistent result', async () => {
+    const missing = setup({ read: readAnswer(), write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', updateArgs, missing.ctx)).rejects.toThrow(/does not exist/);
+    const moved = setup({
+      packages: { [metadataUrl('ZV_ORDERS')]: 'ZOTHER' },
+      read: readAnswer(),
+      write: writeAnswer({}),
+    });
+    await expect(call('Custom_NovaViewWrite', updateArgs, moved.ctx)).rejects.toThrow(/is in package ZOTHER/);
+    const broken = setup({ packages: existing, read: readAnswer(), write: writeAnswer({}) });
+    await expect(call('Custom_NovaViewWrite', { ...updateArgs, changes: { joins: [] } }, broken.ctx)).rejects.toThrow(
+      /needs join conditions/,
+    );
   });
 });

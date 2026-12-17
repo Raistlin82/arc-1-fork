@@ -1,13 +1,14 @@
 "! Nova object-writer service: logic (ADR-0014 of the ARC-1 fork), contract version 1.
 "! DOCUMENTATION SAMPLE — ARC-1 never installs, creates or deletes this class. Basis installs it
-"! manually, in the local package $ZNOVA of the S/4HANA DEVELOPMENT system only, after the live
-"! checks in docs_page/nova-object-writer.md. Every line marked "VERIFY LIVE" depends on SAP
-"! interfaces (formal parameters, domain values) this repository has not verified on a real system.
+"! manually, in the local package $ZNOVA of the development system (ECC for reads, S/4HANA for reads
+"! and writes) after the live checks in docs_page/nova-object-writer.md. Every line marked
+"! "VERIFY LIVE" depends on SAP interfaces this repository has not verified on a real system.
 "!
-"! What it does: creates customer transactions with SAP's classic API RPY_TRANSACTION_INSERT and
-"! writes/activates customer DDIC view definitions with DDIF_VIEW_PUT + DDIF_VIEW_ACTIVATE, always
-"! on a modifiable workbench request. It never generates the SE54 maintenance dialog, never deletes,
-"! never touches an SAP-namespace object and offers no generic function-module dispatcher.
+"! What it does: reads one classic DDIC view with SAP's classic API DDIF_VIEW_GET and returns it in
+"! the canonical Nova format; writes a customer view with RS_CORR_INSERT + DDIF_VIEW_PUT and activates
+"! it with DDIF_VIEW_ACTIVATE, always on a modifiable workbench request of the caller. It never
+"! generates the SE54 maintenance dialog, never deletes, never writes an SAP-namespace object and
+"! offers no generic function-module dispatcher.
 CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     TYPES: BEGIN OF ty_message,
@@ -16,51 +17,13 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
            END OF ty_message,
            ty_messages TYPE STANDARD TABLE OF ty_message WITH EMPTY KEY.
 
-    TYPES: BEGIN OF ty_result,
-             object_type        TYPE string,
-             name               TYPE string,
-             kind               TYPE string,
-             outcome            TYPE string,
-             package            TYPE devclass,
-             transport          TYPE trkorr,
-             activation         TYPE string,
-             maintenance_dialog TYPE string,
-             messages           TYPE ty_messages,
-           END OF ty_result.
-
-    TYPES: BEGIN OF ty_param,
-             field TYPE string,
-             value TYPE string,
-           END OF ty_param,
-           ty_params TYPE STANDARD TABLE OF ty_param WITH EMPTY KEY.
-
-    TYPES: BEGIN OF ty_gui,
-             html    TYPE abap_bool,
-             java    TYPE abap_bool,
-             windows TYPE abap_bool,
-           END OF ty_gui.
-
-    TYPES: BEGIN OF ty_transaction,
-             kind                TYPE string,
-             name                TYPE tcode,
-             description         TYPE string,
-             package             TYPE devclass,
-             transport           TYPE trkorr,
-             gui_support         TYPE ty_gui,
-             program             TYPE progname,
-             screen              TYPE n LENGTH 4,
-             report_variant      TYPE variant,
-             parent_transaction  TYPE tcode,
-             skip_first_screen   TYPE abap_bool,
-             parameters          TYPE ty_params,
-             transaction_variant TYPE string,
-           END OF ty_transaction.
-
     TYPES: BEGIN OF ty_view_field,
-             name  TYPE string,
-             table TYPE tabname,
-             field TYPE fieldname,
-             key   TYPE abap_bool,
+             name             TYPE string,
+             table            TYPE tabname,
+             field            TYPE fieldname,
+             key              TYPE abap_bool,
+             data_element     TYPE rollname,
+             maintenance_flag TYPE string,
            END OF ty_view_field,
            ty_view_fields TYPE STANDARD TABLE OF ty_view_field WITH EMPTY KEY.
     TYPES: BEGIN OF ty_join,
@@ -80,74 +43,95 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
            ty_selections TYPE STANDARD TABLE OF ty_selection WITH EMPTY KEY.
     TYPES ty_tables TYPE STANDARD TABLE OF tabname WITH EMPTY KEY.
 
-    TYPES: BEGIN OF ty_view,
-             operation          TYPE string,
+    "! The canonical definition (same keys as the extension's contract, camelCase in JSON).
+    TYPES: BEGIN OF ty_definition,
              kind               TYPE string,
-             name               TYPE viewname,
              description        TYPE string,
-             package            TYPE devclass,
-             transport          TYPE trkorr,
              maintenance_status TYPE string,
              delivery_class     TYPE string,
              base_tables        TYPE ty_tables,
              fields             TYPE ty_view_fields,
              joins              TYPE ty_joins,
              selections         TYPE ty_selections,
-           END OF ty_view.
+           END OF ty_definition.
+
+    "! A write request: the definition plus its target.
+    TYPES: BEGIN OF ty_write.
+             INCLUDE TYPE ty_definition.
+    TYPES:   operation TYPE string,
+             name      TYPE viewname,
+             package   TYPE devclass,
+             transport TYPE trkorr,
+           END OF ty_write.
+
+    TYPES: BEGIN OF ty_read_result,
+             name             TYPE string,
+             exists           TYPE abap_bool,
+             package          TYPE devclass,
+             activation_state TYPE string,
+             definition       TYPE ty_definition,
+             messages         TYPE ty_messages,
+           END OF ty_read_result.
+
+    TYPES: BEGIN OF ty_write_result,
+             object_type        TYPE string,
+             name               TYPE string,
+             kind               TYPE string,
+             outcome            TYPE string,
+             package            TYPE devclass,
+             transport          TYPE trkorr,
+             activation         TYPE string,
+             maintenance_dialog TYPE string,
+             messages           TYPE ty_messages,
+           END OF ty_write_result.
 
     CONSTANTS c_local_package TYPE devclass VALUE '$ZNOVA'.
     CONSTANTS c_handler_class TYPE sobj_name VALUE 'ZCL_NOVA_OBJECT_WRITER_HTTP'.
+    CONSTANTS c_logic_class TYPE sobj_name VALUE 'ZCL_NOVA_OBJECT_WRITER'.
     "! Client roles (T000-CCCATEGORY) where the service may run: C = customizing/development.
     CONSTANTS c_allowed_client_roles TYPE string VALUE 'C'.
+    "! abap_false: written views may use customer basis tables only (matches the extension default).
+    CONSTANTS c_allow_sap_base_tables TYPE abap_bool VALUE abap_false.
 
-    "! Per-kind switches. Each stays abap_false until that kind's live qualification passed (FEAT-105);
-    "! the extension has its own switch (NOVA_OBJECT_WRITER_KINDS). Both must be on.
-    CONSTANTS c_verified_tran_report TYPE abap_bool VALUE abap_false.
-    CONSTANTS c_verified_tran_dialog TYPE abap_bool VALUE abap_false.
-    CONSTANTS c_verified_tran_parameter TYPE abap_bool VALUE abap_false.
-    CONSTANTS c_verified_tran_variant TYPE abap_bool VALUE abap_false.
+    "! Per-kind write switches. Each stays abap_false until that kind's live qualification passed
+    "! (FEAT-105); the extension has its own switch (NOVA_OBJECT_WRITER_KINDS). Both must be on.
+    "! Reads are never switched: on ECC the service only reads.
     CONSTANTS c_verified_view_database TYPE abap_bool VALUE abap_false.
     CONSTANTS c_verified_view_projection TYPE abap_bool VALUE abap_false.
     CONSTANTS c_verified_view_maintenance TYPE abap_bool VALUE abap_false.
 
-    "! Package of the handler class as recorded in TADIR (filled by check_environment).
+    "! Package of the service classes as recorded in TADIR (filled by check_environment).
     DATA mv_service_package TYPE devclass READ-ONLY.
 
     "! Returns an empty string when the service may run here, else the refusal reason.
     METHODS check_environment RETURNING VALUE(rv_reason) TYPE string.
 
-    METHODS create_transaction
-      IMPORTING is_tran          TYPE ty_transaction
-      RETURNING VALUE(rs_result) TYPE ty_result.
+    METHODS read_view
+      IMPORTING iv_name          TYPE viewname
+      RETURNING VALUE(rs_result) TYPE ty_read_result.
 
     METHODS write_view
-      IMPORTING is_view          TYPE ty_view
-      RETURNING VALUE(rs_result) TYPE ty_result.
+      IMPORTING is_view          TYPE ty_write
+      RETURNING VALUE(rs_result) TYPE ty_write_result.
 
   PRIVATE SECTION.
     METHODS kind_verified
       IMPORTING iv_kind            TYPE string
       RETURNING VALUE(rv_verified) TYPE abap_bool.
-    "! Shared checks: kind switch, customer namespace, package, request, authorization.
     METHODS check_target
-      IMPORTING iv_object_type   TYPE trobjtype
-                iv_name          TYPE sobj_name
-                iv_kind          TYPE string
-                iv_package       TYPE devclass
-                iv_transport     TYPE trkorr
+      IMPORTING is_view          TYPE ty_write
                 iv_activity      TYPE activ_auth
       RETURNING VALUE(rv_reason) TYPE string.
     METHODS is_customer_name
       IMPORTING iv_name            TYPE csequence
       RETURNING VALUE(rv_customer) TYPE abap_bool.
     METHODS existing_package
-      IMPORTING iv_object_type    TYPE trobjtype
-                iv_name           TYPE sobj_name
+      IMPORTING iv_name           TYPE csequence
       RETURNING VALUE(rv_package) TYPE devclass.
     METHODS add_message
       IMPORTING iv_severity TYPE c
                 iv_text     TYPE string
-      CHANGING  cs_result   TYPE ty_result.
+      CHANGING  ct_messages TYPE ty_messages.
 ENDCLASS.
 
 
@@ -155,27 +139,25 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
 
   METHOD check_environment.
     " 1. Development/customizing client only (a client-role check, not proof of the system role:
-    "    installing the service only on the S/4 development system stays a Basis obligation).
+    "    installing the service only on development systems stays a Basis obligation).
     SELECT SINGLE cccategory FROM t000 INTO @DATA(lv_role) WHERE mandt = @sy-mandt.
     IF sy-subrc <> 0 OR lv_role IS INITIAL OR c_allowed_client_roles NS lv_role.
       rv_reason = |client { sy-mandt } is not a development client (role '{ lv_role }')|.
       RETURN.
     ENDIF.
-    " 2. The service code itself must sit in the local, never-transported package.
+    " 2. BOTH service classes (handler and this logic class) must sit in the local package.
     SELECT SINGLE devclass FROM tadir INTO @mv_service_package
       WHERE pgmid = 'R3TR' AND object = 'CLAS' AND obj_name = @c_handler_class.
-    IF sy-subrc <> 0 OR mv_service_package <> c_local_package.
-      rv_reason = |service class is not in the local package { c_local_package }|.
+    SELECT SINGLE devclass FROM tadir INTO @DATA(lv_logic_package)
+      WHERE pgmid = 'R3TR' AND object = 'CLAS' AND obj_name = @c_logic_class.
+    IF mv_service_package <> c_local_package OR lv_logic_package <> c_local_package.
+      rv_reason = |service classes are not both in the local package { c_local_package }|.
       RETURN.
     ENDIF.
   ENDMETHOD.
 
   METHOD kind_verified.
     rv_verified = SWITCH #( iv_kind
-      WHEN `TRAN_REPORT` THEN c_verified_tran_report
-      WHEN `TRAN_DIALOG` THEN c_verified_tran_dialog
-      WHEN `TRAN_PARAMETER` THEN c_verified_tran_parameter
-      WHEN `TRAN_VARIANT` THEN c_verified_tran_variant
       WHEN `VIEW_DATABASE` THEN c_verified_view_database
       WHEN `VIEW_PROJECTION` THEN c_verified_view_projection
       WHEN `VIEW_MAINTENANCE` THEN c_verified_view_maintenance
@@ -204,149 +186,163 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
 
   METHOD existing_package.
     SELECT SINGLE devclass FROM tadir INTO @rv_package
-      WHERE pgmid = 'R3TR' AND object = @iv_object_type AND obj_name = @iv_name.
+      WHERE pgmid = 'R3TR' AND object = 'VIEW' AND obj_name = @iv_name.
+  ENDMETHOD.
+
+  METHOD read_view.
+    rs_result-name = iv_name.
+    " Display authorization of the caller for the view (principal propagation).
+    AUTHORITY-CHECK OBJECT 'S_DEVELOP'
+      ID 'DEVCLASS' DUMMY
+      ID 'OBJTYPE' FIELD 'VIEW'
+      ID 'OBJNAME' FIELD iv_name
+      ID 'P_GROUP' DUMMY
+      ID 'ACTVT' FIELD '03'.
+    IF sy-subrc <> 0.
+      add_message( EXPORTING iv_severity = 'E' iv_text = `no S_DEVELOP display authorization for this view`
+                   CHANGING ct_messages = rs_result-messages ).
+      RETURN.
+    ENDIF.
+    rs_result-package = existing_package( iv_name ).
+
+    " VERIFY LIVE (SE37 DDIF_VIEW_GET): parameters, the GOTSTATE values and the DD27P/DD28V fields
+    " used below (ROLLNAMEVI replacement data element, RDONLY maintenance flag, CONSTANTS, AND_OR).
+    DATA ls_dd25v TYPE dd25v.
+    DATA lt_dd26v TYPE STANDARD TABLE OF dd26v WITH EMPTY KEY.
+    DATA lt_dd27p TYPE STANDARD TABLE OF dd27p WITH EMPTY KEY.
+    DATA lt_dd28j TYPE STANDARD TABLE OF dd28j WITH EMPTY KEY.
+    DATA lt_dd28v TYPE STANDARD TABLE OF dd28v WITH EMPTY KEY.
+    DATA lv_state TYPE ddgotstate.
+    CALL FUNCTION 'DDIF_VIEW_GET'
+      EXPORTING
+        name          = iv_name
+        state         = 'A'
+        langu         = sy-langu
+      IMPORTING
+        gotstate      = lv_state
+        dd25v_wa      = ls_dd25v
+      TABLES
+        dd26v_tab     = lt_dd26v
+        dd27p_tab     = lt_dd27p
+        dd28j_tab     = lt_dd28j
+        dd28v_tab     = lt_dd28v
+      EXCEPTIONS
+        illegal_input = 1
+        OTHERS        = 2.
+    IF sy-subrc <> 0 OR lv_state IS INITIAL.
+      rs_result-exists = abap_false.
+      RETURN.
+    ENDIF.
+    rs_result-exists = abap_true.
+    rs_result-activation_state = COND #( WHEN lv_state = 'A' THEN `active` ELSE `inactive` ).
+
+    DATA(ls_def) = VALUE ty_definition(
+      kind = SWITCH #( ls_dd25v-viewclass
+               WHEN 'D' THEN `VIEW_DATABASE`
+               WHEN 'P' THEN `VIEW_PROJECTION`
+               WHEN 'C' THEN `VIEW_MAINTENANCE` )
+      description = ls_dd25v-ddtext
+      maintenance_status = SWITCH #( ls_dd25v-viewgrant
+               WHEN 'R' THEN `read_only`
+               WHEN 'U' THEN `read_change_restricted`
+               ELSE `read_change` )
+      delivery_class = COND #( WHEN ls_dd25v-viewclass = 'C' THEN CONV string( ls_dd25v-customauth ) ) ).
+    IF ls_def-kind IS INITIAL.
+      " Help views and other classes are outside the contract.
+      add_message( EXPORTING iv_severity = 'E'
+                             iv_text = |view class { ls_dd25v-viewclass } is not supported|
+                   CHANGING ct_messages = rs_result-messages ).
+      CLEAR rs_result-exists.
+      RETURN.
+    ENDIF.
+    SORT lt_dd26v BY tabpos.
+    LOOP AT lt_dd26v INTO DATA(ls_dd26v).
+      APPEND ls_dd26v-tabname TO ls_def-base_tables.
+    ENDLOOP.
+    SORT lt_dd27p BY objpos.
+    LOOP AT lt_dd27p INTO DATA(ls_dd27p).
+      APPEND VALUE #( name = ls_dd27p-viewfield table = ls_dd27p-tabname field = ls_dd27p-fieldname
+                      key = xsdbool( ls_dd27p-keyflag = 'X' ) data_element = ls_dd27p-rollnamevi
+                      maintenance_flag = ls_dd27p-rdonly ) TO ls_def-fields.
+    ENDLOOP.
+    " VERIFY LIVE: maintenance views may hold their joins as foreign-key relations in DD26V
+    " (FORTABNAME/FORFIELD) instead of DD28J; map both on the release.
+    LOOP AT lt_dd28j INTO DATA(ls_dd28j).
+      APPEND VALUE #( left_table = ls_dd28j-ltab left_field = ls_dd28j-lfield
+                      right_table = ls_dd28j-rtab right_field = ls_dd28j-rfield ) TO ls_def-joins.
+    ENDLOOP.
+    LOOP AT lt_dd28v INTO DATA(ls_dd28v).
+      DATA(lv_value) = CONV string( ls_dd28v-constants ).
+      REPLACE ALL OCCURRENCES OF `'` IN lv_value WITH ``.
+      APPEND VALUE #( table = ls_dd28v-tabname field = ls_dd28v-fieldname operator = ls_dd28v-operator
+                      value = lv_value connector = COND #( WHEN ls_dd28v-and_or = 'OR' THEN `OR` ELSE `AND` ) )
+        TO ls_def-selections.
+    ENDLOOP.
+    rs_result-definition = ls_def.
   ENDMETHOD.
 
   METHOD check_target.
-    IF kind_verified( iv_kind ) = abap_false.
-      rv_reason = |kind { iv_kind } is switched off in this service (not yet qualified live)|.
+    IF kind_verified( is_view-kind ) = abap_false.
+      rv_reason = |kind { is_view-kind } is switched off in this service (not yet qualified live)|.
       RETURN.
     ENDIF.
-    IF is_customer_name( iv_name ) = abap_false.
-      rv_reason = |{ iv_object_type } { iv_name } is not in a customer namespace|.
+    IF is_customer_name( is_view-name ) = abap_false.
+      rv_reason = |VIEW { is_view-name } is not in a customer namespace|.
       RETURN.
+    ENDIF.
+    IF c_allow_sap_base_tables = abap_false.
+      LOOP AT is_view-base_tables INTO DATA(lv_table).
+        IF is_customer_name( lv_table ) = abap_false.
+          rv_reason = |basis table { lv_table } is not a customer table|.
+          RETURN.
+        ENDIF.
+      ENDLOOP.
     ENDIF.
     " Transportable customer package, never the service package.
-    IF iv_package IS INITIAL OR iv_package(1) = '$' OR iv_package = c_local_package
-        OR is_customer_name( iv_package ) = abap_false.
-      rv_reason = |package { iv_package } is not a transportable customer package|.
+    IF is_view-package IS INITIAL OR is_view-package(1) = '$' OR is_view-package = c_local_package
+        OR is_customer_name( is_view-package ) = abap_false.
+      rv_reason = |package { is_view-package } is not a transportable customer package|.
       RETURN.
     ENDIF.
     " VERIFY LIVE: TDEVC-PDEVCLASS holds the transport layer; empty = not transportable.
-    SELECT SINGLE pdevclass FROM tdevc INTO @DATA(lv_layer) WHERE devclass = @iv_package.
+    SELECT SINGLE pdevclass FROM tdevc INTO @DATA(lv_layer) WHERE devclass = @is_view-package.
     IF sy-subrc <> 0 OR lv_layer IS INITIAL.
-      rv_reason = |package { iv_package } does not exist or has no transport layer|.
+      rv_reason = |package { is_view-package } does not exist or has no transport layer|.
       RETURN.
     ENDIF.
-    " Modifiable workbench request (K), not a task and not released.
-    SELECT SINGLE trfunction, trstatus FROM e070 INTO @DATA(ls_request) WHERE trkorr = @iv_transport.
+    " Modifiable workbench request (K), owned by the caller or holding a modifiable task of the caller.
+    SELECT SINGLE trfunction, trstatus, as4user FROM e070 INTO @DATA(ls_request)
+      WHERE trkorr = @is_view-transport.
     IF sy-subrc <> 0 OR ls_request-trfunction <> 'K' OR ls_request-trstatus <> 'D'.
-      rv_reason = |{ iv_transport } is not a modifiable workbench request|.
+      rv_reason = |{ is_view-transport } is not a modifiable workbench request|.
       RETURN.
+    ENDIF.
+    IF ls_request-as4user <> sy-uname.
+      SELECT COUNT(*) FROM e070 WHERE strkorr = @is_view-transport AND as4user = @sy-uname AND trstatus = 'D'.
+      IF sy-dbcnt = 0.
+        rv_reason = |{ is_view-transport } has no modifiable task of user { sy-uname }|.
+        RETURN.
+      ENDIF.
     ENDIF.
     " SAP authorization backstop for the calling user (principal propagation).
     AUTHORITY-CHECK OBJECT 'S_DEVELOP'
-      ID 'DEVCLASS' FIELD iv_package
-      ID 'OBJTYPE' FIELD iv_object_type
-      ID 'OBJNAME' FIELD iv_name
+      ID 'DEVCLASS' FIELD is_view-package
+      ID 'OBJTYPE' FIELD 'VIEW'
+      ID 'OBJNAME' FIELD is_view-name
       ID 'P_GROUP' DUMMY
       ID 'ACTVT' FIELD iv_activity.
     IF sy-subrc <> 0.
-      rv_reason = |no S_DEVELOP authorization for { iv_object_type } { iv_name } in { iv_package }|.
+      rv_reason = |no S_DEVELOP authorization for VIEW { is_view-name } in { is_view-package }|.
       RETURN.
     ENDIF.
-  ENDMETHOD.
-
-  METHOD create_transaction.
-    rs_result = VALUE #( object_type = `TRAN` name = is_tran-name kind = is_tran-kind
-                         activation = `not_applicable` ).
-    DATA(lv_reason) = check_target( iv_object_type = 'TRAN' iv_name = CONV #( is_tran-name )
-                                    iv_kind = is_tran-kind iv_package = is_tran-package
-                                    iv_transport = is_tran-transport iv_activity = '01' ).
-    IF lv_reason IS INITIAL.
-      SELECT SINGLE tcode FROM tstc INTO @DATA(lv_exists) WHERE tcode = @is_tran-name.
-      IF sy-subrc = 0 OR existing_package( iv_object_type = 'TRAN' iv_name = CONV #( is_tran-name ) ) IS NOT INITIAL.
-        lv_reason = |transaction { is_tran-name } already exists; this service only creates|.
-      ENDIF.
-    ENDIF.
-    IF lv_reason IS NOT INITIAL.
-      rs_result-outcome = `refused`.
-      add_message( EXPORTING iv_severity = 'E' iv_text = lv_reason CHANGING cs_result = rs_result ).
-      RETURN.
-    ENDIF.
-
-    " VERIFY LIVE (SE37, FUGR STRAN_DT_API): every formal parameter name below, the transaction-type
-    " codes and the TABLES type of PARAM_VALUES. A kind stays switched off until this call worked
-    " for it on the target release.
-    DATA lv_type TYPE c LENGTH 1.
-    DATA lt_param_values TYPE STANDARD TABLE OF rsparam WITH EMPTY KEY.
-    CASE is_tran-kind.
-      WHEN `TRAN_REPORT`.
-        lv_type = 'R'.
-      WHEN `TRAN_DIALOG`.
-        lv_type = 'D'.
-      WHEN `TRAN_PARAMETER`.
-        lv_type = 'P'.
-        LOOP AT is_tran-parameters INTO DATA(ls_param).
-          " VERIFY LIVE: field names of the PARAM_VALUES line type.
-          APPEND VALUE #( selname = ls_param-field low = ls_param-value ) TO lt_param_values.
-        ENDLOOP.
-      WHEN `TRAN_VARIANT`.
-        lv_type = 'V'.
-      WHEN OTHERS.
-        rs_result-outcome = `refused`.
-        add_message( EXPORTING iv_severity = 'E' iv_text = `unknown transaction kind` CHANGING cs_result = rs_result ).
-        RETURN.
-    ENDCASE.
-
-    DATA(lv_variant) = COND string( WHEN is_tran-kind = `TRAN_VARIANT` THEN is_tran-transaction_variant
-                                    ELSE CONV string( is_tran-report_variant ) ).
-    CALL FUNCTION 'RPY_TRANSACTION_INSERT'
-      EXPORTING
-        transaction             = is_tran-name
-        program                 = is_tran-program
-        dynpro                  = is_tran-screen
-        language                = sy-langu
-        development_class       = is_tran-package
-        transport_number        = is_tran-transport
-        transaction_type        = lv_type
-        shorttext               = is_tran-description
-        called_transaction      = is_tran-parent_transaction
-        called_transaction_skip = is_tran-skip_first_screen
-        variant                 = lv_variant
-        html_enabled            = is_tran-gui_support-html
-        java_enabled            = is_tran-gui_support-java
-        wingui_enabled          = is_tran-gui_support-windows
-      TABLES
-        param_values            = lt_param_values
-      EXCEPTIONS
-        cancelled               = 1
-        already_exist           = 2
-        permission_error        = 3
-        name_not_allowed        = 4
-        name_conflict           = 5
-        illegal_type            = 6
-        object_inconsistent     = 7
-        db_access_error         = 8
-        OTHERS                  = 9.
-    IF sy-subrc <> 0.
-      rs_result-outcome = `failed`.
-      add_message( EXPORTING iv_severity = 'E'
-                             iv_text = |RPY_TRANSACTION_INSERT failed (sy-subrc { sy-subrc })|
-                   CHANGING cs_result = rs_result ).
-      RETURN.
-    ENDIF.
-    " Read back: the object must now exist in the requested package.
-    IF existing_package( iv_object_type = 'TRAN' iv_name = CONV #( is_tran-name ) ) <> is_tran-package.
-      rs_result-outcome = `failed`.
-      add_message( EXPORTING iv_severity = 'E'
-                             iv_text = `transaction not found in TADIR with the requested package after insert`
-                   CHANGING cs_result = rs_result ).
-      RETURN.
-    ENDIF.
-    rs_result-outcome = `created`.
-    rs_result-package = is_tran-package.
-    rs_result-transport = is_tran-transport.
   ENDMETHOD.
 
   METHOD write_view.
     rs_result = VALUE #( object_type = `VIEW` name = is_view-name kind = is_view-kind ).
     DATA(lv_activity) = COND activ_auth( WHEN is_view-operation = `create` THEN '01' ELSE '02' ).
-    DATA(lv_reason) = check_target( iv_object_type = 'VIEW' iv_name = CONV #( is_view-name )
-                                    iv_kind = is_view-kind iv_package = is_view-package
-                                    iv_transport = is_view-transport iv_activity = lv_activity ).
+    DATA(lv_reason) = check_target( is_view = is_view iv_activity = lv_activity ).
     IF lv_reason IS INITIAL.
-      DATA(lv_existing) = existing_package( iv_object_type = 'VIEW' iv_name = CONV #( is_view-name ) ).
+      DATA(lv_existing) = existing_package( is_view-name ).
       IF is_view-operation = `create` AND lv_existing IS NOT INITIAL.
         lv_reason = |view { is_view-name } already exists in { lv_existing }|.
       ELSEIF is_view-operation = `update` AND lv_existing <> is_view-package.
@@ -357,7 +353,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
     ENDIF.
     IF lv_reason IS NOT INITIAL.
       rs_result-outcome = `refused`.
-      add_message( EXPORTING iv_severity = 'E' iv_text = lv_reason CHANGING cs_result = rs_result ).
+      add_message( EXPORTING iv_severity = 'E' iv_text = lv_reason CHANGING ct_messages = rs_result-messages ).
       RETURN.
     ENDIF.
 
@@ -376,19 +372,19 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       WHEN `VIEW_DATABASE` THEN 'D'
       WHEN `VIEW_PROJECTION` THEN 'P'
       WHEN `VIEW_MAINTENANCE` THEN 'C' ).
+    " Default read-only: only an explicit request opens a view for changes.
     ls_dd25v-viewgrant = SWITCH #( is_view-maintenance_status
-      WHEN `read_only` THEN 'R'
       WHEN `read_change` THEN ' '
       WHEN `read_change_restricted` THEN 'U'
-      ELSE ' ' ).
+      ELSE 'R' ).
     ls_dd25v-customauth = is_view-delivery_class.
     LOOP AT is_view-base_tables INTO DATA(lv_table).
       APPEND VALUE #( viewname = is_view-name tabname = lv_table tabpos = sy-tabix ) TO lt_dd26v.
     ENDLOOP.
     LOOP AT is_view-fields INTO DATA(ls_field).
       APPEND VALUE #( viewname = is_view-name objpos = sy-tabix viewfield = ls_field-name
-                      tabname = ls_field-table fieldname = ls_field-field keyflag = ls_field-key )
-        TO lt_dd27p.
+                      tabname = ls_field-table fieldname = ls_field-field keyflag = ls_field-key
+                      rollnamevi = ls_field-data_element rdonly = ls_field-maintenance_flag ) TO lt_dd27p.
     ENDLOOP.
     LOOP AT is_view-joins INTO DATA(ls_join).
       APPEND VALUE #( viewname = is_view-name position = sy-tabix
@@ -402,7 +398,8 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
                       constants = |'{ ls_sel-value }'| and_or = ls_sel-connector ) TO lt_dd28v.
     ENDLOOP.
 
-    " Record the object on the request first (classic API RS_CORR_INSERT). VERIFY LIVE: parameters.
+    " Record the object on the request first (classic API RS_CORR_INSERT). VERIFY LIVE: parameters
+    " and whether OBJECT_CLASS 'DICT' needs the object type passed explicitly.
     CALL FUNCTION 'RS_CORR_INSERT'
       EXPORTING
         object              = CONV char40( is_view-name )
@@ -421,7 +418,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       rs_result-outcome = `failed`.
       add_message( EXPORTING iv_severity = 'E'
                              iv_text = |RS_CORR_INSERT failed (sy-subrc { sy-subrc })|
-                   CHANGING cs_result = rs_result ).
+                   CHANGING ct_messages = rs_result-messages ).
       RETURN.
     ENDIF.
 
@@ -445,7 +442,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       rs_result-outcome = `failed`.
       add_message( EXPORTING iv_severity = 'E'
                              iv_text = |DDIF_VIEW_PUT failed (sy-subrc { sy-subrc })|
-                   CHANGING cs_result = rs_result ).
+                   CHANGING ct_messages = rs_result-messages ).
       RETURN.
     ENDIF.
     rs_result-outcome = COND #( WHEN is_view-operation = `create` THEN `created` ELSE `updated` ).
@@ -455,7 +452,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       rs_result-maintenance_dialog = `not_generated`.
       add_message( EXPORTING iv_severity = 'W'
                              iv_text = `the SE54 maintenance dialog is not generated by this service`
-                   CHANGING cs_result = rs_result ).
+                   CHANGING ct_messages = rs_result-messages ).
     ENDIF.
 
     " Activation. DDIF_VIEW_ACTIVATE is NOT in SAP's classic-API list (internal); VERIFY LIVE its
@@ -470,21 +467,19 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
         not_found   = 1
         put_failure = 2
         OTHERS      = 3.
-    rs_result-activation = COND #( WHEN sy-subrc = 0 AND lv_rc = 0 THEN `active`
-                                   WHEN sy-subrc = 0 AND lv_rc = 4 THEN `active`
-                                   ELSE `failed` ).
+    rs_result-activation = COND #( WHEN sy-subrc = 0 AND lv_rc <= 4 THEN `active` ELSE `failed` ).
     IF rs_result-activation = `failed`.
       add_message( EXPORTING iv_severity = 'E'
                              iv_text = |view saved inactive: activation failed (sy-subrc { sy-subrc }, rc { lv_rc })|
-                   CHANGING cs_result = rs_result ).
+                   CHANGING ct_messages = rs_result-messages ).
     ELSEIF lv_rc = 4.
       add_message( EXPORTING iv_severity = 'W' iv_text = `activated with warnings`
-                   CHANGING cs_result = rs_result ).
+                   CHANGING ct_messages = rs_result-messages ).
     ENDIF.
   ENDMETHOD.
 
   METHOD add_message.
-    APPEND VALUE #( severity = iv_severity text = iv_text ) TO cs_result-messages.
+    APPEND VALUE #( severity = iv_severity text = iv_text ) TO ct_messages.
   ENDMETHOD.
 
 ENDCLASS.

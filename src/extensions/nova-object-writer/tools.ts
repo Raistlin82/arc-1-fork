@@ -1,18 +1,20 @@
-// nova-object-writer extension — the Custom_* tools (ADR-0014).
+// nova-object-writer extension — the Custom_* tools for classic DDIC views (ADR-0014).
 //
-// - Custom_NovaTransactionCreate: creates a customer transaction (report, dialog, parameter or
-//   variant kind) through the Nova ABAP service, which calls SAP's classic API RPY_TRANSACTION_INSERT.
-// - Custom_NovaViewWrite: creates or replaces a customer DDIC view definition (database, projection or
-//   maintenance view) through the service, which calls the classic API DDIF_VIEW_PUT and activates it.
-//   The SE54 maintenance dialog (function group + screens) is never generated.
+// - Custom_NovaViewRead: reads one view's full definition through the Nova service (DDIF_VIEW_GET)
+//   in the canonical format, with its fingerprint. Works on ECC (source) and S/4HANA (target).
+// - Custom_NovaViewMerge: three-way merge of three definitions (base / current / incoming). No SAP call.
+// - Custom_NovaViewWrite: creates a customer view, or updates selected sections of an existing one
+//   whose definition still has the expected fingerprint, and activates it. The SE54 maintenance
+//   dialog is never generated.
 //
-// ADT offers no write resource for either type on the releases Nova targets (ADR-0014). Every call
-// passes, in this order and before anything is sent to SAP: the kind switch, the customer-namespace
-// check, the transport and package rules of the server ceiling (ctx.gates), the check that the Nova
-// service package is NOT writable through core, the existing-object check against the object's REAL
-// package, and the local-package check of the service class. The POST itself is gated by core
-// (SAP_ALLOW_PLUGIN_RAW_WRITES + SAP_ALLOW_WRITES + write scope); the dispatcher audits the call.
+// ADT offers no write resource for classic views (ADR-0014). Before a write reaches SAP it passes,
+// in this order: kind switch, customer namespace (view, package, base tables unless configured),
+// transport and package rules of the server ceiling (ctx.gates), the check that the Nova service
+// package is NOT writable through core, the existing-object check against the REAL package, and the
+// local-package check of both service classes. The POST itself is gated by core
+// (SAP_ALLOW_PLUGIN_RAW_WRITES + SAP_ALLOW_WRITES + write scope); the dispatcher audits every call.
 
+import { z } from 'zod';
 import {
   AdtApiError,
   AdtSafetyError,
@@ -22,25 +24,28 @@ import {
   type PluginToolDefinition,
   type ToolContext,
 } from '../../public/index.js';
-import type { NovaObjectWriterConfig, ObjectKind } from './config.js';
+import type { NovaObjectWriterConfig } from './config.js';
 import {
+  applyChanges,
   isCustomerName,
-  normalizeTransaction,
   normalizeView,
   parseServiceResponse,
-  type TransactionInput,
-  transactionInput,
-  type ViewInput,
-  viewInput,
+  type ReadResponse,
+  readResponseSchema,
+  type ViewDefinition,
+  type ViewWriteInput,
+  viewDefinition,
+  viewFingerprint,
+  viewName,
+  viewWriteInput,
   type WriteResponse,
+  writeResponseSchema,
 } from './contract.js';
+import { mergeViews } from './merge.js';
 
-type ObjectType = 'TRAN' | 'VIEW';
-
-/** ADT metadata URL used to read an object's REAL package (VIT generic workbench, read only). */
-export function metadataUrl(type: ObjectType, name: string): string {
-  const vitType = type === 'TRAN' ? 'trant' : 'viewdv';
-  return `/sap/bc/adt/vit/wb/object_type/${vitType}/object_name/${encodeURIComponent(name)}`;
+/** ADT metadata URL used to read a view's REAL package (VIT generic workbench, read only). */
+export function metadataUrl(name: string): string {
+  return `/sap/bc/adt/vit/wb/object_type/viewdv/object_name/${encodeURIComponent(name)}`;
 }
 
 function requestHeaders(ctx: ToolContext): Record<string, string> {
@@ -54,43 +59,42 @@ function refuse(message: string): never {
   throw new AdtSafetyError(`nova-object-writer: ${message}`);
 }
 
-function jsonResult(payload: unknown) {
-  return { content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }] };
+function jsonResult(payload: unknown, isError = false) {
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }],
+    ...(isError ? { isError } : {}),
+  };
 }
 
-/** Fail-closed: the service's handler class must live in the configured local package. */
+/** Fail-closed: both service classes must live in the configured local package. */
 export async function verifyLocalServicePackage(ctx: ToolContext, config: NovaObjectWriterConfig): Promise<void> {
-  const url = `/sap/bc/adt/oo/classes/${encodeURIComponent(config.handlerClass.toLowerCase())}`;
-  let found = '';
-  try {
-    found = (await ctx.client.resolveObjectPackage(url)).toUpperCase();
-  } catch (error) {
-    refuse(
-      `cannot verify the package of service class ${config.handlerClass} ` +
-        `(${error instanceof Error ? error.message : String(error)}); call refused.`,
-    );
-  }
-  if (found !== config.localPackage) {
-    refuse(
-      `service class ${config.handlerClass} is in package '${found || '(unknown)'}', not in the local package ` +
-        `${config.localPackage}; call refused (ADR-0014).`,
-    );
+  for (const cls of [config.handlerClass, config.logicClass]) {
+    const url = `/sap/bc/adt/oo/classes/${encodeURIComponent(cls.toLowerCase())}`;
+    let found = '';
+    try {
+      found = (await ctx.client.resolveObjectPackage(url)).toUpperCase();
+    } catch (error) {
+      refuse(
+        `cannot verify the package of service class ${cls} (${error instanceof Error ? error.message : String(error)}); ` +
+          'call refused.',
+      );
+    }
+    if (found !== config.localPackage) {
+      refuse(
+        `service class ${cls} is in package '${found || '(unknown)'}', not in the local package ` +
+          `${config.localPackage}; call refused (ADR-0014).`,
+      );
+    }
   }
 }
 
 /**
  * The Nova service package must NOT be writable through core: otherwise SAP_ALLOW_WRITES would let a
- * model rewrite the service that writes the objects. The extension asks the server ceiling and refuses
- * when it would allow writes there.
+ * model rewrite the service that writes the objects. Only an explicit "not allowed" passes; an
+ * undecidable answer (hierarchy lookup failed) refuses.
  */
 async function assertServicePackageNotWritable(gates: PluginGates, config: NovaObjectWriterConfig): Promise<void> {
-  let writable = true;
-  try {
-    await gates.checkObjectPackage(config.localPackage);
-  } catch {
-    writable = false;
-  }
-  if (writable) {
+  if (await gates.isObjectPackageAllowed(config.localPackage)) {
     refuse(
       `SAP_ALLOWED_PACKAGES allows writes into the Nova service package ${config.localPackage}; remove it ` +
         '(ADR-0014: the service package stays outside the write allowlist).',
@@ -99,172 +103,237 @@ async function assertServicePackageNotWritable(gates: PluginGates, config: NovaO
 }
 
 /**
- * Read the object's REAL package. Returns `undefined` when the object does not exist (HTTP 404);
- * any other failure refuses (fail-closed).
+ * Read the view's REAL package through ADT. `undefined` when the object does not exist (HTTP 404);
+ * any other failure refuses (fail-closed). The service re-checks existence in TADIR.
  */
-async function readExistingPackage(ctx: ToolContext, type: ObjectType, name: string): Promise<string | undefined> {
+async function readExistingPackage(ctx: ToolContext, name: string): Promise<string | undefined> {
   try {
-    const pkg = (await ctx.client.resolveObjectPackage(metadataUrl(type, name))).toUpperCase();
-    if (!pkg) refuse(`${type} ${name} exists but its package could not be read; call refused.`);
+    const pkg = (await ctx.client.resolveObjectPackage(metadataUrl(name))).toUpperCase();
+    if (!pkg) refuse(`VIEW ${name} exists but its package could not be read; call refused.`);
     return pkg;
   } catch (error) {
     if (error instanceof AdtApiError && error.statusCode === 404) return undefined;
     if (error instanceof AdtSafetyError) throw error;
     return refuse(
-      `cannot check whether ${type} ${name} exists (${error instanceof Error ? error.message : String(error)}); ` +
-        'call refused.',
+      `cannot check whether VIEW ${name} exists (${error instanceof Error ? error.message : String(error)}); call refused.`,
     );
   }
 }
 
-interface WriteRequest {
-  type: ObjectType;
-  kind: ObjectKind;
-  name: string;
-  package: string;
-  transport: string;
-  /** create: the object must not exist. update: it must exist in `package`. */
-  operation: 'create' | 'update';
+/** A 4xx answer carrying the service's refusal envelope becomes a readable error. */
+async function callService<T>(send: () => Promise<{ body: string }>, schema: z.ZodType<T>): Promise<T> {
+  let body: string;
+  try {
+    body = (await send()).body;
+  } catch (error) {
+    if (error instanceof AdtApiError && error.statusCode >= 400 && error.statusCode < 500 && error.responseBody) {
+      try {
+        parseServiceResponse(error.responseBody, schema);
+      } catch (parsed) {
+        if (parsed instanceof Error && parsed.message.includes('the service refused')) throw parsed;
+      }
+    }
+    throw error;
+  }
+  return parseServiceResponse(body, schema);
 }
 
-/** Every check that must pass before the service is called. */
-async function preflight(ctx: ToolContext, config: NovaObjectWriterConfig, req: WriteRequest): Promise<void> {
-  if (!config.enabledKinds.includes(req.kind)) {
+function assertServicePackage(reported: string, config: NovaObjectWriterConfig): void {
+  if (reported.toUpperCase() !== config.localPackage) {
     refuse(
-      `${req.kind} writes are switched off. The operator enables a kind in NOVA_OBJECT_WRITER_KINDS only after ` +
-        'its live qualification passed (FEAT-105).',
+      `the answer comes from a service in package '${reported}', not in ${config.localPackage}; result refused (ADR-0014).`,
     );
   }
-  if (!isCustomerName(req.name, config.namespaces)) {
-    refuse(`${req.type} ${req.name} is not in the customer namespace (Z, Y or a configured /NAMESPACE/); refused.`);
+}
+
+async function readView(
+  ctx: ToolContext,
+  config: NovaObjectWriterConfig,
+  name: string,
+): Promise<ReadResponse['result']> {
+  await verifyLocalServicePackage(ctx, config);
+  const parsed = await callService(
+    () => ctx.http.get(`${config.servicePath}/view?name=${encodeURIComponent(name)}`, requestHeaders(ctx)),
+    readResponseSchema,
+  );
+  assertServicePackage(parsed.servicePackage, config);
+  if (parsed.result.name.toUpperCase() !== name) {
+    throw new Error(`nova-object-writer: the read answer is for view ${parsed.result.name}, not ${name}.`);
   }
-  if (req.package.startsWith('$')) {
-    refuse(`package ${req.package} is local: a transport request is mandatory, so the package must be transportable.`);
+  return parsed.result;
+}
+
+function checkTables(def: ViewDefinition, config: NovaObjectWriterConfig): void {
+  if (config.baseTables === 'any') return;
+  const foreign = def.baseTables.filter((t) => !isCustomerName(t, config.namespaces));
+  if (foreign.length > 0) {
+    refuse(
+      `basis tables ${foreign.join(', ')} are not customer tables; NOVA_OBJECT_WRITER_BASE_TABLES=customer refuses ` +
+        'views over SAP tables (ADR-0014).',
+    );
   }
-  if (!isCustomerName(req.package, config.namespaces)) {
-    refuse(`package ${req.package} is not a customer package; refused.`);
+}
+
+/** Every check that must pass before a write is sent. */
+async function preflight(
+  ctx: ToolContext,
+  config: NovaObjectWriterConfig,
+  w: ViewWriteInput,
+  kind: ViewDefinition['kind'] | undefined,
+): Promise<void> {
+  if (kind && !config.enabledKinds.includes(kind)) {
+    refuse(
+      `${kind} writes are switched off. The operator enables a kind in NOVA_OBJECT_WRITER_KINDS only after its live ` +
+        'qualification passed (FEAT-105).',
+    );
   }
+  if (config.enabledKinds.length === 0) refuse('every view kind is switched off (NOVA_OBJECT_WRITER_KINDS is empty).');
+  if (!isCustomerName(w.name, config.namespaces)) {
+    refuse(`VIEW ${w.name} is not in the customer namespace (Z, Y or a configured /NAMESPACE/); refused.`);
+  }
+  if (w.package.startsWith('$')) refuse(`package ${w.package} is local: the package must be transportable.`);
+  if (!isCustomerName(w.package, config.namespaces)) refuse(`package ${w.package} is not a customer package; refused.`);
   const gates = ctx.gates;
   if (!gates) refuse('this ARC-1 host offers no package/transport gates (ctx.gates); write refused.');
-  gates.checkTransportRequest(req.transport);
+  gates.checkTransportRequest(w.transport);
   await assertServicePackageNotWritable(gates, config);
-  await gates.checkObjectPackage(req.package);
+  await gates.checkObjectPackage(w.package);
 
-  const existing = await readExistingPackage(ctx, req.type, req.name);
-  if (req.operation === 'create' && existing !== undefined) {
-    refuse(`${req.type} ${req.name} already exists in package ${existing}; this tool only creates it.`);
+  const existing = await readExistingPackage(ctx, w.name);
+  if (w.operation === 'create' && existing !== undefined) {
+    refuse(`VIEW ${w.name} already exists in package ${existing}; use operation 'update'.`);
   }
-  if (req.operation === 'update') {
-    if (existing === undefined) refuse(`${req.type} ${req.name} does not exist; use operation 'create'.`);
-    if (existing !== req.package) {
-      refuse(`${req.type} ${req.name} is in package ${existing}, not ${req.package}; refused.`);
-    }
+  if (w.operation === 'update') {
+    if (existing === undefined) refuse(`VIEW ${w.name} does not exist; use operation 'create'.`);
+    if (existing !== w.package) refuse(`VIEW ${w.name} is in package ${existing}, not ${w.package}; refused.`);
   }
   await verifyLocalServicePackage(ctx, config);
 }
 
-/** Validate the answer against the request: same object, same package and transport when written. */
-function checkAnswer(parsed: WriteResponse, config: NovaObjectWriterConfig, req: WriteRequest): void {
-  if (parsed.servicePackage.toUpperCase() !== config.localPackage) {
-    refuse(
-      `the answer comes from a service in package '${parsed.servicePackage}', not in ${config.localPackage}; ` +
-        'result refused (ADR-0014).',
-    );
-  }
+function checkAnswer(parsed: WriteResponse, config: NovaObjectWriterConfig, w: ViewWriteInput, kind: string): void {
+  assertServicePackage(parsed.servicePackage, config);
   const r = parsed.result;
-  if (r.objectType !== req.type || r.name.toUpperCase() !== req.name || r.kind !== req.kind) {
-    throw new Error(
-      `nova-object-writer: the answer is for ${r.objectType} ${r.name} (${r.kind}), not for ${req.type} ` +
-        `${req.name} (${req.kind}); check the service.`,
-    );
+  if (r.name.toUpperCase() !== w.name || r.kind !== kind) {
+    throw new Error(`nova-object-writer: the answer is for VIEW ${r.name} (${r.kind}), not ${w.name} (${kind}).`);
   }
   if (r.outcome === 'created' || r.outcome === 'updated') {
-    if ((r.package ?? '').toUpperCase() !== req.package || (r.transport ?? '').toUpperCase() !== req.transport) {
+    if ((r.package ?? '').toUpperCase() !== w.package || (r.transport ?? '').toUpperCase() !== w.transport) {
       throw new Error(
         `nova-object-writer: the service reports package '${r.package ?? ''}' and transport '${r.transport ?? ''}', ` +
-          `not ${req.package} / ${req.transport}; check the object in SAP before any further call.`,
+          `not ${w.package} / ${w.transport}; check the object in SAP before any further call.`,
       );
     }
   }
 }
 
-async function send(
-  ctx: ToolContext,
-  config: NovaObjectWriterConfig,
-  req: WriteRequest,
-  path: 'transaction' | 'view',
-  body: unknown,
-) {
-  await preflight(ctx, config, req);
-  const res = await ctx.http.post(
-    `${config.servicePath}/${path}`,
-    JSON.stringify(body),
-    'application/json',
-    requestHeaders(ctx),
-  );
-  const parsed = parseServiceResponse(res.body);
-  checkAnswer(parsed, config, req);
-  ctx.logger.info('nova-object-writer write', {
-    type: req.type,
-    kind: req.kind,
-    name: req.name,
-    package: req.package,
-    transport: req.transport,
-    operation: req.operation,
-    outcome: parsed.result.outcome,
-  });
-  return jsonResult({ operation: req.operation, ...parsed.result });
-}
+const up = (s: string) => s.trim().toUpperCase();
 
 export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): PluginToolDefinition[] {
   const enabled = config.enabledKinds.length > 0 ? config.enabledKinds.join(', ') : 'none (all switched off)';
 
-  const transaction = defineTool({
-    name: 'Custom_NovaTransactionCreate',
+  const read = defineTool({
+    name: 'Custom_NovaViewRead',
     description:
-      'Create a customer transaction code (SE93) in the SAP development system with a transport request: ' +
-      'report, dialog, parameter (e.g. SM30 with VIEWNAME) or variant transaction. Create only; the object must ' +
-      `not exist. Enabled kinds: ${enabled}.`,
-    schema: transactionInput,
-    policy: { scope: 'write', opType: OperationType.Create },
+      'Read the full definition of one classic DDIC view (database, projection or maintenance view) from the ' +
+      'connected SAP system (ECC or S/4HANA) in the canonical Nova format, with its fingerprint for ' +
+      'Custom_NovaViewMerge and Custom_NovaViewWrite.',
+    schema: z.object({ name: viewName.describe('DDIC view name.') }).strict(),
+    policy: { scope: 'read', opType: OperationType.Read },
     availableOn: 'onprem',
     async handler(args, ctx) {
-      const t: TransactionInput = normalizeTransaction(args as TransactionInput);
-      const req: WriteRequest = {
-        type: 'TRAN',
-        kind: t.kind,
-        name: t.name,
-        package: t.package,
-        transport: t.transport,
-        operation: 'create',
-      };
-      // Fixed body: only the validated fields (contract v1); the service refuses any other key.
-      return send(ctx, config, req, 'transaction', { ...t });
+      const name = up((args as { name: string }).name);
+      const r = await readView(ctx, config, name);
+      if (!r.exists || !r.definition)
+        return jsonResult({ operation: 'read', name, exists: false, messages: r.messages });
+      const definition = normalizeView(r.definition);
+      return jsonResult({
+        operation: 'read',
+        name,
+        exists: true,
+        package: r.package,
+        activationState: r.activationState,
+        fingerprint: viewFingerprint(definition),
+        definition,
+        messages: r.messages,
+      });
     },
   });
 
-  const view = defineTool({
+  const merge = defineTool({
+    name: 'Custom_NovaViewMerge',
+    description:
+      'Three-way merge of DDIC view definitions in the canonical Nova format (no SAP call): base = the version both ' +
+      'sides started from (ECC at copy time), current = the S/4HANA definition now, incoming = the new ECC ' +
+      'definition. Returns the merged definition, its fingerprint and every conflict (conflicting entries keep current).',
+    schema: z.object({ base: viewDefinition, current: viewDefinition, incoming: viewDefinition }).strict(),
+    policy: { scope: 'read', opType: OperationType.Read },
+    async handler(args) {
+      const a = args as { base: ViewDefinition; current: ViewDefinition; incoming: ViewDefinition };
+      const result = mergeViews(a.base, a.current, a.incoming);
+      return jsonResult({ operation: 'merge', ...result, fingerprint: viewFingerprint(result.merged) });
+    },
+  });
+
+  const write = defineTool({
     name: 'Custom_NovaViewWrite',
     description:
-      'Create or replace a customer DDIC view definition (database, projection or maintenance view) in the SAP ' +
-      'development system with a transport request, and activate it. The SE54 maintenance dialog is never ' +
-      `generated. Enabled kinds: ${enabled}.`,
-    schema: viewInput,
-    policy: { scope: 'write', opType: OperationType.Create },
+      'Create a customer DDIC view, or update selected sections of an existing one (with the fingerprint of ' +
+      'Custom_NovaViewRead), in the SAP development system on a transport request, and activate it. The SE54 ' +
+      `maintenance dialog is never generated. Enabled kinds: ${enabled}.`,
+    schema: viewWriteInput,
+    policy: { scope: 'write', opType: OperationType.Update },
     availableOn: 'onprem',
     async handler(args, ctx) {
-      const v: ViewInput = normalizeView(args as ViewInput);
-      const req: WriteRequest = {
-        type: 'VIEW',
-        kind: v.kind,
-        name: v.name,
-        package: v.package,
-        transport: v.transport,
-        operation: v.operation,
-      };
-      return send(ctx, config, req, 'view', { ...v });
+      const raw = args as ViewWriteInput;
+      const w: ViewWriteInput = { ...raw, name: up(raw.name), package: up(raw.package), transport: up(raw.transport) };
+      let definition: ViewDefinition;
+      if (w.operation === 'create') {
+        definition = normalizeView(w.definition);
+        checkTables(definition, config);
+        await preflight(ctx, config, w, definition.kind);
+      } else {
+        await preflight(ctx, config, w, undefined);
+        const current = await readView(ctx, config, w.name);
+        if (!current.exists || !current.definition) refuse(`VIEW ${w.name} could not be read for the update.`);
+        if ((current.package ?? '').toUpperCase() !== w.package) {
+          refuse(
+            `the service reports VIEW ${w.name} in package '${current.package ?? ''}', not ${w.package}; refused.`,
+          );
+        }
+        const currentDef = normalizeView(current.definition);
+        if (viewFingerprint(currentDef) !== w.expectedFingerprint) {
+          refuse(`VIEW ${w.name} changed since it was read (fingerprint mismatch); read it again and redo the merge.`);
+        }
+        definition = normalizeView(applyChanges(currentDef, w.changes));
+        if (!config.enabledKinds.includes(definition.kind)) {
+          refuse(`${definition.kind} writes are switched off (NOVA_OBJECT_WRITER_KINDS).`);
+        }
+        checkTables(definition, config);
+      }
+      // Fixed body: the validated, canonical definition (contract v1); the service refuses other keys.
+      const body = { operation: w.operation, name: w.name, package: w.package, transport: w.transport, ...definition };
+      const parsed = await callService(
+        () =>
+          ctx.http.post(`${config.servicePath}/view`, JSON.stringify(body), 'application/json', requestHeaders(ctx)),
+        writeResponseSchema,
+      );
+      checkAnswer(parsed, config, w, definition.kind);
+      ctx.logger.info('nova-object-writer view write', {
+        name: w.name,
+        kind: definition.kind,
+        package: w.package,
+        transport: w.transport,
+        operation: w.operation,
+        outcome: parsed.result.outcome,
+        activation: parsed.result.activation,
+      });
+      const ok = parsed.result.outcome === 'created' || parsed.result.outcome === 'updated';
+      return jsonResult(
+        { operation: w.operation, ...parsed.result, ...(ok ? { fingerprint: viewFingerprint(definition) } : {}) },
+        !ok || parsed.result.activation === 'failed',
+      );
     },
   });
 
-  return [transaction, view];
+  return [read, merge, write];
 }

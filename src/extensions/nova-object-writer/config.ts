@@ -5,19 +5,12 @@
 // It is inert until an operator lists its built module in ARC1_PLUGINS.
 
 /**
+ * DDIC view kinds the extension can write (transactions are copied by transport of copies, ADR-0014).
  * Object kinds the extension can write. Every kind is OFF until the operator lists it in
  * NOVA_OBJECT_WRITER_KINDS after the live qualification of that kind passed (FEAT-105). The ABAP
  * service has its own per-kind switch (`c_verified_*`), so both sides must be turned on.
  */
-export const OBJECT_KINDS = [
-  'TRAN_REPORT',
-  'TRAN_DIALOG',
-  'TRAN_PARAMETER',
-  'TRAN_VARIANT',
-  'VIEW_DATABASE',
-  'VIEW_PROJECTION',
-  'VIEW_MAINTENANCE',
-] as const;
+export const OBJECT_KINDS = ['VIEW_DATABASE', 'VIEW_PROJECTION', 'VIEW_MAINTENANCE'] as const;
 export type ObjectKind = (typeof OBJECT_KINDS)[number];
 
 export interface NovaObjectWriterConfig {
@@ -27,18 +20,25 @@ export interface NovaObjectWriterConfig {
   readonly localPackage: string;
   /** Handler class of the service; its package is verified before every call. */
   readonly handlerClass: string;
+  /** Logic class of the service (holds the checks and switches); its package is verified too. */
+  readonly logicClass: string;
   /** Kinds the operator turned on after live qualification. Empty (default) = every write refused. */
   readonly enabledKinds: readonly ObjectKind[];
   /** Customer namespaces (`/NAME/`) allowed besides Z and Y. Object names outside them are refused. */
   readonly namespaces: readonly string[];
+  /** Basis tables a written view may use: `customer` (default: Z, Y, configured namespaces) or `any`
+   *  (SAP tables too; a view can expose a table outside its authorization group, see ADR-0014). */
+  readonly baseTables: 'customer' | 'any';
 }
 
 export const DEFAULT_CONFIG: NovaObjectWriterConfig = {
   servicePath: '/sap/bc/znova_obj_writer',
   localPackage: '$ZNOVA',
   handlerClass: 'ZCL_NOVA_OBJECT_WRITER_HTTP',
+  logicClass: 'ZCL_NOVA_OBJECT_WRITER',
   enabledKinds: [],
   namespaces: [],
+  baseTables: 'customer',
 };
 
 // ICF path segments: letters, digits, underscore. No dots (no traversal), no query, no encoding.
@@ -89,6 +89,19 @@ export function readConfig(env: Record<string, string | undefined>): NovaObjectW
         `got '${handlerClass}'.`,
     );
   }
+  const logicClass = (pick(env, 'NOVA_OBJECT_WRITER_LOGIC_CLASS') ?? DEFAULT_CONFIG.logicClass).toUpperCase();
+  if (!CUSTOMER_CLASS.test(logicClass) || logicClass === handlerClass) {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_LOGIC_CLASS must be a customer class other than the handler; ` +
+        `got '${logicClass}'.`,
+    );
+  }
+  const rawBaseTables = (pick(env, 'NOVA_OBJECT_WRITER_BASE_TABLES') ?? DEFAULT_CONFIG.baseTables).toLowerCase();
+  if (rawBaseTables !== 'customer' && rawBaseTables !== 'any') {
+    throw new Error(
+      `nova-object-writer: NOVA_OBJECT_WRITER_BASE_TABLES must be 'customer' or 'any'; got '${rawBaseTables}'.`,
+    );
+  }
   let kinds: string[];
   let namespaces: string[];
   try {
@@ -119,7 +132,9 @@ export function readConfig(env: Record<string, string | undefined>): NovaObjectW
     servicePath,
     localPackage,
     handlerClass,
+    logicClass,
     enabledKinds: kinds as ObjectKind[],
     namespaces,
+    baseTables: rawBaseTables,
   };
 }

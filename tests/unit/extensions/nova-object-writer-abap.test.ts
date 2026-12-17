@@ -40,6 +40,8 @@ describe('nova-object-writer ABAP sample', () => {
     expect(http).toContain(`c_service TYPE string VALUE \`${SERVICE_ID}\``);
     expect(http).toContain(`c_contract_version TYPE i VALUE ${CONTRACT_VERSION}`);
     expect(logic).toContain("c_local_package TYPE devclass VALUE '$ZNOVA'");
+    expect(logic).toContain("c_logic_class TYPE sobj_name VALUE 'ZCL_NOVA_OBJECT_WRITER'");
+    expect(logic).toContain('c_allow_sap_base_tables TYPE abap_bool VALUE abap_false');
     for (const kind of OBJECT_KINDS) expect(logic).toContain(`\`${kind}\``);
   });
 
@@ -54,22 +56,22 @@ describe('nova-object-writer ABAP sample', () => {
     const logic = code('zcl_nova_object_writer.clas.abap');
     const http = code('zcl_nova_object_writer_http.clas.abap');
     const called = [...`${logic}\n${http}`.matchAll(/CALL FUNCTION\s+('[A-Z_]+'|\S+)/g)].map((m) => m[1]);
-    expect(called.sort()).toEqual([
-      "'DDIF_VIEW_ACTIVATE'",
-      "'DDIF_VIEW_PUT'",
-      "'RPY_TRANSACTION_INSERT'",
-      "'RS_CORR_INSERT'",
-    ]);
+    expect(called.sort()).toEqual(["'DDIF_VIEW_ACTIVATE'", "'DDIF_VIEW_GET'", "'DDIF_VIEW_PUT'", "'RS_CORR_INSERT'"]);
     expect(`${logic}\n${http}`).not.toMatch(
       /\bDELETE\s|\bSUBMIT\b|GENERATE SUBROUTINE|VIEW_MAINTENANCE_|CALL METHOD \(|CALL TRANSACTION|INSERT REPORT|_DELETE'/,
     );
+  });
+
+  it('pins both service classes to the local package in check_environment', () => {
+    const logic = code('zcl_nova_object_writer.clas.abap');
+    expect(logic).toMatch(/obj_name = @c_handler_class/);
+    expect(logic).toMatch(/obj_name = @c_logic_class/);
   });
 
   it('refuses requests without the CSRF headers and with unknown keys', () => {
     const http = source('zcl_nova_object_writer_http.clas.abap');
     expect(http).toContain('x-nova-request-id');
     expect(http).toContain('application/json');
-    expect(http).toMatch(/only_known_keys\( iv_body = lv_body iv_allowed = c_transaction_keys \)/);
     expect(http).toMatch(/only_known_keys\( iv_body = lv_body iv_allowed = c_view_keys \)/);
   });
 });

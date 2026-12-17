@@ -105,7 +105,7 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
-| [FEAT-105](#feat-105) | Live qualification of the Nova object writer (TRAN, VIEW) | P1 | M | Needs environment | Integration |
+| [FEAT-105](#feat-105) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
 | [FEAT-106](#feat-106) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
@@ -978,27 +978,27 @@ class include that is absent instead of reading SAP's placeholder text; replace 
 an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
 <a id="feat-105"></a>
-### FEAT-105 — Live qualification of the Nova object writer (TRAN, VIEW)
+### FEAT-105 — Live qualification of the Nova DDIC-view read, merge and write
 
 - **Priority / effort / status:** P1 / M / Needs environment
 - **Category:** Integration
 
-**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-transaction-and-view-writes-through-an-extension-service.md)
-and the `nova-object-writer` extension (customer transactions through `RPY_TRANSACTION_INSERT`,
-customer DDIC views through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
+**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md)
+and the `nova-object-writer` extension (full view read through `DDIF_VIEW_GET`, local three-way merge,
+create/section update through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
 new `ctx.gates`) are covered by unit tests, real-dispatcher boundary tests and an abaplint parse only.
-Every kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verified_*` constants).
-Unverified: the formal parameters and type codes of `RPY_TRANSACTION_INSERT` (report and
-transaction variants, `PARAM_VALUES`), the DD structures, `VIEWCLASS`/`VIEWGRANT` values and `DD28V`
-constants of `DDIF_VIEW_PUT`, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the
-classic `RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent objects, `TRNSPACE` roles for
-customer namespaces, and `S_DEVELOP` checks. Deferred in v1: OO transactions, transaction update (no
-`RPY_TRANSACTION_UPDATE`), deletion.
+Every write kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verified_*` constants).
+Unverified: `DDIF_VIEW_GET`/`DDIF_VIEW_PUT` parameters and DD structure fields (`ROLLNAMEVI`, `RDONLY`,
+`DD28V` constants and connectors, maintenance-view joins in `DD28J` or `DD26V`), `VIEWCLASS`/`VIEWGRANT`
+values, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the classic
+`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, `/UI2/CL_JSON`
+on ECC, and the `S_DEVELOP`/`S_TRANSPRT` checks. Deferred: deletion, help views, negated selection
+conditions, per-entry merge instructions.
 
-**Resume with.** A disposable S/4HANA test system where Basis installs the sample in `$ZNOVA`,
-creates one object per kind on a test request, and records every check in
-[the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the sample and the
-contract and turn on only the qualified kinds, in the same change.
+**Resume with.** A disposable ECC and S/4HANA test pair where Basis installs the sample in `$ZNOVA`,
+reads one view of each kind on both, creates and updates one per kind on a test request, and records
+every check in [the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the
+sample and the contract and turn on only the qualified kinds, in the same change.
 
 <a id="feat-106"></a>
 ### FEAT-106 — SE54 maintenance-dialog generation for Nova views
@@ -1095,9 +1095,9 @@ fallback behavior, then validate the read/write APIs on two releases.
 **Unblock when.** A supported SAP release advertises a usable ADT endpoint and a live create/read
 contract can be captured.
 
-**Related.** The fork's Nova instances create customer transactions on S/4HANA without ADT through
-the `nova-object-writer` extension ([FEAT-105](#feat-105), ADR-0014); that does not unblock a core
-`SAPWrite type=TRAN`.
+**Related.** The fork's Nova program copies transactions to S/4HANA by transport of copies; the
+`RPY_TRANSACTION_INSERT` research is kept in the TRAN type evidence (ADR-0014). That does not unblock
+a core `SAPWrite type=TRAN`.
 
 <a id="feat-70"></a>
 ### FEAT-70 — Additional table technical settings

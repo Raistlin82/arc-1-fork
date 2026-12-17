@@ -44,12 +44,16 @@ export interface PluginRunOps {
  * Read-only views of the server's write ceiling (ADR-0014). They let an extension that writes through
  * its OWN SAP service (non-ADT path, so core cannot see the object) apply the same
  * `SAP_ALLOWED_PACKAGES` and `SAP_ALLOWED_TRANSPORTS` rules core applies to ADT writes. They check
- * only; they grant nothing and expose no configuration. Each throws `AdtSafetyError` when refused.
+ * only and grant nothing; refusals carry a generic message that does not reveal the allowlists. An
+ * undecidable case (package hierarchy lookup failed) always throws, never answers "not allowed".
  */
 export interface PluginGates {
   /** Refuse unless `SAP_ALLOWED_PACKAGES` allows writes into `pkg` (subtree rules resolved against
    *  SAP, fail-closed). Mirrors the core package gate for ADT writes. */
   checkObjectPackage(pkg: string): Promise<void>;
+  /** `true`/`false` only on an explicit decision of `SAP_ALLOWED_PACKAGES`; throws `AdtSafetyError`
+   *  when it cannot decide (e.g. hierarchy lookup failed). Use it to assert a package is NOT writable. */
+  isObjectPackageAllowed(pkg: string): Promise<boolean>;
   /** Refuse unless `SAP_ALLOWED_TRANSPORTS` (empty = any) allows `transport`. */
   checkTransportRequest(transport: string): void;
 }

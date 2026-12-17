@@ -1,0 +1,137 @@
+# ADR 0014 — DDIC-view read, merge and write through an extension service
+
+**Status:** Accepted for the fork, pending live qualification (2026-12-17)
+**Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
+[ADR-0012](0012-sap-note-download-through-a-local-extension-service.md) (same local-service model),
+[ADR-0013](0013-read-only-spau-support-through-extension-execution.md),
+[extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-object-writer.md),
+evidence [VIEW](../research/abap-types/types/view.md#write-path-evidence-2026-12-17) and
+[TRAN](../research/abap-types/types/tran.md#write-path-evidence-2026-12-17),
+roadmap [FEAT-105](../../docs_page/roadmap.md#feat-105), [FEAT-106](../../docs_page/roadmap.md#feat-106),
+[FEAT-62](../../docs_page/roadmap.md#feat-62)
+
+## Context
+
+Nova moves customer objects from ECC to S/4HANA by double maintenance without retrofit. Objects
+that only need an identical copy (transactions among them) travel by transport of copies and a TMS
+import, outside this ADR (product owner, 17 December 2026). Classic DDIC views are different: the
+S/4HANA readiness ATC can report findings on a view over simplified tables, so the S/4HANA copy is
+adjusted while the ECC original may keep changing. Nova therefore needs the full view definition from
+both systems, a three-way merge (base = ECC version at copy time, current = S/4HANA now, incoming =
+ECC now) and a write on S/4HANA, also of single sections.
+
+ADT offers no write resource and no structured read for classic views on any release Nova targets.
+SAP's ABAP keyword documentation states that "table views cannot be maintained using the Dictionary
+DDL in the ABAP development tools for Eclipse" (ABENDDIC_TABLE_VIEWS). `/sap/bc/adt/ddic/views` has
+no URI mapping on 7.50, and the VIT URL `/sap/bc/adt/vit/wb/object_type/viewdv/…` returns metadata
+only (name, package, description). Core `SAPRead type=VIEW` uses it and has no fields, joins or
+conditions.
+
+SAP's API release data (SAP/abap-atc-cr-cv-s4hc, private cloud and on-premise) lists as **classic
+APIs** (clean-core level B): `DDIF_VIEW_GET`, `DDIF_VIEW_PUT` (FUGR `SDIF`), `RS_CORR_INSERT`,
+`TR_TADIR_INTERFACE` and `RS_DD_CHECK_ACTIVATE`. `DDIF_VIEW_ACTIVATE` exists in `SDIF` but is **not**
+listed (internal). No released or classic API generates an SE54 maintenance dialog.
+
+ADR-0009 keeps function-module calls and custom ABAP helpers out of core; they belong in explicitly
+configured extensions. ADR-0012 set the model: a customer ICF service in the local package `$ZNOVA`
+of a development system, called by an in-tree extension.
+
+## Decision
+
+1. **Core gains no view write and no transaction write.** `SAPWrite` is unchanged. Transactions are
+   copied by transport (FEAT-62 stays the core path if a release ever advertises
+   `/sap/bc/adt/aps/iam/tran`). Core never imports the extension.
+2. **One narrow, generic core addition: `ctx.gates`** (`createPluginGates` in
+   `src/server/safe-http-client.ts`, types in `src/public/types.ts`). An extension that writes through
+   its own non-ADT service gets checks against the per-request server ceiling:
+   `checkObjectPackage(pkg)` and `isObjectPackageAllowed(pkg)` (core's `SAP_ALLOWED_PACKAGES`
+   decision including subtree resolution; an undecidable case throws, never answers "no") and
+   `checkTransportRequest(tr)` (`SAP_ALLOWED_TRANSPORTS`). They grant nothing; refusals carry a
+   generic message without the allowlists. Plugins are not loaded in multi-target mode; the gates
+   refuse there instead of approximating its rules.
+3. **The extension `nova-object-writer`** (`src/extensions/nova-object-writer/`) is inert until listed
+   in `ARC1_PLUGINS` and has three tools:
+   - `Custom_NovaViewRead` (`read`) — `GET <service>/view?name=`; the service reads the active
+     definition with `DDIF_VIEW_GET` and returns it in the **canonical format** (kind, description,
+     maintenance status, delivery class, ordered base tables, fields with key/data element/maintenance
+     flag, joins, selection conditions). The extension adds a **fingerprint** (SHA-256 of the
+     canonical JSON). Runs on ECC (read only) and on S/4HANA.
+   - `Custom_NovaViewMerge` (`read`, no SAP call) — three-way merge: scalars by value, fields by
+     view-field name, joins by tuple, selections by (table, field, operator, value), the primary table
+     as a scalar. One-sided changes win, equal changes merge, different changes or change-versus-
+     removal are **conflicts** listed explicitly (the entry keeps `current`); the merged definition is
+     re-checked for consistency.
+   - `Custom_NovaViewWrite` (`write`) — `create` with a full definition, or `update` with only the
+     sections to replace plus the `expectedFingerprint` of the definition the change is based on.
+     The extension re-reads the current definition through the service and refuses on a mismatch
+     (no lost update), then sends the full canonical definition. The service records the object on
+     the request (`RS_CORR_INSERT`), writes it (`DDIF_VIEW_PUT`) and activates it.
+4. **Every write kind is switched off twice** until its live qualification passes (FEAT-105): in the
+   extension (`NOVA_OBJECT_WRITER_KINDS`, empty by default) and in the ABAP service (`c_verified_*`,
+   all `abap_false`). Reads are not switched.
+5. **Basis tables:** by default a written view may use customer tables only
+   (`NOVA_OBJECT_WRITER_BASE_TABLES=customer`, ABAP `c_allow_sap_base_tables = abap_false`). Views
+   over SAP tables — the usual readiness case — need both settings opened deliberately, because a view
+   can expose a table's rows outside the table's authorization group (`S_TABU_DIS`/`S_TABU_NAM`).
+6. **The ABAP service** (`ZCL_NOVA_OBJECT_WRITER_HTTP` + `ZCL_NOVA_OBJECT_WRITER`) lives only in
+   development systems, in `$ZNOVA`, published as documentation (`docs/extensions/nova-object-writer/abap/`).
+   It calls only `DDIF_VIEW_GET`, `RS_CORR_INSERT`, `DDIF_VIEW_PUT` and `DDIF_VIEW_ACTIVATE`, never
+   deletes, never generates code and has no dispatcher. The live qualification decides between the
+   internal `DDIF_VIEW_ACTIVATE` and the classic `RS_DD_CHECK_ACTIVATE`.
+
+## Gates of a write (in the order they run)
+
+| Gate | Where | Effect |
+|---|---|---|
+| `ARC1_PLUGINS` lists the extension | server config | nothing reachable otherwise |
+| `write` scope; `SAP_DENY_ACTIONS` by tool name | dispatcher | refused and audited before the handler |
+| strict schema; canonical definition consistent | extension | unknown keys, quotes in values, inconsistent views refused |
+| kind enabled in `NOVA_OBJECT_WRITER_KINDS` | extension | refused before any SAP call |
+| view, package and (by default) basis tables in the customer namespace; package not `$` | extension, again in the service (`TRNSPACE` for `/NS/`) | SAP objects and local packages refused |
+| `ctx.gates` present | extension | an older host refuses all writes |
+| `SAP_ALLOWED_TRANSPORTS` allows the request | `ctx.gates` | refused otherwise |
+| `SAP_ALLOWED_PACKAGES` explicitly does **not** allow `$ZNOVA` | `ctx.gates.isObjectPackageAllowed` | refused if core could rewrite the service, or if undecidable |
+| `SAP_ALLOWED_PACKAGES` allows the object's package | `ctx.gates.checkObjectPackage` | refused otherwise |
+| existing object: create refuses; update needs the same REAL package | extension (ADT VIT metadata, 404 = absent, other errors refuse) and service (`TADIR`) | no overwrite, no package move |
+| both service classes in `$ZNOVA` | extension (ADT) and service (`TADIR`); every answer's `servicePackage` | refused otherwise |
+| update: current definition still has `expectedFingerprint`; service reports the same package | extension (read through the service) | lost update refused |
+| `SAP_ALLOW_PLUGIN_RAW_WRITES` + `SAP_ALLOW_WRITES` | core `ctx.http.post` | default off |
+| development client; package has a transport layer; request is a modifiable workbench request of the caller (or holds a modifiable task of the caller); `S_DEVELOP` | service | SAP-side backstop under the caller's identity |
+| POST needs `Content-Type: application/json` and `X-Nova-Request-Id`; unknown JSON keys refused | service | CSRF barrier, closed request shape |
+| answer names the same view, kind, package and request | extension | otherwise an error; `refused`, `failed` or failed activation return `isError` |
+
+Every call is audited by the dispatcher (`tool_call_start`/`tool_call_end` with plugin name, user,
+arguments and outcome); writes are also logged with name, kind, package, request and outcome.
+
+**Instance obligations** (as ADR-0012/0013): `SAP_ALLOW_WRITES=true` also opens core writes, so the
+Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keeping `$ZNOVA` out of
+`SAP_ALLOWED_PACKAGES` is now **checked** by the extension.
+
+## Consequences
+
+- Nova reads a classic view completely on ECC and S/4HANA, merges the ECC changes into an adjusted
+  S/4HANA copy and writes it on a transport, under the same package and transport ceiling as core
+  ADT writes, once each kind is qualified live.
+- `ctx.gates` is available to every extension; it only narrows.
+- An update replaces whole sections; the fingerprint makes a concurrent change visible, not mergeable
+  by the service (the caller re-reads and re-merges).
+- A view recorded by `RS_CORR_INSERT` whose `DDIF_VIEW_PUT` then fails leaves a request entry without
+  a definition; the answer reports `failed` and the developer cleans up.
+- Generated maintenance dialogs must still be generated in SE54 by a person (FEAT-106).
+- Live behavior is unproven: every SAP interface in the ABAP sample is marked `VERIFY LIVE`, and so is
+  the VIT 404 that the extension uses as "absent".
+
+## Alternatives rejected
+
+- **Core `SAPRead`/`SAPWrite` on the VIT URL:** metadata only; no evidence of write support.
+- **Reading the DD tables with `SAPQuery`:** needs data preview on DD tables, several queries per
+  view and release-specific joins; one classic API call in the service is simpler and authorizable.
+- **`ctx.run.classRun` with a console class:** cannot pass a definition (no parameters, FEAT-76).
+- **Generating the SE54 dialog in the service:** no released or classic API; code generation needs its
+  own ADR.
+- **An extension-own package allowlist:** would duplicate `SAP_ALLOWED_PACKAGES` and drift from it.
+- **Transaction writes through `RPY_TRANSACTION_INSERT`:** dropped by the product owner in favor of
+  transport of copies; the research stays in the TRAN evidence.
+
+Changing these boundaries (deletion, dialog generation, other object types, a generic dispatcher)
+requires a new ADR and security review.

@@ -291,7 +291,11 @@ describe('createPluginGates (ADR-0014)', () => {
     const gates = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowedPackages: ['Z*'] }), 'Custom_X');
     await expect(gates.checkObjectPackage('zmig')).resolves.toBeUndefined();
     await expect(gates.checkObjectPackage('$ZNOVA')).rejects.toThrow(AdtSafetyError);
-    await expect(gates.checkObjectPackage('SAPPKG')).rejects.toThrow(/blocked by safety configuration/);
+    await expect(gates.checkObjectPackage('SAPPKG')).rejects.toThrow(
+      /'SAPPKG' is not allowed by SAP_ALLOWED_PACKAGES\.$/,
+    );
+    await expect(gates.isObjectPackageAllowed('$ZNOVA')).resolves.toBe(false);
+    await expect(gates.isObjectPackageAllowed('ZX')).resolves.toBe(true);
     await expect(gates.checkObjectPackage('bad name!')).rejects.toThrow(/invalid ABAP package name/);
   });
 
@@ -305,6 +309,29 @@ describe('createPluginGates (ADR-0014)', () => {
     );
     await expect(gates.checkObjectPackage('ZCHILD')).resolves.toBeUndefined();
     await expect(gates.checkObjectPackage('ZOTHER')).rejects.toThrow(AdtSafetyError);
+    await expect(gates.isObjectPackageAllowed('ZOTHER')).resolves.toBe(false);
+  });
+
+  it('never answers "not allowed" when the hierarchy cannot be resolved (fail-closed)', async () => {
+    const resolver = {
+      isDescendantOrSelf: vi.fn(async () => {
+        throw new Error('timeout');
+      }),
+    };
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedPackages: ['ZROOT/**'] }, resolver),
+      'Custom_X',
+    );
+    await expect(gates.isObjectPackageAllowed('$ZNOVA')).rejects.toThrow(/could not be verified/);
+    await expect(gates.checkObjectPackage('ZCHILD')).rejects.toThrow(/could not be verified/);
+  });
+
+  it('refuses in multi-target mode instead of approximating its rules', async () => {
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), multiTargetWrite: { allowedPackages: ['Z*'] } } as never),
+      'Custom_X',
+    );
+    await expect(gates.isObjectPackageAllowed('ZX')).rejects.toThrow(/multi-target/);
   });
 
   it('applies SAP_ALLOWED_TRANSPORTS and validates the request number', () => {
@@ -316,12 +343,18 @@ describe('createPluginGates (ADR-0014)', () => {
       'Custom_X',
     );
     expect(() => restricted.checkTransportRequest('DEVK900001')).not.toThrow();
-    expect(() => restricted.checkTransportRequest('QASK900001')).toThrow(/blocked by safety configuration/);
+    expect(() => restricted.checkTransportRequest('QASK900001')).toThrow(/not allowed by SAP_ALLOWED_TRANSPORTS\.$/);
+    const denyAll = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowedTransports: [''] }), 'Custom_X');
+    expect(() => denyAll.checkTransportRequest('DEVK900001')).toThrow(AdtSafetyError);
   });
 
   it('is frozen and exposes no configuration', () => {
     const gates = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
     expect(Object.isFrozen(gates)).toBe(true);
-    expect(Object.keys(gates).sort()).toEqual(['checkObjectPackage', 'checkTransportRequest']);
+    expect(Object.keys(gates).sort()).toEqual([
+      'checkObjectPackage',
+      'checkTransportRequest',
+      'isObjectPackageAllowed',
+    ]);
   });
 });

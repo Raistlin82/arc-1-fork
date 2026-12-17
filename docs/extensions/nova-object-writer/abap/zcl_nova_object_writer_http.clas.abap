@@ -1,29 +1,26 @@
 "! Nova object-writer service: HTTP handler (ADR-0014 of the ARC-1 fork), contract version 1.
 "! DOCUMENTATION SAMPLE — ARC-1 never installs it. Basis creates it in the local package $ZNOVA of
-"! the S/4HANA development system and attaches it to one HTTP node (SICF), see
-"! docs_page/nova-object-writer.md.
+"! the development system and attaches it to one HTTP node (SICF), see docs_page/nova-object-writer.md.
 "!
-"!   POST <node>/transaction   body: one transaction definition (contract v1 keys only)
-"!   POST <node>/view          body: one view definition (contract v1 keys only)
+"!   GET  <node>/view?name=ZV_ORDERS   one view in the canonical format (ECC and S/4HANA)
+"!   POST <node>/view                  write one view (contract v1 keys only)
 "!
-"! Any other path, method or key is refused. The node's own authorization (S_ICF) and the user's
-"! S_DEVELOP authorization still apply.
+"! Any other path, method, parameter or key is refused. The node's own authorization (S_ICF) and
+"! the user's S_DEVELOP authorization still apply.
 CLASS zcl_nova_object_writer_http DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     INTERFACES if_http_extension.
-    "! Keys a request may contain (top level and nested). Any other key refuses the request.
+    "! True when every JSON key of the body is in the allowed list (exact match, any characters).
     CLASS-METHODS only_known_keys
-      IMPORTING iv_body       TYPE string
-                iv_allowed    TYPE string
-      RETURNING VALUE(rv_ok)  TYPE abap_bool.
+      IMPORTING iv_body      TYPE string
+                iv_allowed   TYPE string
+      RETURNING VALUE(rv_ok) TYPE abap_bool.
   PRIVATE SECTION.
     CONSTANTS c_service TYPE string VALUE `nova-object-writer`.
     CONSTANTS c_contract_version TYPE i VALUE 1.
-    CONSTANTS c_max_body TYPE i VALUE 65536.
-    CONSTANTS c_transaction_keys TYPE string
-      VALUE `|kind|name|description|package|transport|guiSupport|html|java|windows|program|screen|reportVariant|parentTransaction|skipFirstScreen|parameters|field|value|transactionVariant|`.
+    CONSTANTS c_max_body TYPE i VALUE 131072.
     CONSTANTS c_view_keys TYPE string
-      VALUE `|operation|kind|name|description|package|transport|maintenanceStatus|deliveryClass|baseTables|fields|table|field|key|joins|leftTable|leftField|rightTable|rightField|selections|operator|value|connector|`.
+      VALUE `|operation|name|package|transport|kind|description|maintenanceStatus|deliveryClass|baseTables|fields|table|field|key|dataElement|maintenanceFlag|joins|leftTable|leftField|rightTable|rightField|selections|operator|value|connector|`.
     METHODS reply
       IMPORTING io_server TYPE REF TO if_http_server
                 iv_status TYPE i
@@ -38,12 +35,13 @@ ENDCLASS.
 CLASS zcl_nova_object_writer_http IMPLEMENTATION.
 
   METHOD only_known_keys.
+    " Any quoted string followed by a colon is a key; escapes inside it are refused outright.
     rv_ok = abap_true.
-    FIND ALL OCCURRENCES OF REGEX `"([A-Za-z]+)"\s*:` IN iv_body RESULTS DATA(lt_matches).
+    FIND ALL OCCURRENCES OF REGEX `"([^"]*)"\s*:` IN iv_body RESULTS DATA(lt_matches).
     LOOP AT lt_matches INTO DATA(ls_match).
       DATA(ls_sub) = ls_match-submatches[ 1 ].
-      DATA(lv_key) = iv_body+ls_sub-offset(ls_sub-length).
-      IF iv_allowed NS |\|{ lv_key }\||.
+      DATA(lv_key) = substring( val = iv_body off = ls_sub-offset len = ls_sub-length ).
+      IF lv_key CA `\|` OR lv_key IS INITIAL OR iv_allowed NS |\|{ lv_key }\||.
         rv_ok = abap_false.
         RETURN.
       ENDIF.
@@ -51,15 +49,19 @@ CLASS zcl_nova_object_writer_http IMPLEMENTATION.
   ENDMETHOD.
 
   METHOD if_http_extension~handle_request.
-    TYPES: BEGIN OF ty_answer,
+    TYPES: BEGIN OF ty_read_answer,
              service          TYPE string,
              contract_version TYPE i,
              service_package  TYPE devclass,
-             result           TYPE zcl_nova_object_writer=>ty_result,
-           END OF ty_answer.
-    DATA ls_tran TYPE zcl_nova_object_writer=>ty_transaction.
-    DATA ls_view TYPE zcl_nova_object_writer=>ty_view.
-    DATA ls_answer TYPE ty_answer.
+             result           TYPE zcl_nova_object_writer=>ty_read_result,
+           END OF ty_read_answer,
+           BEGIN OF ty_write_answer,
+             service          TYPE string,
+             contract_version TYPE i,
+             service_package  TYPE devclass,
+             result           TYPE zcl_nova_object_writer=>ty_write_result,
+           END OF ty_write_answer.
+    DATA ls_view TYPE zcl_nova_object_writer=>ty_write.
 
     if_http_extension~flow_rc = if_http_extension=>co_flow_ok.
     DATA(lo_logic) = NEW zcl_nova_object_writer( ).
@@ -71,37 +73,33 @@ CLASS zcl_nova_object_writer_http IMPLEMENTATION.
 
     DATA(lv_method) = to_upper( server->request->get_header_field( '~request_method' ) ).
     DATA(lv_path) = to_lower( server->request->get_header_field( '~path_info' ) ).
-    IF lv_method <> `POST`.
-      refuse( io_server = server iv_status = 405 iv_reason = `POST only` ).
-      RETURN.
-    ENDIF.
-    " CSRF barrier: a cross-site browser "simple" request can carry neither this content type nor a
-    " custom header. The extension always sends both.
-    IF to_lower( server->request->get_header_field( 'content-type' ) ) NS `application/json`
-        OR server->request->get_header_field( 'x-nova-request-id' ) IS INITIAL.
-      refuse( io_server = server iv_status = 415
-              iv_reason = `expected Content-Type application/json and X-Nova-Request-Id` ).
-      RETURN.
-    ENDIF.
-    DATA(lv_body) = server->request->get_cdata( ).
-    IF strlen( lv_body ) > c_max_body.
-      refuse( io_server = server iv_status = 413 iv_reason = `request too large` ).
-      RETURN.
-    ENDIF.
-
-    ls_answer = VALUE #( service = c_service contract_version = c_contract_version
-                         service_package = lo_logic->mv_service_package ).
-    " VERIFY LIVE: /UI2/CL_JSON is present (SAP_UI) on the development system.
-    CASE lv_path.
-      WHEN `/transaction`.
-        IF only_known_keys( iv_body = lv_body iv_allowed = c_transaction_keys ) = abap_false.
-          refuse( io_server = server iv_status = 400 iv_reason = `unknown key in transaction request` ).
+    " VERIFY LIVE: /UI2/CL_JSON is present (SAP_UI) on the development systems, ECC included.
+    CASE |{ lv_method } { lv_path }|.
+      WHEN `GET /view`.
+        DATA(lv_name) = to_upper( server->request->get_form_field( 'name' ) ).
+        IF NOT matches( val = lv_name regex = `(/[A-Z0-9_]{1,8}/)?[A-Z0-9_]{1,16}` ) OR strlen( lv_name ) > 16.
+          refuse( io_server = server iv_status = 400 iv_reason = `expected name=<DDIC view name>` ).
           RETURN.
         ENDIF.
-        /ui2/cl_json=>deserialize( EXPORTING json = lv_body pretty_name = /ui2/cl_json=>pretty_mode-camel_case
-                                   CHANGING data = ls_tran ).
-        ls_answer-result = lo_logic->create_transaction( ls_tran ).
-      WHEN `/view`.
+        DATA(ls_read) = VALUE ty_read_answer( service = c_service contract_version = c_contract_version
+                                              service_package = lo_logic->mv_service_package
+                                              result = lo_logic->read_view( CONV #( lv_name ) ) ).
+        reply( io_server = server iv_status = 200 ir_data = REF #( ls_read ) ).
+
+      WHEN `POST /view`.
+        " CSRF barrier: a cross-site browser "simple" request can carry neither this content type nor
+        " a custom header. The extension always sends both.
+        IF to_lower( server->request->get_header_field( 'content-type' ) ) NS `application/json`
+            OR server->request->get_header_field( 'x-nova-request-id' ) IS INITIAL.
+          refuse( io_server = server iv_status = 415
+                  iv_reason = `expected Content-Type application/json and X-Nova-Request-Id` ).
+          RETURN.
+        ENDIF.
+        DATA(lv_body) = server->request->get_cdata( ).
+        IF strlen( lv_body ) > c_max_body.
+          refuse( io_server = server iv_status = 413 iv_reason = `request too large` ).
+          RETURN.
+        ENDIF.
         IF only_known_keys( iv_body = lv_body iv_allowed = c_view_keys ) = abap_false.
           refuse( io_server = server iv_status = 400 iv_reason = `unknown key in view request` ).
           RETURN.
@@ -112,15 +110,18 @@ CLASS zcl_nova_object_writer_http IMPLEMENTATION.
           refuse( io_server = server iv_status = 400 iv_reason = `baseTables and fields are required` ).
           RETURN.
         ENDIF.
-        ls_answer-result = lo_logic->write_view( ls_view ).
+        DATA(ls_write) = VALUE ty_write_answer( service = c_service contract_version = c_contract_version
+                                                service_package = lo_logic->mv_service_package
+                                                result = lo_logic->write_view( ls_view ) ).
+        reply( io_server = server iv_status = 200 ir_data = REF #( ls_write ) ).
+
       WHEN OTHERS.
         refuse( io_server = server iv_status = 404 iv_reason = `unknown operation` ).
-        RETURN.
     ENDCASE.
-    reply( io_server = server iv_status = 200 ir_data = REF #( ls_answer ) ).
   ENDMETHOD.
 
   METHOD reply.
+    " compress: initial values are omitted (optional keys of the contract stay absent).
     DATA(lv_json) = /ui2/cl_json=>serialize( data        = ir_data
                                               pretty_name = /ui2/cl_json=>pretty_mode-camel_case
                                               compress    = abap_true ).

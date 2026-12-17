@@ -24,7 +24,7 @@ function walk(dir: string): string[] {
   });
 }
 
-const ON: NovaObjectWriterConfig = { ...DEFAULT_CONFIG, enabledKinds: ['TRAN_REPORT'] };
+const ON: NovaObjectWriterConfig = { ...DEFAULT_CONFIG, enabledKinds: ['VIEW_PROJECTION'] };
 let registered = false;
 function register(): void {
   if (registered) return;
@@ -32,16 +32,20 @@ function register(): void {
   registered = true;
 }
 
-const TRAN = {
-  kind: 'TRAN_REPORT',
-  name: 'ZMY_REPORT',
-  description: 'My report',
+const VIEW = {
+  operation: 'create',
+  name: 'ZV_ORDERS',
   package: 'ZMIG',
   transport: 'DEVK900001',
-  program: 'ZR_MY_REPORT',
+  definition: {
+    kind: 'VIEW_PROJECTION',
+    description: 'Orders',
+    baseTables: ['ZORDER'],
+    fields: [{ name: 'ORDER_ID', table: 'ZORDER', field: 'ORDER_ID', key: true }],
+  },
 };
 
-function client(safety: SafetyConfig) {
+function client(safety: SafetyConfig, resolver: unknown = null) {
   const post = vi.fn(async () => ({ statusCode: 200, headers: {}, body: '{}' }));
   const resolveObjectPackage = vi.fn(async (url: string) => {
     if (url.includes('/oo/classes/')) return '$ZNOVA';
@@ -51,7 +55,7 @@ function client(safety: SafetyConfig) {
     http: { post },
     safety,
     resolveObjectPackage,
-    getPackageHierarchyResolver: () => null,
+    getPackageHierarchyResolver: () => resolver,
     createDataResultScope: () => new DataResultScope(1024 * 1024),
   } as unknown as AdtClient;
   return { c, post };
@@ -69,11 +73,12 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('extension modules import only the public API, zod and their own files', () => {
+  it('extension modules import only the public API, zod, node:crypto (fingerprint) and their own files', () => {
     for (const file of walk(DIR)) {
       const specifiers = [...readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
       for (const spec of specifiers) {
-        const allowed = spec === 'zod' || spec.startsWith('./') || spec === '../../public/index.js';
+        const allowed =
+          spec === 'zod' || spec === 'node:crypto' || spec.startsWith('./') || spec === '../../public/index.js';
         expect(allowed, `${relative(SRC, file)} imports ${spec}`).toBe(true);
       }
     }
@@ -91,7 +96,7 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
   it('needs the write scope', async () => {
     register();
     const { c } = client(unrestrictedSafetyConfig());
-    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaTransactionCreate', TRAN, {
+    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, {
       token: 't',
       scopes: ['read', 'data'],
       clientId: 'c',
@@ -106,9 +111,9 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
     const { c } = client(unrestrictedSafetyConfig());
     const res = await handleToolCall(
       c,
-      serverConfig({ denyActions: ['Custom_NovaTransactionCreate'] } as Partial<ServerConfig>),
-      'Custom_NovaTransactionCreate',
-      TRAN,
+      serverConfig({ denyActions: ['Custom_NovaViewWrite'] } as Partial<ServerConfig>),
+      'Custom_NovaViewWrite',
+      VIEW,
       admin,
     );
     expect(res.isError).toBe(true);
@@ -118,16 +123,16 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
   it('applies the real SAP_ALLOWED_PACKAGES through ctx.gates (default $TMP refuses)', async () => {
     register();
     const { c, post } = client({ ...defaultSafetyConfig(), allowWrites: true });
-    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaTransactionCreate', TRAN, admin);
+    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toMatch(/package 'ZMIG' are blocked/);
+    expect(res.content[0].text).toMatch(/package 'ZMIG' is not allowed by SAP_ALLOWED_PACKAGES/);
     expect(post).not.toHaveBeenCalled();
   });
 
   it('refuses when the real allowlist would also allow the Nova service package', async () => {
     register();
     const { c, post } = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['*'] });
-    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaTransactionCreate', TRAN, admin);
+    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
     expect(res.isError).toBe(true);
     expect(res.content[0].text).toMatch(/service package stays outside/);
     expect(post).not.toHaveBeenCalled();
@@ -136,9 +141,9 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
   it('applies the real SAP_ALLOWED_TRANSPORTS through ctx.gates', async () => {
     register();
     const { c, post } = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['Z*'], allowedTransports: ['QAS*'] });
-    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaTransactionCreate', TRAN, admin);
+    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
     expect(res.isError).toBe(true);
-    expect(res.content[0].text).toMatch(/transport 'DEVK900001' is blocked/);
+    expect(res.content[0].text).toMatch(/'DEVK900001' is not allowed by SAP_ALLOWED_TRANSPORTS/);
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -149,16 +154,45 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
     const r1 = await handleToolCall(
       noRaw.c,
       serverConfig({ allowPluginRawWrites: false } as Partial<ServerConfig>),
-      'Custom_NovaTransactionCreate',
-      TRAN,
+      'Custom_NovaViewWrite',
+      VIEW,
       admin,
     );
     expect(r1.content[0].text).toMatch(/plugin raw writes are disabled/);
     expect(noRaw.post).not.toHaveBeenCalled();
 
     const noWrites = client({ ...safety, allowWrites: false });
-    const r2 = await handleToolCall(noWrites.c, serverConfig(), 'Custom_NovaTransactionCreate', TRAN, admin);
+    const r2 = await handleToolCall(noWrites.c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
     expect(r2.isError).toBe(true);
     expect(noWrites.post).not.toHaveBeenCalled();
+  });
+
+  it('resolves subtree rules with the real gates and fails closed when the hierarchy is unknown', async () => {
+    register();
+    const okResolver = {
+      isDescendantOrSelf: vi.fn(async (root: string, pkg: string) => root === 'ZMIG_ROOT' && pkg === 'ZMIG'),
+    };
+    const ok = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['ZMIG_ROOT/**'] }, okResolver);
+    const r1 = await handleToolCall(ok.c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
+    // Past every gate: the (mocked) POST answered '{}', which the contract refuses.
+    expect(r1.content[0].text).toMatch(/unrecognized service answer/);
+    expect(ok.post).toHaveBeenCalledTimes(1);
+
+    const failing = {
+      isDescendantOrSelf: vi.fn(async () => {
+        throw new Error('timeout');
+      }),
+    };
+    const ko = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['ZMIG_ROOT/**'] }, failing);
+    const r2 = await handleToolCall(ko.c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
+    expect(r2.content[0].text).toMatch(/could not be verified/);
+    expect(ko.post).not.toHaveBeenCalled();
+  });
+
+  it('never reveals the allowlists in a refusal', async () => {
+    register();
+    const { c } = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['ZSECRET_LIST*'] });
+    const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
+    expect(res.content[0].text).not.toMatch(/ZSECRET_LIST/);
   });
 });

@@ -1,34 +1,34 @@
 // nova-object-writer extension — wire contract with the Nova ABAP service (contract version 1).
 //
-// Requests are built only from the validated fields below; the service refuses any other key.
-// Answers are validated here; an answer that does not match the expected service/contract version
-// is refused, never forwarded verbatim. The matching ABAP source is docs/extensions/nova-object-writer/abap/.
-// Every SAP-side mapping (function-module parameters, domain values) is marked "verify live" there.
+// One canonical, JSON-serializable view definition is used everywhere: what the service reads from
+// SAP (ECC or S/4HANA), what the three-way merge compares, and what a write sends. Its fingerprint
+// (SHA-256 of the canonical JSON) detects a definition that changed between read and write.
+// Answers are validated here; an unexpected answer is refused, never forwarded verbatim. The
+// matching ABAP source is docs/extensions/nova-object-writer/abap/ (every SAP mapping: VERIFY LIVE).
 
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 export const SERVICE_ID = 'nova-object-writer';
 export const CONTRACT_VERSION = 1;
 /** Largest service answer the extension parses (bytes of the JSON body). */
-export const MAX_RESPONSE_BYTES = 256 * 1024;
+export const MAX_RESPONSE_BYTES = 512 * 1024;
 
 // ── Names ────────────────────────────────────────────────────────────────────────────────────────
-// Repository names the extension accepts: upper case letters, digits, underscore, optionally one
-// leading /NAMESPACE/. Length limits are those of the SAP tables (TSTC-TCODE 20, DD25L-VIEWNAME 16).
-// No transforms here: the schema is also the JSON Schema the model sees. The handler upper-cases.
+// No transforms in input schemas: they are also the JSON Schema the model sees. Code upper-cases.
 const REPO_NAME = (max: number) =>
   z
     .string()
     .max(max)
     .regex(/^(?:\/[A-Za-z0-9_]{1,8}\/)?[A-Za-z0-9_]+$/, 'letters, digits, _ and one /NAMESPACE/ only');
 
-export const transactionCode = REPO_NAME(20);
 export const viewName = REPO_NAME(16);
 export const packageName = REPO_NAME(30);
-export const programName = REPO_NAME(40);
 export const tableName = REPO_NAME(30);
+export const dataElementName = REPO_NAME(30);
 export const fieldName = z.string().regex(/^[A-Za-z0-9_/]{1,30}$/, 'field names: letters, digits, _ and /');
 export const transportRequest = z.string().regex(/^[A-Za-z0-9]{3}[Kk][0-9]{6}$/, 'a transport request like DEVK900123');
+export const fingerprint = z.string().regex(/^[a-f0-9]{64}$/, 'a fingerprint returned by Custom_NovaViewRead');
 const shortText = (max: number) =>
   z
     .string()
@@ -37,203 +37,142 @@ const shortText = (max: number) =>
     .regex(/^[^\p{Cc}]*$/u, 'no control characters');
 
 /**
- * Customer namespace check (the extension never creates or changes an SAP object): Z or Y names, or
- * names in one of the configured customer namespaces. SAP's own namespaces are refused at config time.
+ * Customer namespace check (the extension never writes an SAP object): Z or Y names, or names in one
+ * of the configured customer namespaces. SAP's own namespaces are refused at config time.
  */
 export function isCustomerName(name: string, namespaces: readonly string[]): boolean {
   if (name.startsWith('/')) return namespaces.some((ns) => name.startsWith(ns) && name.length > ns.length);
   return /^[ZY]/.test(name);
 }
 
-// ── Transactions (SE93 kinds) ─────────────────────────────────────────────────────────────────────
-const guiSupport = z
-  .object({ html: z.boolean().optional(), java: z.boolean().optional(), windows: z.boolean().optional() })
-  .strict()
-  .optional();
-
-const tranCommon = {
-  name: transactionCode.describe('Transaction code to create (customer namespace: Z, Y or /NAMESPACE/).'),
-  description: shortText(36).describe('Short text (TSTCT, at most 36 characters).'),
-  package: packageName.describe('Transportable customer package of the new transaction.'),
-  transport: transportRequest.describe('Modifiable workbench request that records the new transaction.'),
-  guiSupport,
-};
-
-export const transactionInput = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('TRAN_REPORT'),
-      ...tranCommon,
-      program: programName.describe('Executable report started by the transaction.'),
-      screen: z
-        .string()
-        .regex(/^[0-9]{1,4}$/)
-        .default('1000')
-        .describe('Selection screen number (default 1000).'),
-      reportVariant: z
-        .string()
-        .regex(/^[A-Za-z0-9_&]{1,14}$/)
-        .optional()
-        .describe('Optional report variant (RSVAR-VARIANT, at most 14 characters).'),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('TRAN_DIALOG'),
-      ...tranCommon,
-      program: programName.describe('Module pool or program with the initial screen.'),
-      screen: z
-        .string()
-        .regex(/^[0-9]{1,4}$/)
-        .describe('Initial screen number.'),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('TRAN_PARAMETER'),
-      ...tranCommon,
-      parentTransaction: transactionCode.describe('Called transaction, e.g. SM30 for a view-maintenance transaction.'),
-      skipFirstScreen: z.boolean().default(true),
-      parameters: z
-        .array(
-          z
-            .object({
-              field: z.string().regex(/^[A-Za-z0-9_\-/]{1,61}$/),
-              value: z
-                .string()
-                .max(132)
-                .regex(/^[^\p{Cc}]*$/u),
-            })
-            .strict(),
-        )
-        .min(1)
-        .max(20)
-        .describe('Screen-field defaults of the called transaction, e.g. VIEWNAME=ZV_MY_VIEW and UPDATE=X.'),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('TRAN_VARIANT'),
-      ...tranCommon,
-      parentTransaction: transactionCode.describe('Transaction the variant applies to.'),
-      transactionVariant: z
-        .string()
-        .regex(/^[A-Za-z0-9_/]{1,30}$/)
-        .describe('Existing transaction variant (SHD0) to use.'),
-    })
-    .strict(),
-]);
-export type TransactionInput = z.infer<typeof transactionInput>;
-
-// ── DDIC views (SE11 definition only; the SE54 maintenance dialog is never generated) ───────────────
+// ── Canonical view definition ────────────────────────────────────────────────────────────────────
 const selectionValue = z
   .string()
   .max(30)
   .regex(/^[A-Za-z0-9 _.\-*%+:]*$/, 'constant values: letters, digits, space and _ . - * % + : only (no quotes)');
 
-export const viewInput = z
+const maintenanceStatus = z.enum(['read_only', 'read_change', 'read_change_restricted']);
+const deliveryClass = z.enum(['A', 'C', 'L', 'G', 'E', 'S', 'W']);
+
+export const viewField = z
   .object({
-    operation: z.enum(['create', 'update']).describe("'create' a new view or 'update' (replace) an existing one."),
-    kind: z.enum(['VIEW_DATABASE', 'VIEW_PROJECTION', 'VIEW_MAINTENANCE']),
-    name: viewName.describe('DDIC view name (customer namespace, at most 16 characters).'),
-    description: shortText(60).describe('Short text (DD25T, at most 60 characters).'),
-    package: packageName.describe('Transportable customer package; for update it must be the view’s real package.'),
-    transport: transportRequest.describe('Modifiable workbench request that records the view.'),
-    maintenanceStatus: z
-      .enum(['read_only', 'read_change', 'read_change_restricted'])
-      .optional()
-      .describe('Maintenance status of the view (DD25L-VIEWGRANT).'),
-    deliveryClass: z
-      .enum(['A', 'C', 'L', 'G', 'E', 'S', 'W'])
-      .optional()
-      .describe('Delivery class (maintenance views only).'),
-    baseTables: z.array(tableName).min(1).max(10).describe('Basis tables, primary table first.'),
-    fields: z
-      .array(
-        z
-          .object({
-            name: fieldName.describe('View field name.'),
-            table: tableName,
-            field: fieldName.describe('Field of the basis table.'),
-            key: z.boolean().default(false),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(200),
-    joins: z
-      .array(
-        z.object({ leftTable: tableName, leftField: fieldName, rightTable: tableName, rightField: fieldName }).strict(),
-      )
-      .max(50)
-      .default([]),
-    selections: z
-      .array(
-        z
-          .object({
-            table: tableName,
-            field: fieldName,
-            operator: z.enum(['EQ', 'NE', 'GT', 'GE', 'LT', 'LE', 'LIKE', 'NOT LIKE']),
-            value: selectionValue,
-            connector: z.enum(['AND', 'OR']).default('AND').describe('Connector to the NEXT condition.'),
-          })
-          .strict(),
-      )
-      .max(50)
-      .default([]),
+    name: fieldName.describe('View field name.'),
+    table: tableName,
+    field: fieldName.describe('Field of the basis table.'),
+    key: z.boolean().default(false),
+    dataElement: dataElementName.optional().describe('Replacement data element of the view field, if any.'),
+    maintenanceFlag: z.enum(['R', 'S', 'H']).optional().describe('Maintenance views: R read-only, S subset, H hidden.'),
   })
   .strict();
-export type ViewInput = z.infer<typeof viewInput>;
+export const viewJoin = z
+  .object({ leftTable: tableName, leftField: fieldName, rightTable: tableName, rightField: fieldName })
+  .strict();
+export const viewSelection = z
+  .object({
+    table: tableName,
+    field: fieldName,
+    operator: z.enum(['EQ', 'NE', 'GT', 'GE', 'LT', 'LE', 'LIKE', 'NOT LIKE']),
+    value: selectionValue,
+    connector: z.enum(['AND', 'OR']).default('AND').describe('Connector to the NEXT condition.'),
+  })
+  .strict();
+
+export const viewDefinition = z
+  .object({
+    kind: z.enum(['VIEW_DATABASE', 'VIEW_PROJECTION', 'VIEW_MAINTENANCE']),
+    description: shortText(60).describe('Short text (DD25T, at most 60 characters).'),
+    maintenanceStatus: maintenanceStatus.default('read_only').describe('DD25L-VIEWGRANT; default read_only.'),
+    deliveryClass: deliveryClass.optional().describe('Maintenance views only.'),
+    baseTables: z.array(tableName).min(1).max(10).describe('Basis tables, primary table first.'),
+    fields: z.array(viewField).min(1).max(200),
+    joins: z.array(viewJoin).max(50).default([]),
+    selections: z.array(viewSelection).max(50).default([]),
+  })
+  .strict();
+export type ViewDefinition = z.infer<typeof viewDefinition>;
+
+/** Sections an update may replace. `kind` is fixed by the existing view. */
+export const viewChanges = z
+  .object({
+    description: shortText(60).optional(),
+    maintenanceStatus: maintenanceStatus.optional(),
+    deliveryClass: deliveryClass.optional(),
+    baseTables: z.array(tableName).min(1).max(10).optional(),
+    fields: z.array(viewField).min(1).max(200).optional(),
+    joins: z.array(viewJoin).max(50).optional(),
+    selections: z.array(viewSelection).max(50).optional(),
+  })
+  .strict();
+export type ViewChanges = z.infer<typeof viewChanges>;
+
+export const viewWriteInput = z.discriminatedUnion('operation', [
+  z
+    .object({
+      operation: z.literal('create'),
+      name: viewName.describe('DDIC view name (customer namespace, at most 16 characters).'),
+      package: packageName.describe('Transportable customer package of the new view.'),
+      transport: transportRequest.describe('Modifiable workbench request owned by the caller.'),
+      definition: viewDefinition,
+    })
+    .strict(),
+  z
+    .object({
+      operation: z.literal('update'),
+      name: viewName,
+      package: packageName.describe('The view’s real package.'),
+      transport: transportRequest,
+      expectedFingerprint: fingerprint.describe(
+        'Fingerprint of the definition this change is based on (Custom_NovaViewRead on this system).',
+      ),
+      changes: viewChanges.describe('Only the sections to replace; each listed section replaces the whole section.'),
+    })
+    .strict(),
+]);
+export type ViewWriteInput = z.infer<typeof viewWriteInput>;
 
 const up = (s: string): string => s.trim().toUpperCase();
 
-/** Upper-case every repository name of a transaction request (descriptions and values stay as given). */
-export function normalizeTransaction(t: TransactionInput): TransactionInput {
-  const base = { ...t, name: up(t.name), package: up(t.package), transport: up(t.transport) };
-  switch (base.kind) {
-    case 'TRAN_REPORT':
-      return {
-        ...base,
-        program: up(base.program),
-        ...(base.reportVariant ? { reportVariant: up(base.reportVariant) } : {}),
-      };
-    case 'TRAN_DIALOG':
-      return { ...base, program: up(base.program) };
-    case 'TRAN_PARAMETER':
-      return {
-        ...base,
-        parentTransaction: up(base.parentTransaction),
-        parameters: base.parameters.map((p) => ({ field: up(p.field), value: p.value })),
-      };
-    case 'TRAN_VARIANT':
-      return {
-        ...base,
-        parentTransaction: up(base.parentTransaction),
-        transactionVariant: up(base.transactionVariant),
-      };
-  }
-}
-
-/**
- * Upper-case every repository name of a view request and check the definition's consistency (SAP's
- * table-view rules the extension can check without the system). Throws one error listing all problems.
- */
-export function normalizeView(raw: ViewInput): ViewInput {
-  const v: ViewInput = {
-    ...raw,
-    name: up(raw.name),
-    package: up(raw.package),
-    transport: up(raw.transport),
+/** Upper-case every repository name and fill defaults, in a fixed key order (canonical form). */
+export function canonicalView(raw: ViewDefinition): ViewDefinition {
+  return {
+    kind: raw.kind,
+    description: raw.description,
+    maintenanceStatus: raw.maintenanceStatus ?? 'read_only',
+    ...(raw.deliveryClass ? { deliveryClass: raw.deliveryClass } : {}),
     baseTables: raw.baseTables.map(up),
-    fields: raw.fields.map((f) => ({ ...f, name: up(f.name), table: up(f.table), field: up(f.field) })),
-    joins: raw.joins.map((j) => ({
+    fields: raw.fields.map((f) => ({
+      name: up(f.name),
+      table: up(f.table),
+      field: up(f.field),
+      key: f.key ?? false,
+      ...(f.dataElement ? { dataElement: up(f.dataElement) } : {}),
+      ...(f.maintenanceFlag ? { maintenanceFlag: f.maintenanceFlag } : {}),
+    })),
+    joins: (raw.joins ?? []).map((j) => ({
       leftTable: up(j.leftTable),
       leftField: up(j.leftField),
       rightTable: up(j.rightTable),
       rightField: up(j.rightField),
     })),
-    selections: raw.selections.map((s) => ({ ...s, table: up(s.table), field: up(s.field) })),
+    selections: (raw.selections ?? []).map((s) => ({
+      table: up(s.table),
+      field: up(s.field),
+      operator: s.operator,
+      value: s.value,
+      connector: s.connector ?? 'AND',
+    })),
   };
+}
+
+/** SHA-256 of the canonical JSON: equal definitions have equal fingerprints. */
+export function viewFingerprint(def: ViewDefinition): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalView(def)))
+    .digest('hex');
+}
+
+/** SAP's table-view consistency rules the extension can check without the system. */
+export function viewProblems(v: ViewDefinition): string[] {
   const problems: string[] = [];
   const tables = new Set(v.baseTables);
   if (tables.size !== v.baseTables.length) problems.push('baseTables has duplicates.');
@@ -248,6 +187,9 @@ export function normalizeView(raw: ViewInput): ViewInput {
     if (!tables.has(f.table)) problems.push(`Field ${f.name}: table ${f.table} is not a basis table.`);
     if (names.has(f.name)) problems.push(`Duplicate view field ${f.name}.`);
     names.add(f.name);
+    if (f.maintenanceFlag && v.kind !== 'VIEW_MAINTENANCE') {
+      problems.push(`Field ${f.name}: maintenanceFlag needs a maintenance view.`);
+    }
   }
   for (const j of v.joins) {
     if (!tables.has(j.leftTable) || !tables.has(j.rightTable)) {
@@ -257,7 +199,6 @@ export function normalizeView(raw: ViewInput): ViewInput {
   for (const s of v.selections) {
     if (!tables.has(s.table)) problems.push(`Selection on ${s.table}: not a basis table.`);
   }
-  // Key fields must come first (SAP rule for table views).
   const firstNonKey = v.fields.findIndex((f) => !f.key);
   if (firstNonKey >= 0 && v.fields.slice(firstNonKey).some((f) => f.key)) {
     problems.push('Key fields must be listed before all non-key fields.');
@@ -265,34 +206,72 @@ export function normalizeView(raw: ViewInput): ViewInput {
   if (!v.fields.some((f) => f.key)) problems.push('At least one key field is required.');
   if (v.deliveryClass && v.kind !== 'VIEW_MAINTENANCE')
     problems.push('deliveryClass applies to maintenance views only.');
+  return problems;
+}
+
+/** Canonicalize and check; throws one error listing every problem. */
+export function normalizeView(raw: ViewDefinition): ViewDefinition {
+  const v = canonicalView(raw);
+  const problems = viewProblems(v);
   if (problems.length > 0) throw new Error(`nova-object-writer: invalid view definition: ${problems.join(' ')}`);
   return v;
 }
 
-// ── Answers ──────────────────────────────────────────────────────────────────────────────────────
-const message = z.object({ severity: z.enum(['S', 'I', 'W', 'E', 'A']), text: z.string().max(500) }).strict();
+/** Apply an update's sections to the current definition (each given section replaces the old one). */
+export function applyChanges(current: ViewDefinition, changes: ViewChanges): ViewDefinition {
+  const next: ViewDefinition = { ...current };
+  for (const [key, value] of Object.entries(changes)) {
+    if (value !== undefined) (next as Record<string, unknown>)[key] = value;
+  }
+  return next;
+}
 
-export const writeResponseSchema = z.object({
+// ── Answers ──────────────────────────────────────────────────────────────────────────────────────
+const envelope = {
   service: z.literal(SERVICE_ID),
   contractVersion: z.literal(CONTRACT_VERSION),
-  // Package of the service's own handler class (TADIR), compared with the configured local package.
+  // Package of the service's own classes (TADIR), compared with the configured local package.
   servicePackage: z.string().max(30),
+};
+const message = z.object({ severity: z.enum(['S', 'I', 'W', 'E', 'A']), text: z.string().max(500) }).strict();
+
+export const readResponseSchema = z.object({
+  ...envelope,
   result: z.object({
-    objectType: z.enum(['TRAN', 'VIEW']),
+    name: z.string().max(30),
+    exists: z.boolean().default(false),
+    package: z.string().max(30).optional(),
+    activationState: z.enum(['active', 'inactive', 'active_with_inactive_version']).optional(),
+    definition: viewDefinition.optional(),
+    messages: z.array(message).max(50).default([]),
+  }),
+});
+export type ReadResponse = z.infer<typeof readResponseSchema>;
+
+export const writeResponseSchema = z.object({
+  ...envelope,
+  result: z.object({
+    objectType: z.literal('VIEW'),
     name: z.string().max(30),
     kind: z.string().max(20),
     outcome: z.enum(['created', 'updated', 'refused', 'failed']),
     package: z.string().max(30).optional(),
     transport: z.string().max(20).optional(),
-    activation: z.enum(['active', 'inactive', 'failed', 'not_applicable']).optional(),
+    activation: z.enum(['active', 'inactive', 'failed']).optional(),
     maintenanceDialog: z.literal('not_generated').optional(),
     messages: z.array(message).max(50).default([]),
   }),
 });
 export type WriteResponse = z.infer<typeof writeResponseSchema>;
 
+const refusalSchema = z.object({
+  service: z.literal(SERVICE_ID),
+  contractVersion: z.literal(CONTRACT_VERSION),
+  error: z.string().max(500),
+});
+
 /** Parse and validate one service answer. Throws a clear error for anything unexpected. */
-export function parseServiceResponse(body: string): WriteResponse {
+export function parseServiceResponse<T>(body: string, schema: z.ZodType<T>): T {
   if (Buffer.byteLength(body, 'utf8') > MAX_RESPONSE_BYTES) {
     throw new Error(`nova-object-writer: the service answer exceeds ${MAX_RESPONSE_BYTES} bytes; refused.`);
   }
@@ -302,12 +281,12 @@ export function parseServiceResponse(body: string): WriteResponse {
   } catch {
     throw new Error('nova-object-writer: the service answer is not JSON; check the service path and installation.');
   }
-  const parsed = writeResponseSchema.safeParse(json);
-  if (!parsed.success) {
-    throw new Error(
-      `nova-object-writer: unrecognized service answer (expected service '${SERVICE_ID}' contract ` +
-        `${CONTRACT_VERSION}); check that the installed ABAP service matches this extension.`,
-    );
-  }
-  return parsed.data;
+  const parsed = schema.safeParse(json);
+  if (parsed.success) return parsed.data;
+  const refusal = refusalSchema.safeParse(json);
+  if (refusal.success) throw new Error(`nova-object-writer: the service refused the request: ${refusal.data.error}`);
+  throw new Error(
+    `nova-object-writer: unrecognized service answer (expected service '${SERVICE_ID}' contract ` +
+      `${CONTRACT_VERSION}); check that the installed ABAP service matches this extension.`,
+  );
 }

@@ -106,7 +106,10 @@ SAP API release data (SAP/abap-atc-cr-cv-s4hc, private cloud and on-premise, rea
 `RPY_TRANSACTION_INSERT` and `RPY_TRANSACTION_DELETE` (FUGR `STRAN_DT_API`, BC-SEC-AUT-TXN) are
 **classic APIs** (clean-core level B). No `RPY_TRANSACTION_UPDATE` exists in the list.
 
-**Decision (ADR-0014):** the fork creates customer transactions through the `nova-object-writer`
-extension and a Nova ICF service calling `RPY_TRANSACTION_INSERT`; create only; kinds report, dialog,
-parameter, variant; OO deferred. Parameter names, type codes and variant handling: **to verify live**
-(FEAT-105).
+**Decision (product owner, 17 December 2026; ADR-0014):** transactions are copied as they are, by
+transport of copies and TMS import, so neither core nor the fork writes them through an API. If a
+write is ever needed again, `RPY_TRANSACTION_INSERT` (classic API) through an extension service is the
+researched path; its formal parameters, type codes (report, dialog, parameter, variant), the
+`PARAM_VALUES` line type and the variant handling were never verified live, and a parameter
+transaction wrapping an SAP transaction (e.g. `SE16N` with edit flags) is a privilege-escalation
+pattern that would need an allowlist of parent transactions.

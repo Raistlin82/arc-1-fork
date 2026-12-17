@@ -1,90 +1,124 @@
-# Nova object writer (extension)
+# Nova object writer: DDIC views (extension)
 
 !!! warning "Fork extension, not yet qualified live"
     `nova-object-writer` belongs to the Nova fork of ARC-1
-    ([ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-transaction-and-view-writes-through-an-extension-service.md)).
-    Every object kind ships **switched off**, both in the extension and in the ABAP service, until
-    its live checks pass ([FEAT-105](roadmap.md#feat-105)). Every SAP interface in the ABAP sample is
+    ([ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md)).
+    Every write kind ships **switched off**, both in the extension and in the ABAP service, until its
+    live checks pass ([FEAT-105](roadmap.md#feat-105)). Every SAP interface in the ABAP sample is
     marked `VERIFY LIVE`.
 
-Nova moves customer objects from ECC to S/4HANA by double maintenance without retrofit: each object
-is created again in the S/4HANA **development** system and transported from there. ADT has no write
-resource for transaction codes or classic DDIC views on the releases Nova targets, so this extension
-writes them through a small Nova ABAP service in the local package `$ZNOVA`.
+Nova keeps customer objects in ECC and S/4HANA by double maintenance without retrofit. Identical
+copies (transactions, for example) travel by transport of copies. Classic DDIC views also need
+**adjustment**: the S/4HANA readiness ATC can report findings on a view over simplified tables, while
+the ECC original keeps changing. This extension reads a view completely on both systems, merges the
+changes three-way and writes the result on S/4HANA, on a transport. ADT has no structured read and no
+write for classic views on any release Nova targets, so it uses a small Nova ABAP service in `$ZNOVA`.
 
 ## How it fits together
 
 ```
-model ──► Custom_NovaTransactionCreate / Custom_NovaViewWrite      (ARC-1, write scope, audited)
-            │ kind switch · customer namespace · ctx.gates (packages, transport)
-            │ existing-object check (ADT) · service class in $ZNOVA (ADT)
-            ▼  POST /sap/bc/znova_obj_writer/{transaction|view}   (SAP_ALLOW_PLUGIN_RAW_WRITES + SAP_ALLOW_WRITES)
-       ZCL_NOVA_OBJECT_WRITER_HTTP ($ZNOVA, S/4 development system only)
-            │ client role · namespace · package/transport layer · modifiable request · S_DEVELOP
-            ▼
-       RPY_TRANSACTION_INSERT   |   RS_CORR_INSERT + DDIF_VIEW_PUT + DDIF_VIEW_ACTIVATE
+ECC instance                                   S/4HANA instance
+Custom_NovaViewRead ──► $ZNOVA service ──► DDIF_VIEW_GET   Custom_NovaViewRead ──► … ──► DDIF_VIEW_GET
+        │ (incoming, and base at copy time)                         │ (current, fingerprint)
+        └───────────────► Custom_NovaViewMerge (local, no SAP call) ◄┘
+                                     │ merged definition + conflicts
+                                     ▼
+                         Custom_NovaViewWrite (S/4HANA, write scope)
+                           kind switch · namespace · ctx.gates · real package · fingerprint
+                                     ▼  POST /view
+                         RS_CORR_INSERT + DDIF_VIEW_PUT + DDIF_VIEW_ACTIVATE
 ```
 
-| Tool | What it does | What it never does |
+| Tool | Scope | What it does |
 |---|---|---|
-| `Custom_NovaTransactionCreate` | Creates a customer transaction: report (`TRAN_REPORT`), dialog (`TRAN_DIALOG`), parameter (`TRAN_PARAMETER`, e.g. `SM30` with `VIEWNAME`/`UPDATE`) or variant (`TRAN_VARIANT`) | change or delete an existing transaction; OO transactions |
-| `Custom_NovaViewWrite` | Creates or replaces a database (`VIEW_DATABASE`), projection (`VIEW_PROJECTION`) or maintenance view (`VIEW_MAINTENANCE`) definition and activates it | generate the SE54 maintenance dialog; delete a view |
+| `Custom_NovaViewRead` | `read` | Full definition of one database, projection or maintenance view in the canonical format, with package, activation state and fingerprint. Works on ECC and S/4HANA. |
+| `Custom_NovaViewMerge` | `read` | Three-way merge of `base` (ECC at copy time), `current` (S/4HANA now) and `incoming` (ECC now); returns the merged definition, its fingerprint, the conflicts and consistency problems. No SAP call. |
+| `Custom_NovaViewWrite` | `write` | `create` with a full definition, or `update` with only the sections to replace and the `expectedFingerprint` from `Custom_NovaViewRead`; records the view on the request, writes and activates it. Never generates the SE54 dialog, never deletes. |
 
-Both answer with the outcome (`created`, `updated`, `refused`, `failed`), the package and request,
-the activation state (views) and SAP's messages. A maintenance view answers
-`maintenanceDialog: "not_generated"`: generate the dialog in SE54 yourself (see below).
+**Canonical format.** `kind` (`VIEW_DATABASE`, `VIEW_PROJECTION`, `VIEW_MAINTENANCE`), `description`,
+`maintenanceStatus` (`read_only` default, `read_change`, `read_change_restricted`), `deliveryClass`
+(maintenance views), `baseTables` (primary first), `fields` (`name`, `table`, `field`, `key`,
+optional `dataElement`, `maintenanceFlag` R/S/H), `joins` (`leftTable`, `leftField`, `rightTable`,
+`rightField`), `selections` (`table`, `field`, `operator`, `value`, `connector` to the next
+condition). Names are upper case; the fingerprint is SHA-256 of this JSON.
 
-## Which path, and why (evidence)
+**Merge rules.** Fields merge by view-field name, joins by their four parts, selections by table,
+field, operator and value, base tables by name with the primary table as a single value. A change on
+one side wins; the same change on both sides is taken once; different changes, or a change on one
+side and a removal on the other, are conflicts (the entry keeps `current` until a person decides).
+Then the merged view is checked again (key fields first, tables used, joins present).
 
-| Type | ADT write? | Path chosen | Evidence |
+**Update without lost changes.** `update` re-reads the S/4HANA definition and refuses when its
+fingerprint differs from `expectedFingerprint`: read again, merge again.
+
+## Typical flow (readiness finding on ZV_ORDERS)
+
+1. ECC instance: `Custom_NovaViewRead name=ZV_ORDERS` → `incoming` (and, at copy time, `base`; Nova
+   stores it with the copy).
+2. S/4HANA instance: `Custom_NovaViewRead name=ZV_ORDERS` → `current` and its fingerprint.
+3. `Custom_NovaViewMerge base current incoming` → merged definition; resolve every conflict.
+4. S/4HANA instance: `Custom_NovaViewWrite operation=update … expectedFingerprint=<2> changes=<the
+   changed sections>` on the Nova request.
+
+## Why this path (evidence)
+
+| Need | ADT? | Path | Evidence |
 |---|---|---|---|
-| `TRAN` | No on 7.50, 7.58, 8.16: `/sap/bc/adt/aps/iam/tran` absent from discovery, 404 | extension → `RPY_TRANSACTION_INSERT` (SAP classic API, level B) | [tran.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/tran.md#write-path-evidence-2026-12-17) |
-| `VIEW` | No: "Table views cannot be maintained using the Dictionary DDL in ADT" (ABAP docs) | extension → `DDIF_VIEW_PUT` (classic API) + `DDIF_VIEW_ACTIVATE` (internal) | [view.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/view.md#write-path-evidence-2026-12-17) |
-| SE54 dialog | No API | not automated ([FEAT-106](roadmap.md#feat-106)) | — |
+| full read | No: VIT `viewdv` URL returns metadata only; `/ddic/views` has no URI mapping on 7.50 | service → `DDIF_VIEW_GET` (classic API) | [view.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/view.md#write-path-evidence-2026-12-17) |
+| write | No: "Table views cannot be maintained using the Dictionary DDL in ADT" | `RS_CORR_INSERT` + `DDIF_VIEW_PUT` (classic) + `DDIF_VIEW_ACTIVATE` (internal) | same |
+| SE54 dialog | No API | manual ([FEAT-106](roadmap.md#feat-106)) | — |
+| transactions | No (`/aps/iam/tran` absent) | transport of copies, outside this extension | [tran.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/tran.md#write-path-evidence-2026-12-17) |
 
-If a future release advertises `/sap/bc/adt/aps/iam/tran`, core `SAPWrite` is the better path
-([FEAT-62](roadmap.md#feat-62)).
+## Enabling it
 
-## Enabling it in a Nova ARC-1 instance
+**ECC instance (read only).** `ARC1_PLUGINS` with the extension, nothing else; `SAP_ALLOW_WRITES`
+stays `false`. The read tool needs only the `read` scope; the service on ECC answers reads only
+(its write switches stay off).
 
-Load it only in the Nova ARC-1 instance that writes into the S/4HANA development system.
+**S/4HANA instance (writes).**
 
 | Setting | Value | Why |
 |---|---|---|
 | `ARC1_PLUGINS` | absolute path of `dist/extensions/nova-object-writer/index.js` | Loads the extension. |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` | `true` | Allows the POST to the ICF service. |
 | `SAP_ALLOW_WRITES` | `true` | Server write ceiling. |
-| `SAP_ALLOWED_PACKAGES` | the target packages, e.g. `ZMIG/**` — **never** `$ZNOVA`, `$*` or `*` | Applied to every object through `ctx.gates`. The extension **refuses** if `$ZNOVA` is allowed. |
+| `SAP_ALLOWED_PACKAGES` | the target packages, e.g. `ZMIG/**` — **never** `$ZNOVA`, `$*` or `*` | Applied to every view through `ctx.gates`. The extension **refuses** if `$ZNOVA` is allowed or cannot be decided. |
 | `SAP_ALLOWED_TRANSPORTS` | optional, e.g. `DEVK9*` | Applied to every request through `ctx.gates`. |
 | `SAP_DENY_ACTIONS` | at least `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit` | **Required.** `SAP_ALLOW_WRITES=true` would otherwise let the model write ABAP through core. |
-| `NOVA_OBJECT_WRITER_KINDS` | empty (default: all off); then only the kinds that passed the live checks, e.g. `TRAN_PARAMETER,VIEW_MAINTENANCE` | Per-kind switch. |
+| `NOVA_OBJECT_WRITER_KINDS` | empty (default: all off); then only the qualified kinds, e.g. `VIEW_DATABASE,VIEW_MAINTENANCE` | Per-kind switch. |
+| `NOVA_OBJECT_WRITER_BASE_TABLES` | `customer` (default) or `any` | `any` allows views over SAP tables; also set `c_allow_sap_base_tables` in the service. See the risk below. |
 | `NOVA_OBJECT_WRITER_NAMESPACES` | optional, e.g. `/NOVA/` | Customer namespaces besides Z and Y. SAP's are refused. |
 | `NOVA_OBJECT_WRITER_SERVICE_PATH` | default `/sap/bc/znova_obj_writer` | ICF node; never an ADT path. |
 | `NOVA_OBJECT_WRITER_PACKAGE` | default `$ZNOVA` | Local package of the service; must start with `$`. |
-| `NOVA_OBJECT_WRITER_HANDLER_CLASS` | default `ZCL_NOVA_OBJECT_WRITER_HTTP` | Its package is checked before every call. |
+| `NOVA_OBJECT_WRITER_HANDLER_CLASS` / `NOVA_OBJECT_WRITER_LOGIC_CLASS` | defaults `ZCL_NOVA_OBJECT_WRITER_HTTP` / `ZCL_NOVA_OBJECT_WRITER` | Both packages are checked before every call. |
 
-An invalid value stops server start. **Emergency switch:** add `Custom_NovaTransactionCreate` and/or
-`Custom_NovaViewWrite` to `SAP_DENY_ACTIONS`, or empty `NOVA_OBJECT_WRITER_KINDS`, and restart.
-ARC-1's audit records every call with the plugin name, user, arguments and outcome.
+An invalid value stops server start. **Emergency switch:** add `Custom_NovaViewWrite` to
+`SAP_DENY_ACTIONS` (or empty `NOVA_OBJECT_WRITER_KINDS`) and restart. ARC-1's audit records every call
+with the plugin name, user, arguments and outcome.
 
-## Installing the ABAP service (Basis, S/4HANA development system only)
+**Risk of `any`.** A view over an SAP table (e.g. `USR02`, HR tables) can expose its rows outside the
+table's authorization group. Give the new view the authorization group of its most sensitive basis
+table (SE11 → table maintenance) before releasing the request, and review such views like any other
+security-relevant change.
+
+## Installing the ABAP service (Basis, development systems only)
 
 The source is in
 [`docs/extensions/nova-object-writer/abap/`](https://github.com/Raistlin82/arc-1-fork/tree/main/docs/extensions/nova-object-writer/abap).
 ARC-1 never installs it.
 
 1. Complete the [live checks](#live-checks-before-first-use) on a disposable test system first.
-2. In the **development system only**, use (or create) the local package `$ZNOVA`. Never create it in
-   quality or production, never move its objects to a transportable package.
+2. In each development system (ECC for reads, S/4HANA for reads and writes) use the local package
+   `$ZNOVA`. Never in quality or production; never move the classes to a transportable package.
 3. Create `ZCL_NOVA_OBJECT_WRITER` and `ZCL_NOVA_OBJECT_WRITER_HTTP` from the sample. Correct every
-   `VERIFY LIVE` line for the release; then set `c_verified_<kind>` to `abap_true` only for the kinds
-   whose checks passed.
+   `VERIFY LIVE` line for the release. On S/4HANA set `c_verified_<kind>` to `abap_true` only for
+   the kinds whose checks passed; on ECC leave them all off.
 4. Create one SICF node (default `/sap/bc/znova_obj_writer`) with handler `ZCL_NOVA_OBJECT_WRITER_HTTP`,
-   logon through the normal (principal-propagation) procedure, no anonymous logon.
-5. Give the users of the Nova procedures `S_ICF` on the node, `S_DEVELOP` create/change for `TRAN`
-   and `VIEW` in the target packages, and the transport authorizations to add objects to their
-   requests (`S_TRANSPRT`). Nothing else.
-6. Set the extension settings above (`NOVA_OBJECT_WRITER_KINDS` with the same kinds) and restart.
+   normal (principal-propagation) logon, no anonymous logon.
+5. Authorizations of the Nova users: `S_ICF` on the node; `S_DEVELOP` display (`03`) for `VIEW`; on
+   S/4HANA also create/change (`01`/`02`) for `VIEW` in the target packages and the transport
+   authorizations to add objects to their own requests (`S_TRANSPRT`). Nothing else.
+6. Set the extension settings and restart.
 
 **After every support package or upgrade** repeat the live checks. **To remove it,** delete the node
 and the two classes.
@@ -92,30 +126,28 @@ and the two classes.
 ## The maintenance dialog (SE54) is a separate case
 
 A maintenance view becomes maintainable in SM30 only after SE54 generates its function group,
-screens and `TVDIR` entry. SAP offers no released or classic API for this generation, and generating
-code is outside ADR-0014. After `Custom_NovaViewWrite` reports `activation: "active"`, a developer
-generates the dialog in SE54 on the same request (function group in the target package, one- or
-two-step, the authorization group of the ECC original). `Custom_NovaTransactionCreate` with kind
-`TRAN_PARAMETER`, `parentTransaction: "SM30"` and parameters `VIEWNAME=<view>`, `UPDATE=X` then
-creates the customer transaction for it.
+screens and `TVDIR` entry. There is no released or classic API for this, and generating code is
+outside ADR-0014. After `Custom_NovaViewWrite` reports `activation: "active"` (and
+`maintenanceDialog: "not_generated"`), a developer generates or regenerates the dialog in SE54 on the
+same request, with the function group, screen numbers and authorization group of the ECC original.
 
 ## Live checks before first use
 
 All marked **da provare dal vivo**; record the release, the result and the corrected sample.
 
-1. `SE37 RPY_TRANSACTION_INSERT` on the target release: formal parameter names used by the sample,
-   the transaction-type codes (`R`, `D`, `P`, `V`), the `PARAM_VALUES` line type, how a report variant
-   and a transaction variant are passed, and that the transaction lands on the given request.
-2. One transaction per kind created in a test package on a test request; read it back with
-   `SAPRead type=TRAN` and SE93; confirm `TADIR` package and the request entry.
-3. `SE37 DDIF_VIEW_PUT`: `DD25V`/`DD26V`/`DD27P`/`DD28J`/`DD28V` field names, `VIEWCLASS` values
-   (`D`, `P`, `C`), `VIEWGRANT` values, how `DD28V` stores constants and connectors.
-4. `RS_CORR_INSERT` with `OBJECT_CLASS = 'DICT'`: puts `R3TR VIEW <name>` on the request.
-5. Activation: `DDIF_VIEW_ACTIVATE` (internal) versus the classic API `RS_DD_CHECK_ACTIVATE`; keep
-   the one that activates and reports errors reliably; record the return codes.
-6. Update of an existing view: definition fully replaced, still on the same request, still active.
-7. The ADT VIT metadata URL answers **404** for a missing transaction/view (the extension treats 404
-   as "absent" and any other error as a refusal).
-8. Refusals: SAP name, `$` package, released request, a task instead of a request, a package without
-   transport layer, a user without `S_DEVELOP`, an unknown JSON key, a POST without the headers.
+1. `SE37 DDIF_VIEW_GET` on ECC and S/4HANA: parameters, `GOTSTATE` values, `DD27P-ROLLNAMEVI` and
+   `RDONLY`, `DD28V-CONSTANTS`/`AND_OR`; for maintenance views whether the joins come from `DD28J`
+   or from the foreign-key columns of `DD26V`.
+2. Read one view of each kind on both systems; compare with SE11; read twice and compare fingerprints.
+3. `SE37 DDIF_VIEW_PUT`: structure fields, `VIEWCLASS` values (`D`, `P`, `C`), `VIEWGRANT` values.
+4. `RS_CORR_INSERT` with `OBJECT_CLASS = 'DICT'`: puts `R3TR VIEW <name>` on the request and task.
+5. Activation: internal `DDIF_VIEW_ACTIVATE` versus classic `RS_DD_CHECK_ACTIVATE`; keep the one
+   that activates and reports errors reliably; record the return codes.
+6. Create, then update one section; confirm the other sections are unchanged, the view stays on the
+   request and active; confirm a concurrent SE11 change makes the update refuse (fingerprint).
+7. The ADT VIT metadata URL answers **404** for a missing view (the extension treats 404 as absent and
+   any other error as a refusal).
+8. Refusals: SAP name, SAP basis table with `customer`, `$` package, released request, another
+   user's request without own task, package without transport layer, user without `S_DEVELOP`,
+   unknown JSON key, POST without the headers, non-development client.
 9. `SAP_ALLOWED_PACKAGES` with a subtree rule (`ZMIG/**`) resolves the hierarchy for a child package.
