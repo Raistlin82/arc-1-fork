@@ -4,9 +4,12 @@
 `CUAD` is the LIMU sub-object that holds the whole user interface (Menu Painter, SE41) of one
 program: GUI statuses, function codes, menu bars and menus, application toolbars, function-key
 settings and GUI titles. There is no R3TR `CUAD`; it belongs to `R3TR PROG` or `R3TR FUGR`. **ADT has
-no CUA resource**; Eclipse opens SE41 in SAP GUI. Core ARC-1 cannot read or write it. The fork
-reaches it through the `nova-object-writer` extension
-([ADR-0014](../../../adr/0014-dynpro-and-gui-status-through-a-nova-object-service.md)).
+no CUA resource**; Eclipse opens SE41 in SAP GUI. Core ARC-1 cannot read or write it.
+
+**Decision of the product owner (2026-12-17):** GUI statuses are copied unchanged with a transport of
+copies + TMS import (they travel inside `R3TR PROG` / `R3TR FUGR`); Nova builds no read or write path
+for them. The parked design (commit `6e8723a`, branch `feat/nova-fase-f-dynpro-cua`) shows how it
+would be done if that ever changes.
 
 ## TADIR / transport ground truth
 - **Transport**: `LIMU CUAD <program>`; texts travel with it.
@@ -25,14 +28,14 @@ reaches it through the `nova-object-writer` extension
 the `CUA` XML node with exactly these components; `deserialize_cua` skips an empty CUA, builds the
 `TRKEY` from TADIR, corrects `ADM` (`auto_correct_cua_adm`), sets `sy-tcode = 'SE41'` as a workaround
 for the checks of SAP note 2159455, writes state inactive with `RS_CUA_INTERNAL_WRITE` and activates
-`CUAD` afterwards. The Nova service follows this; it refuses an empty CUA instead of skipping it
-(an empty write would delete every status). `auto_correct_cua_adm` is not reproduced (open live check).
+`CUAD` afterwards. A writer must refuse an empty CUA instead of skipping it (an empty write would delete
+every status).
 
-## Nova format and merge
-`nova-object/1` with sections `ADM` (merged per component) and the eleven tables (one row per line,
-rows sorted canonically: their order carries no meaning because each row holds its own key and
-position fields). See `src/extensions/nova-object-writer/{contract,merge}.ts`.
+## Stable text format (if ever needed)
+`ADM` one line per component, the eleven tables one row per line, rows sorted canonically (each row
+holds its own key and position fields, so order carries no meaning). Implemented in the parked commit
+`6e8723a`.
 
 ## Verdict
 - **ADT**: not available.
-- **Live verification**: pending — see `docs_page/nova-object-writer.md`.
+- **Live verification**: not needed while statuses are copied with transports of copies.

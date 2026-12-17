@@ -6,9 +6,14 @@
 (7.50, 7.58, 8.16, BTP): no discovery collection, no source, no metadata. ADT (Eclipse) opens a
 screen in embedded SAP GUI (SE51). Core ARC-1 therefore reads and writes the program's ABAP and
 flow-logic *modules*, never the screen itself (`src/adt/client.ts` notes that dynpros and GUI status
-are not reachable; `src/adt/transport-diff.ts` reports them as `notCompared`). The fork reaches them
-only through the `nova-object-writer` extension and a Nova ICF service
-([ADR-0014](../../../adr/0014-dynpro-and-gui-status-through-a-nova-object-service.md)).
+are not reachable; `src/adt/transport-diff.ts` reports them as `notCompared`).
+
+**Decision of the product owner (2026-12-17):** Nova copies screens unchanged with a transport of
+copies + TMS import (they travel inside `R3TR PROG` / `R3TR FUGR`). A Nova write path for screens is
+built **only if** the live readiness-ATC test below finds findings located in screens. A complete,
+unit-tested design (extension `nova-object-writer`, read/write ICF services, `nova-object/1` format,
+three-way merge) was written and then parked: it is in commit `6e8723a` on branch
+`feat/nova-fase-f-dynpro-cua` and can be revived from there.
 
 ## TADIR / transport ground truth
 - **TADIR**: none of its own; the screen belongs to `R3TR PROG <program>` or `R3TR FUGR <group>`.
@@ -45,13 +50,28 @@ where the dictionary would switch them on, and deletes screens missing from the 
 `RS_SCRP_DELETE`. The Nova service follows the same read/insert normalizations, **does not** write
 the native part (refused in contract 1) and **never deletes** a screen.
 
-## Nova format
-`nova-object/1` keeps abapGit's component names (`HEADER`, `CONTAINERS`, `FIELDS`, `FLOW_LOGIC` and
-the DDIC field names inside), emitted by `CALL TRANSFORMATION id` in asJSON with initial components
-suppressed; the extension sorts keys and drops initial values so documents of different releases
-compare equal. See `src/extensions/nova-object-writer/contract.ts`.
+## Stable text format (for a later comparison)
+If screens ever need comparing, the stable form is abapGit's: the components `HEADER`,
+`CONTAINERS`, `FIELDS`, `FLOW_LOGIC` with SAP's DDIC field names inside, serialized by
+`CALL TRANSFORMATION id` with `initial_components = 'suppress'` (asJSON or asXML), keys sorted and
+initial values dropped so that ECC and S/4HANA structures with extra initial components compare
+equal; then one line per header component, per element row and per flow-logic line, which a plain
+diff3 can merge. The parked commit `6e8723a` implements and tests exactly this (`nova-object/1`).
+
+## Live test that decides on a screen write path
+1. Pick 10–20 customer programs and function groups of the ECC that have screens, including ones
+   with dictionary fields affected by simplifications (e.g. material number `MATNR`, amount fields).
+2. Run the S/4HANA readiness ATC on them with the check variant of the target release
+   (`S4HANA_READINESS_<release>`; from an S/4HANA or central check system against the ECC, e.g.
+   `SAPDiagnose action=atc_remote` or `atc` with that variant), and export the findings.
+3. For each finding record object type and location (`PROG`/`FUGR` include and line vs. screen
+   `DYNP`). Also activate the copied programs on S/4HANA after the transport of copies and note any
+   screen generation errors (SE51) or field-length warnings.
+4. Decision: findings only in ABAP source → screens stay a plain copy, no Nova write path. Findings or
+   generation errors located in screens → revive the parked `DYNP` write (commit `6e8723a`), with its
+   own live checks, and amend the plan.
 
 ## Verdict
 - **ADT**: not available (no resource on 7.50/7.58/8.16/BTP). Evidence: discovery fixtures in
   `tests/fixtures/xml/discovery*.xml` contain no dynpro collection; Eclipse delegates to SAP GUI.
-- **Live verification**: pending — see the live checks in `docs_page/nova-object-writer.md`.
+- **Live verification**: pending — the readiness-ATC test above decides whether any write is needed.

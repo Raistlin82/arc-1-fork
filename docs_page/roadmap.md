@@ -105,7 +105,7 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
-| [FEAT-105](#feat-105) | Live qualification of the Nova screen and GUI-status transfer | P1 | M | Needs environment | Integration |
+| [FEAT-105](#feat-105) | Screen (dynpro) write path for Nova only if readiness ATC flags screens | P2 | M | Needs environment | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -977,26 +977,27 @@ class include that is absent instead of reading SAP's placeholder text; replace 
 an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
 <a id="feat-105"></a>
-### FEAT-105 — Live qualification of the Nova screen and GUI-status transfer
+### FEAT-105 — Screen (dynpro) write path for Nova only if readiness ATC flags screens
 
-- **Priority / effort / status:** P1 / M / Needs environment
+- **Priority / effort / status:** P2 / M / Needs environment
 - **Category:** Integration
 
-**Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-dynpro-and-gui-status-through-a-nova-object-service.md)
-and the `nova-object-writer` extension (read DYNP/CUAD on ECC and S/4HANA, three-way merge of
-`nova-object/1` documents, write into S/4HANA on a transport through a local Nova ICF service) are
-covered by unit tests and an abaplint parse only. Every type is off in the extension and in the write
-service. Unverified: asJSON round trip between ECC and S/4HANA structures, `RS_CORR_INSERT` object
-classes `DYNP`/`CUAD` in silent mode, `RPY_DYNPRO_INSERT` overwrite and version, `RS_CUA_INTERNAL_WRITE`
-with the `SE41` workaround and `ADM` correction, the activation APIs, `TRNSPACE` semantics and the
-authorizations. Open product-owner decision: may the read-only service be installed on the ECC (or
-does Nova import abapGit exports instead)?
+**Idea.** ADT has no resource for classic screens (`DYNP`) or GUI statuses (`CUAD`) on any release
+([DYNP research](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/dynp.md),
+[CUAD research](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/cuad.md)).
+The product owner decided on 17 December 2026 that Nova copies both unchanged with a transport of
+copies + TMS import; GUI statuses need nothing more. Screens need a Nova write path (through an
+extension and a local ICF service using `RPY_DYNPRO_READ`/`RPY_DYNPRO_INSERT`, ADR-0009) only if the
+S/4HANA readiness ATC finds findings located in screens. A complete, unit-tested design (extension
+`nova-object-writer`, `nova-object/1` format with abapGit's DDIC names, three-way merge, gated write
+on a transport) is parked in commit `6e8723a` on branch `feat/nova-fase-f-dynpro-cua`; its ADR draft
+was numbered 0014 and must be renumbered if revived.
 
-**Resume with.** The product owner's answer on the ECC service, then a disposable ECC and S/4HANA
-pair where Basis installs the samples in `$ZNOVA`, runs the [live checks](nova-object-writer.md#live-checks-before-first-use)
-type by type, and switches each type on only after it passed; fix the samples and the contract in the
-same change. Follow-ups: native layouts (splitters), screen deletion, and further Phase F types
-(transactions, maintenance views) as new operations of the same extension.
+**Resume with.** The live test in the DYNP research file (readiness ATC on 10–20 customer programs
+and function groups with screens, then activation after the transport of copies). Findings only in
+ABAP source → close this item. Findings or generation errors in screens → revive the `DYNP` part of
+the parked commit with its live checks; also decide whether the read-only service may be installed
+on the ECC.
 
 <a id="feat-102"></a>
 ### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service
