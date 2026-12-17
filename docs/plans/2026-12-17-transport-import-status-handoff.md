@@ -24,12 +24,26 @@ unitari con risposte SAP simulate, nessuna è una prova dal vivo.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `be28cee` (codice e test). Il commit successivo aggiunge solo questo
-  documento.
-- **Rapporto della prima verifica:** `docs/audit/2026-12-17-verifica-transport-imports.md` sul ramo
+- **Commit da verificare:** `b6a58db` (codice e test). Il commit successivo aggiunge solo
+  l'aggiornamento di questo documento.
+- **Seconda verifica:** `docs/audit/2026-12-17-verifica-transport-imports-2.md` sul ramo
+  `verifica/transport-imports-2-2026-12-17`, verificato a `2d4f681`: 0 BLOCCANTI, 0 IMPORTANTI, tre
+  SEGUITI nuovi (N1–N3), tutti corretti qui sotto.
+- **Prima verifica:** `docs/audit/2026-12-17-verifica-transport-imports.md` sul ramo
   `verifica/transport-imports-2026-12-17` (`dd155ca`), verificato a `e09bdd2`.
 
-### Punti del rapporto corretti
+### Punti della seconda verifica corretti
+
+| Punto | Commit | Test (rosso prima, verde dopo) |
+|---|---|---|
+| N1 — guida Nova e skill senza `incomplete`, esempio `target="QAS"` | `36dcd2b` | `transport-imports.verifica2.test.ts` W1 |
+| N2 — controllo incrociato TPSTAT tagliato a 10 righe decideva lo stesso | `b6a58db` (anche ADR-0017 punto 4) | `transport-imports.verifica2.test.ts` W2 |
+| N3 — «solo gli errori SAP degradano» senza test in `readCacheEnd` e `readContradictingSids` | `f7b52d8` | `transport-imports.test.ts` «an ARC-1 error on the TPALOGHDR / cross-check read fails the call» (rossi con le mutazioni N5/N6, provato) e «an AdtApiError on the … read degrades» |
+
+K1 e K2 (controlli) restano verdi. Le prove W1, W2, K1, K2 sono nel ramo
+(`tests/unit/handlers/transport-imports.verifica2.test.ts`, copiate dal ramo di verifica).
+
+### Punti della prima verifica corretti
 
 | Punto | Commit | Test (rosso prima, verde dopo) |
 |---|---|---|
@@ -49,12 +63,15 @@ unitari con risposte SAP simulate, nessuna è una prova dal vivo.
 - **Qualifica dal vivo (FEAT-110).** Formati, autorizzazioni `S_TABU_*`, aggiornamento di TPALOG,
   passo accelerato `i`: niente di questo è provato su un sistema vero.
 - **Integrazione ed E2E** non lanciati: servono credenziali SAP.
+- **Variante «full» su BTP** (nota della seconda verifica): `btp-full-textsearch-on` mostra
+  `import_status`; su ABAP Cloud SAP rifiuterà quasi certamente TPALOG/TPSTAT e l'azione risponde con un
+  errore. Coerente con `released_list source=tables`; la conferma della variante è del PO.
 
-## Gate su `be28cee`
+## Gate su `b6a58db`
 
-Tutti con uscita 0: `npm ci`, `npm run typecheck`, `npm run lint`, `npm run validate:policy`,
-`npm run build`, `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`,
-`npm test` (487 file, 13.076 test verdi).
+Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
+`npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
+(488 file, 13.086 test verdi).
 
 ## Roadmap
 
