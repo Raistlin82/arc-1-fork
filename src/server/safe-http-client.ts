@@ -20,10 +20,19 @@
 import type { AdtClient } from '../adt/client.js';
 import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
 import type { AdtHttpClient, AdtResponse } from '../adt/http.js';
-import { checkOperation, OperationType, type OperationTypeCode, type SafetyConfig } from '../adt/safety.js';
+import {
+  checkOperation,
+  decidePackageAllowed,
+  isTransportInWhitelist,
+  OperationType,
+  type OperationTypeCode,
+  type SafetyConfig,
+  SUBTREE_SUFFIX,
+} from '../adt/safety.js';
 import { hasRequiredScope, type Scope } from '../authz/policy.js';
 import { READ_ONLY_CLIENT_KEYS, type ReadOnlyAdtClient } from '../public/read-only-client.js';
-import type { PluginRunOps } from '../public/types.js';
+import type { PluginDataReader, PluginGates, PluginRunOps } from '../public/types.js';
+import { isActionDenied } from './deny-actions.js';
 
 /** The gated HTTP surface a plugin tool receives as `ctx.http`. GET/HEAD always; POST/PUT/DELETE to
  *  NON-ADT paths only when the server opts in — see {@link createSafeHttpClient}. */
@@ -229,4 +238,123 @@ export function createPluginRunOps(
       return res.body;
     },
   };
+}
+
+/** ABAP package name: optional namespace, then letters/digits/underscore/`$`; at most 30 characters. */
+const ABAP_PACKAGE_NAME = /^(?=.{1,30}$)(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/;
+/** Transport request number: `<SID>K<6 digits>`. */
+const TRANSPORT_REQUEST = /^[A-Z0-9]{3}K[0-9]{6}$/;
+
+/**
+ * Build `ctx.gates` (ADR-0016): the server ceiling's package and transport rules as checks. An
+ * extension writing through its own non-ADT service cannot be seen by core's package gate, so it
+ * asks here with the object's real package. Uses the per-request client's safety (server ceiling ∧
+ * user) and its hierarchy resolver, exactly as core's ADT write path does. Refusals carry a generic
+ * message: the allowlists themselves are never revealed to the extension.
+ */
+export function createPluginGates(client: AdtClient, opLabel: string): PluginGates {
+  const normalizePackage = (pkg: string): string => {
+    const upper = typeof pkg === 'string' ? pkg.trim().toUpperCase() : '';
+    if (!ABAP_PACKAGE_NAME.test(upper)) {
+      throw new AdtSafetyError(`Extension tool '${opLabel}': invalid ABAP package name '${String(pkg)}'.`);
+    }
+    return upper;
+  };
+  /** true/false on an explicit decision; throws when the decision cannot be made (fail-closed). */
+  async function decide(pkg: string): Promise<boolean> {
+    const safety = client.safety;
+    // Plugins are not loaded in multi-target mode; refuse rather than approximate its two-list rule.
+    if (safety.multiTargetWrite) {
+      throw new AdtSafetyError(`Extension tool '${opLabel}': package gates are unavailable in multi-target mode.`);
+    }
+    const decision = decidePackageAllowed(safety, pkg);
+    if (decision !== 'needs-hierarchy') return decision === 'allowed';
+    const resolver = client.getPackageHierarchyResolver();
+    let matched = false;
+    for (const rule of safety.allowedPackages) {
+      const upper = rule.toUpperCase();
+      if (!upper.endsWith(SUBTREE_SUFFIX)) continue;
+      const root = upper.slice(0, -SUBTREE_SUFFIX.length);
+      if (!root) continue;
+      try {
+        if (await resolver.isDescendantOrSelf(root, pkg)) matched = true;
+      } catch {
+        // Every root is evaluated; any failure makes the whole decision unknown (never "denied").
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': the package hierarchy of '${pkg}' could not be verified; refused.`,
+        );
+      }
+    }
+    return matched;
+  }
+  return Object.freeze({
+    async checkObjectPackage(pkg: string): Promise<void> {
+      const upper = normalizePackage(pkg);
+      if (!(await decide(upper))) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': package '${upper}' is not allowed by SAP_ALLOWED_PACKAGES.`,
+        );
+      }
+    },
+    async isObjectPackageAllowed(pkg: string): Promise<boolean> {
+      return decide(normalizePackage(pkg));
+    },
+    checkTransportRequest(transport: string): void {
+      const upper = typeof transport === 'string' ? transport.trim().toUpperCase() : '';
+      if (!TRANSPORT_REQUEST.test(upper)) {
+        throw new AdtSafetyError(`Extension tool '${opLabel}': invalid transport request '${String(transport)}'.`);
+      }
+      if (!isTransportInWhitelist(client.safety, upper)) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': transport request '${upper}' is not allowed by SAP_ALLOWED_TRANSPORTS.`,
+        );
+      }
+    },
+  });
+}
+
+/**
+ * Build `ctx.data` (ADR-0016): table reads for extension tools through core's `runTableQuery`, so
+ * `SAP_ALLOW_DATA_PREVIEW` (checkOperation Query), `SAP_BLOCKED_DATA_SOURCES` and the data-result
+ * memory limits apply exactly as for `SAPQuery TABLE_QUERY`. On top: the server opt-in
+ * `SAP_ALLOW_PLUGIN_DATA_READ`, a tool that declares `data` (or `sql`) scope, explicit columns, and no
+ * free SQL. Plugins remain trusted in-process code; this is an API boundary, not a sandbox.
+ */
+export function createPluginDataReader(
+  client: AdtClient,
+  allowPluginDataRead: boolean,
+  toolScope: Scope,
+  opLabel: string,
+  denyActions: readonly string[] = [],
+): PluginDataReader {
+  const reader: PluginDataReader = {
+    async tableQuery(table, query) {
+      if (!allowPluginDataRead) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}' tried to read table data, but plugin data reads are disabled. ` +
+            'Set SAP_ALLOW_PLUGIN_DATA_READ=true (and SAP_ALLOW_DATA_PREVIEW=true) to allow it.',
+        );
+      }
+      if (!hasRequiredScope([toolScope], 'data')) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}' declares scope '${toolScope}' and may not read table data (needs scope 'data').`,
+        );
+      }
+      // The administrator's denial of table queries covers extensions too.
+      if (isActionDenied('SAPRead', 'TABLE_QUERY', [...denyActions])) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}': table queries are denied by SAP_DENY_ACTIONS (SAPRead.TABLE_QUERY).`,
+        );
+      }
+      if (!Array.isArray(query?.columns) || query.columns.length === 0) {
+        throw new AdtSafetyError(`Extension tool '${opLabel}': ctx.data.tableQuery needs explicit columns.`);
+      }
+      return client.runTableQuery(table, {
+        columns: [...query.columns],
+        ...(query.where ? { where: query.where.map((w) => ({ ...w })) } : {}),
+        ...(query.maxRows !== undefined ? { maxRows: query.maxRows } : {}),
+      });
+    },
+  };
+  return Object.freeze(reader);
 }

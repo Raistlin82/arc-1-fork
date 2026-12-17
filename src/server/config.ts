@@ -208,6 +208,11 @@ export const CLI_CONFIG_OPTION_SPECS: readonly CliConfigOptionSpec[] = [
     valueName: 'boolean',
     description: 'Enable plugin non-ADT writes (true/false)',
   },
+  {
+    name: 'allow-plugin-data-read',
+    valueName: 'boolean',
+    description: 'Enable plugin table reads through ctx.data (true/false)',
+  },
   { name: 'abaplint-config', valueName: 'path', description: 'Custom abaplint configuration file' },
   { name: 'lint-before-write', valueName: 'boolean', description: 'Lint before source writes (true/false)' },
   { name: 'check-before-write', valueName: 'boolean', description: 'Run SAP syntax check before writes (true/false)' },
@@ -1050,6 +1055,14 @@ export function resolveConfig(args: string[]): { config: ServerConfig; sources: 
     'SAP_ALLOW_PLUGIN_RAW_WRITES',
     false,
     'allowPluginRawWrites',
+  );
+  // Opt-in: let `data`-scoped plugin tools read tables through ctx.data (core TABLE_QUERY path, so
+  // SAP_ALLOW_DATA_PREVIEW, SAP_BLOCKED_DATA_SOURCES and the data-result limits still apply).
+  config.allowPluginDataRead = resolveBool(
+    'allow-plugin-data-read',
+    'SAP_ALLOW_PLUGIN_DATA_READ',
+    false,
+    'allowPluginDataRead',
   );
 
   // ── Lint ───────────────────────────────────────────────────────────

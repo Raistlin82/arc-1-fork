@@ -107,6 +107,8 @@ sequence.
 | [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
 | [FEAT-105](#feat-105) | Live qualification of released-transport read and Customizing create | P1 | S | Needs environment | Integration |
 | [FEAT-106](#feat-106) | Live qualification of the Nova retrofit import | P1 | M | Needs environment | Integration |
+| [FEAT-107](#feat-107) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
+| [FEAT-108](#feat-108) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
@@ -1018,6 +1020,48 @@ released into a transport directory shared with an S/4HANA test development syst
 [the operator guide](nova-retrofit.md#live-checks-before-first-use), fix the sample and the contract in
 the same change, then set the qualification switches.
 
+<a id="feat-107"></a>
+### FEAT-107 — Live qualification of the Nova DDIC-view read, merge and write
+
+- **Priority / effort / status:** P1 / M / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0016](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0016-ddic-view-read-merge-write-through-an-extension-service.md)
+and the `nova-object-writer` extension (full view read through `DDIF_VIEW_GET` on S/4HANA and from the DDIC tables on ECC, local three-way merge,
+create/section update through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
+new `ctx.gates`) are covered by unit tests, real-dispatcher boundary tests and an abaplint parse only.
+Every write kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verified_*` constants).
+Unverified: `DDIF_VIEW_GET`/`DDIF_VIEW_PUT` parameters and DD structure fields (`ROLLNAMEVI`, `RDONLY`,
+`DD28V` constants and connectors, maintenance-view joins in `DD28J` or `DD26V`), `VIEWCLASS`/`VIEWGRANT`
+values, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the classic
+`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, and the `S_DEVELOP`/`S_TRANSPRT` checks. ECC read without ABAP (`Custom_NovaViewReadDdic`
+through the new `ctx.data`): DD column names and formats, `DD25T` language keys, `CONSTANTS`
+quoting, maintenance-view joins, and freestyle data preview on the ECC release. Deferred: deletion,
+help views, negated selection conditions, per-entry merge instructions.
+
+**Resume with.** A disposable ECC and S/4HANA pair: on ECC read one view of each kind from the DDIC
+tables; on S/4HANA Basis installs the sample in `$ZNOVA`, reads the same views (fingerprints must
+match after a transport of copies), creates and updates one per kind on a test request, and records
+every check in [the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the
+sample and the contract and turn on only the qualified kinds, in the same change.
+
+<a id="feat-108"></a>
+### FEAT-108 — SE54 maintenance-dialog generation for Nova views
+
+- **Priority / effort / status:** P2 / M / Needs research
+- **Category:** Integration
+
+**Idea.** After `Custom_NovaViewWrite` activates a maintenance view, also generate its maintenance
+dialog (function group, screens, `TVDIR`) as SE54 does, instead of a manual SE54 step.
+
+**Why it remains.** SAP offers no released or classic API for the generation (only
+`VIEW_MAINTENANCE_CALL`, which runs a dialog); generating code and screens is outside ADR-0016 and
+needs its own ADR and security review. The manual SE54 step is documented in the
+[operator guide](nova-object-writer.md#the-maintenance-dialog-se54-is-a-separate-case).
+
+**Resume when.** FEAT-107 qualified the view kinds and the volume of maintenance views makes the
+manual step a bottleneck; start with an SAP-documented generation interface for the target release.
+
 <a id="feat-102"></a>
 ### FEAT-102 — Read SAP note text from `CWBNTDATA` without a service
 
@@ -1095,6 +1139,10 @@ fallback behavior, then validate the read/write APIs on two releases.
 
 **Unblock when.** A supported SAP release advertises a usable ADT endpoint and a live create/read
 contract can be captured.
+
+**Related.** The fork's Nova program copies transactions to S/4HANA by transport of copies; the
+`RPY_TRANSACTION_INSERT` research is kept in the TRAN type evidence (ADR-0016). That does not unblock
+a core `SAPWrite type=TRAN`.
 
 <a id="feat-70"></a>
 ### FEAT-70 — Additional table technical settings

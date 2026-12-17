@@ -5,6 +5,8 @@ import { AdtSafetyError } from '../../../src/adt/errors.js';
 import type { AdtHttpClient } from '../../../src/adt/http.js';
 import { defaultSafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import {
+  createPluginDataReader,
+  createPluginGates,
   createPluginRunOps,
   createReadOnlyAdtClient,
   createSafeHttpClient,
@@ -279,5 +281,134 @@ describe('createReadOnlyAdtClient (runtime escape-hatch guard, review B1)', () =
     expect(() => {
       (ro as { http?: unknown }).http = { get: vi.fn() };
     }).toThrow();
+  });
+});
+
+describe('createPluginGates (ADR-0016)', () => {
+  const clientWith = (safety: ReturnType<typeof defaultSafetyConfig>, resolver: unknown = null) =>
+    ({ safety, getPackageHierarchyResolver: () => resolver }) as unknown as AdtClient;
+
+  it('applies SAP_ALLOWED_PACKAGES exactly like core, fail-closed', async () => {
+    const gates = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowedPackages: ['Z*'] }), 'Custom_X');
+    await expect(gates.checkObjectPackage('zmig')).resolves.toBeUndefined();
+    await expect(gates.checkObjectPackage('$ZNOVA')).rejects.toThrow(AdtSafetyError);
+    await expect(gates.checkObjectPackage('SAPPKG')).rejects.toThrow(
+      /'SAPPKG' is not allowed by SAP_ALLOWED_PACKAGES\.$/,
+    );
+    await expect(gates.isObjectPackageAllowed('$ZNOVA')).resolves.toBe(false);
+    await expect(gates.isObjectPackageAllowed('ZX')).resolves.toBe(true);
+    await expect(gates.checkObjectPackage('bad name!')).rejects.toThrow(/invalid ABAP package name/);
+  });
+
+  it('resolves subtree rules through the client hierarchy resolver', async () => {
+    const resolver = {
+      isDescendantOrSelf: vi.fn(async (root: string, pkg: string) => root === 'ZROOT' && pkg === 'ZCHILD'),
+    };
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedPackages: ['ZROOT/**'] }, resolver),
+      'Custom_X',
+    );
+    await expect(gates.checkObjectPackage('ZCHILD')).resolves.toBeUndefined();
+    await expect(gates.checkObjectPackage('ZOTHER')).rejects.toThrow(AdtSafetyError);
+    await expect(gates.isObjectPackageAllowed('ZOTHER')).resolves.toBe(false);
+  });
+
+  it('never answers "not allowed" when the hierarchy cannot be resolved (fail-closed)', async () => {
+    const resolver = {
+      isDescendantOrSelf: vi.fn(async () => {
+        throw new Error('timeout');
+      }),
+    };
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedPackages: ['ZROOT/**'] }, resolver),
+      'Custom_X',
+    );
+    await expect(gates.isObjectPackageAllowed('$ZNOVA')).rejects.toThrow(/could not be verified/);
+    await expect(gates.checkObjectPackage('ZCHILD')).rejects.toThrow(/could not be verified/);
+  });
+
+  it('refuses in multi-target mode instead of approximating its rules', async () => {
+    const gates = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), multiTargetWrite: { allowedPackages: ['Z*'] } } as never),
+      'Custom_X',
+    );
+    await expect(gates.isObjectPackageAllowed('ZX')).rejects.toThrow(/multi-target/);
+  });
+
+  it('applies SAP_ALLOWED_TRANSPORTS and validates the request number', () => {
+    const open = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
+    expect(() => open.checkTransportRequest('devk900001')).not.toThrow();
+    expect(() => open.checkTransportRequest('*')).toThrow(/invalid transport request/);
+    const restricted = createPluginGates(
+      clientWith({ ...defaultSafetyConfig(), allowedTransports: ['DEVK9*'] }),
+      'Custom_X',
+    );
+    expect(() => restricted.checkTransportRequest('DEVK900001')).not.toThrow();
+    expect(() => restricted.checkTransportRequest('QASK900001')).toThrow(/not allowed by SAP_ALLOWED_TRANSPORTS\.$/);
+    const denyAll = createPluginGates(clientWith({ ...defaultSafetyConfig(), allowedTransports: [''] }), 'Custom_X');
+    expect(() => denyAll.checkTransportRequest('DEVK900001')).toThrow(AdtSafetyError);
+  });
+
+  it('is frozen and exposes no configuration', () => {
+    const gates = createPluginGates(clientWith(defaultSafetyConfig()), 'Custom_X');
+    expect(Object.isFrozen(gates)).toBe(true);
+    expect(Object.keys(gates).sort()).toEqual([
+      'checkObjectPackage',
+      'checkTransportRequest',
+      'isObjectPackageAllowed',
+    ]);
+  });
+});
+
+describe('createPluginDataReader (ADR-0016)', () => {
+  const fakeClient = () => {
+    const runTableQuery = vi.fn(async () => ({ columns: ['A'], rows: [{ A: '1' }] }));
+    return { client: { runTableQuery } as unknown as AdtClient, runTableQuery };
+  };
+
+  it('is off unless SAP_ALLOW_PLUGIN_DATA_READ is set', async () => {
+    const { client, runTableQuery } = fakeClient();
+    const reader = createPluginDataReader(client, false, 'data', 'Custom_X');
+    await expect(reader.tableQuery('DD25L', { columns: ['VIEWNAME'] })).rejects.toThrow(/SAP_ALLOW_PLUGIN_DATA_READ/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it('needs a data-scoped tool and explicit columns', async () => {
+    const { client, runTableQuery } = fakeClient();
+    await expect(
+      createPluginDataReader(client, true, 'read', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+    ).rejects.toThrow(/needs scope 'data'/);
+    await expect(
+      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: [] }),
+    ).rejects.toThrow(/explicit columns/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it("delegates to core's TABLE_QUERY path with copies of the arguments", async () => {
+    const { client, runTableQuery } = fakeClient();
+    const where = [{ field: 'VIEWNAME', op: '=', value: 'ZV' }];
+    await createPluginDataReader(client, true, 'sql', 'Custom_X').tableQuery('DD25L', {
+      columns: ['VIEWNAME'],
+      where,
+      maxRows: 5,
+    });
+    expect(runTableQuery).toHaveBeenCalledWith('DD25L', { columns: ['VIEWNAME'], where, maxRows: 5 });
+  });
+
+  it('honors SAP_DENY_ACTIONS on table queries', async () => {
+    const { client, runTableQuery } = fakeClient();
+    for (const deny of ['SAPRead.TABLE_QUERY', 'SAPRead.TABLE_*', 'SAPRead']) {
+      await expect(
+        createPluginDataReader(client, true, 'data', 'Custom_X', [deny]).tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+      ).rejects.toThrow(/SAP_DENY_ACTIONS/);
+    }
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it('still needs SAP_ALLOW_DATA_PREVIEW through the real client', async () => {
+    const client = new AdtClient({ safety: { ...defaultSafetyConfig(), allowDataPreview: false } } as never);
+    await expect(
+      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+    ).rejects.toThrow(AdtSafetyError);
   });
 });

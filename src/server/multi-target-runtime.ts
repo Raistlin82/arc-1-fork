@@ -74,6 +74,7 @@ function buildReadOnlyRuntimeConfig(
     plugins: [],
     allowPluginExecute: false,
     allowPluginRawWrites: false,
+    allowPluginDataRead: false,
     lintBeforeWrite: base.lintBeforeWrite,
     checkBeforeWrite: base.checkBeforeWrite,
     abaplintConfig: base.abaplintConfig,

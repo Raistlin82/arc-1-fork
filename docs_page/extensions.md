@@ -14,6 +14,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **In-tree extension (fork):** [`nova-sap-notes`](nova-sap-notes.md) — SAP-note download through a local Nova ICF service in the development system (ADR-0012); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-retrofit`](nova-retrofit.md) — retrofit of a released ECC request into the S/4HANA development system (preview, import, recording in a target request) through a local Nova ICF service, customer objects only (ADR-0015); inert unless listed in `ARC1_PLUGINS`.
+- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views (on ECC from the DDIC tables through `ctx.data`, no ABAP), three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0016); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
 
 ---
 
@@ -197,6 +198,35 @@ Refused with an `AdtSafetyError` unless **all** hold:
     is no ABAP package in them) — those writes are gated by the opt-in + `allowWrites` + scope +
     the service's own SAP-side auth (+ Cloud Connector resource allowlist on BTP). The
     custom service's ABAP handler owns its locking/transport.
+
+!!! tip "Reading tables: `ctx.data.tableQuery`"
+    A tool that declares `data` scope can read a table through core's `TABLE_QUERY` path when the
+    admin sets `SAP_ALLOW_PLUGIN_DATA_READ=true` **and** `SAP_ALLOW_DATA_PREVIEW=true`:
+    `await ctx.data.tableQuery('DD25L', { columns: ['VIEWNAME'], where: [{ field: 'VIEWNAME', op: '=', value: name }] })`.
+    `SAP_BLOCKED_DATA_SOURCES`, the data-result limits and a `SAP_DENY_ACTIONS` entry on
+    `SAPRead.TABLE_QUERY` apply; columns are required; there is no free SQL. Core does **not** limit
+    which tables a data-scoped extension reads: keep a fixed table allowlist in your extension, load
+    only the extensions an instance needs, and deny a `Custom_*` tool by name to stop it. The audit
+    records the tool call, not the tables read.
+
+!!! tip "Applying the package and transport allowlists yourself: `ctx.gates`"
+    When your service creates or changes **repository objects**, ask the server ceiling before the
+    POST, with the object's **real** package (read it with `ctx.client.resolveObjectPackage` for an
+    existing object):
+
+    ```ts
+    if (!ctx.gates) throw new AdtSafetyError('host without ctx.gates: write refused');
+    ctx.gates.checkTransportRequest(transport);     // SAP_ALLOWED_TRANSPORTS (empty = any)
+    await ctx.gates.checkObjectPackage(pkg);        // SAP_ALLOWED_PACKAGES, subtree rules resolved, fail-closed
+    if (await ctx.gates.isObjectPackageAllowed('$MYSVC')) throw new AdtSafetyError('service package is writable');
+    ```
+
+    The checks throw `AdtSafetyError` when refused, with a generic message that does not reveal the
+    allowlists; `isObjectPackageAllowed` answers `true`/`false` only on an explicit decision and throws
+    when it cannot decide (never a silent "no"). They grant nothing. Your
+    own service must still enforce the same rules SAP-side. The `nova-object-writer` extension
+    ([ADR-0016](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0016-ddic-view-read-merge-write-through-an-extension-service.md))
+    uses them.
 
 `ctx.http.post`, `ctx.run.classRun` and `ctx.run.programRun` do not automatically repeat a request
 after a transient 429/503 or database connection error. A network failure or 429/5xx leaves
@@ -393,6 +423,9 @@ const ctx = createMockToolContext({ programRunOutput: 'Report output' });
 const res = await myReportTool.handler({ reportName: 'ZREPORT' }, ctx);
 expect(ctx.programRunCalls).toEqual(['ZREPORT']);
 ```
+
+Pass `gates` (any `{ checkObjectPackage, isObjectPackageAllowed, checkTransportRequest }` double) to test a tool that uses
+`ctx.gates`; without it the mock context has no gates, as on an older host.
 
 ---
 

@@ -40,6 +40,44 @@ export interface PluginRunOps {
   programRun(programName: string): Promise<string>;
 }
 
+/**
+ * Read-only views of the server's write ceiling (ADR-0016). They let an extension that writes through
+ * its OWN SAP service (non-ADT path, so core cannot see the object) apply the same
+ * `SAP_ALLOWED_PACKAGES` and `SAP_ALLOWED_TRANSPORTS` rules core applies to ADT writes. They check
+ * only and grant nothing; refusals carry a generic message that does not reveal the allowlists. An
+ * undecidable case (package hierarchy lookup failed) always throws, never answers "not allowed".
+ */
+export interface PluginGates {
+  /** Refuse unless `SAP_ALLOWED_PACKAGES` allows writes into `pkg` (subtree rules resolved against
+   *  SAP, fail-closed). Mirrors the core package gate for ADT writes. */
+  checkObjectPackage(pkg: string): Promise<void>;
+  /** `true`/`false` only on an explicit decision of `SAP_ALLOWED_PACKAGES`; throws `AdtSafetyError`
+   *  when it cannot decide (e.g. hierarchy lookup failed). Use it to assert a package is NOT writable. */
+  isObjectPackageAllowed(pkg: string): Promise<boolean>;
+  /** Refuse unless `SAP_ALLOWED_TRANSPORTS` (empty = any) allows `transport`. */
+  checkTransportRequest(transport: string): void;
+}
+
+/** One table read through core's TABLE_QUERY path (ADR-0016). */
+export interface PluginTableQuery {
+  /** Columns to select (at least one; no `SELECT *`). */
+  columns: string[];
+  /** AND-combined conditions with core's TABLE_QUERY operators (e.g. `=`, `IN`, `STARTS_WITH`). */
+  where?: Array<{ field: string; op: string; value?: string }>;
+  /** Row cap (core clamps it). */
+  maxRows?: number;
+}
+
+/**
+ * Table reads for `data`-scoped extension tools (ADR-0016). Available only when the admin sets
+ * `SAP_ALLOW_PLUGIN_DATA_READ=true`; each call also needs `SAP_ALLOW_DATA_PREVIEW=true`, passes
+ * `SAP_BLOCKED_DATA_SOURCES` and the data-result limits exactly like `SAPQuery TABLE_QUERY`, and
+ * throws `AdtSafetyError` when a gate is closed. No free SQL.
+ */
+export interface PluginDataReader {
+  tableQuery(table: string, query: PluginTableQuery): Promise<{ columns: string[]; rows: Record<string, string>[] }>;
+}
+
 /** Minimal structured logger handed to plugins (stderr only — never `console.log`). */
 export interface PluginLogger {
   info(message: string, data?: unknown): void;
@@ -53,6 +91,11 @@ export interface ToolContext {
   readonly http: SafeHttpClient; // the ONLY low-level HTTP path — gated. GET/HEAD always; POST/PUT/DELETE
   // to NON-ADT (OData/ICF) paths only when the admin sets SAP_ALLOW_PLUGIN_RAW_WRITES (+ allowWrites + write scope).
   readonly run: PluginRunOps; // named privileged ops (classRun/programRun) — each gated server-side
+  /** Package/transport checks against the server ceiling (ADR-0016). Optional only for test doubles
+   *  and older hosts: an extension that writes must refuse when it is absent. */
+  readonly gates?: PluginGates;
+  /** Gated table reads (ADR-0016). Optional only for test doubles and older hosts. */
+  readonly data?: PluginDataReader;
   readonly logger: PluginLogger;
   readonly authInfo?: { userName?: string; scopes: string[]; clientId?: string };
   readonly requestId: string;

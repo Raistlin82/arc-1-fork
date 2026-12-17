@@ -225,6 +225,10 @@ export interface ServerConfig {
    *  these calls (no ABAP package in an OData/ICF path) — the gates are this opt-in + `allowWrites` +
    *  scope + `denyActions` + SAP-side service auth (+ Cloud Connector allowlist on BTP). */
   allowPluginRawWrites: boolean;
+  /** Opt-in (`SAP_ALLOW_PLUGIN_DATA_READ`, default false): let plugin tools that declare `data` scope
+   *  read tables through `ctx.data.tableQuery`, which is core's TABLE_QUERY path — so
+   *  `allowDataPreview`, `SAP_BLOCKED_DATA_SOURCES` and the data-result limits apply unchanged. */
+  allowPluginDataRead: boolean;
 
   // --- Lint ---
   /** Path to custom abaplint.jsonc config file for lint rules */
@@ -359,6 +363,7 @@ export const DEFAULT_CONFIG: ServerConfig = {
   plugins: [],
   allowPluginExecute: false,
   allowPluginRawWrites: false,
+  allowPluginDataRead: false,
   lintBeforeWrite: true,
   checkBeforeWrite: false,
   cacheMode: 'auto',
