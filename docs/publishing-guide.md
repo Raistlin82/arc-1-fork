@@ -378,8 +378,23 @@ names an **earlier** commit that is already on `main`. After each merge round on
    pinned one; the next round pins it.
 
 Check that the pinned commit is on `main` (`git merge-base --is-ancestor <commit> origin/main`) and that
-its CI is green before you bump. `mbt` (used by the `btp:*` scripts) is pinned the same way as an exact
-devDependency; `tests/unit/server/mbt-pin.test.ts` guards it.
+its CI is green before you bump. The `Test` workflow does not run on pushes to `main`, so run it on that
+commit first (GitHub Actions → Test → Run workflow, or
+`gh api -X POST repos/Raistlin82/arc-1-fork/actions/workflows/test.yml/dispatches -f ref=main` while the
+tip is that commit) and pin only a commit whose `Test` run is green. `mbt` (used by the `btp:*` scripts) is
+pinned the same way as an exact devDependency; `tests/unit/server/mbt-pin.test.ts` guards it, and the
+`mta-validate` CI job checks that `npx --no-install mbt --version` is that version.
+`tests/unit/plugin/fork-pin-scan.test.ts` refuses an unpinned fork spec in any tracked non-Markdown file.
+
+**Residual risk — a ref named like the pin.** npm resolves the text after `#` as a ref name before it
+tries it as a commit. A tag or branch named exactly like the 12 characters of the pin (for example
+`4556c9090f3e`) therefore overrides the pin for every new client start, without any change to the
+three files and without review. The full 40-character commit is not an escape: npm 10's `npx` rejects
+it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). Never create a
+tag or branch whose name is hexadecimal; when you bump the pin, check that no ref carries its name
+(`git ls-remote origin | grep -E 'refs/(heads|tags)/<pin>$'` must print nothing). How the repository
+prevents such names (ruleset, CI check) is an open decision of the Nova product owner. The pin is also
+only as strong as the protection of `main`: the marketplace reads `plugin.json` from its tip.
 
 ### Submit to the Community Marketplace (optional)
 
