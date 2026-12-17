@@ -54,8 +54,8 @@ scaricava l'ultima versione di mbt a ogni build.
   di crearlo; e `main` resta senza protezione da cancellazione e force push. I passi sono pronti nella
   sezione «Passi per il PO», per quando il PO vorrà attivarle. Il controllo CI gira solo sulle PR verso
   `main` e sull'avvio manuale; chi può scrivere sul fork può cambiare il pin su `main` con un push diretto
-  senza revisione, e nessun controllo lo vede. Se il controllo debba girare anche sui push a `main` e ogni
-  giorno: decisione del PO in attesa.
+  senza revisione, e nessun controllo lo vede. Decisione del PO (17/12, 21:20 UTC): il controllo resta
+  com'è, solo sulle pull request verso `main` e sull'avvio manuale; niente push, niente orario.
 - **S6 (età di mbt 1.2.56):** scelta
   consapevole del PO (17/12): si tiene `mbt` 1.2.56, fissata esatta, anche se la versione è uscita da
   pochi giorni (14/12/2026) e il repository non ha una regola di attesa per le versioni nuove.
