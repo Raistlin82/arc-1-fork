@@ -4,15 +4,15 @@
  * `git+https://` / `git+ssh://` URLs, tarball URLs; GitHub owner names are case-insensitive. So every
  * occurrence of the owner/repo pair, in any case and after any prefix, must be followed by one of:
  * - `#<12 hex>` (optionally after `.git`) — the pinned form npm 10 accepts;
- * - `/tarball|zipball|archive/<12 hex>` — a pinned tarball;
- * - a documentation path (`/blob/`, `/tree/`, `/issues`, …) — a link, which starts nothing.
+ * - `/tarball/<12 hex>` or `/zipball/<12 hex>` — a pinned tarball.
+ * Documentation links are not accepted either: npm reads `…/tree/<ref>` as a git spec on that ref and
+ * `…/releases/download/…`, `…/blob/…?raw=true` as mutable tarballs (verification 4, B-S2). Non-Markdown
+ * files therefore name the fork only in pinned form; Markdown prose is not scanned.
  * Anything else (no `#`, a branch or tag name, a 40-character commit) is reported.
  */
 const OWNER_REPO = ['raistlin82', 'arc-1-fork'].join('/');
 const PIN = '[0-9a-f]{12}(?![0-9A-Za-z])';
-const ALLOWED_SUFFIX = new RegExp(
-  `^(?:(?:\\.git)?#${PIN}|/(?:tarball|zipball|archive)/${PIN}|/(?:blob|tree|issues|pulls?|wiki|releases|actions|commits?|compare|discussions|security)(?:[/?#]|$))`,
-);
+const ALLOWED_SUFFIX = new RegExp(`^(?:(?:\\.git)?#${PIN}|/(?:tarball|zipball)/${PIN})`);
 const OCCURRENCE = new RegExp(`(?<![A-Za-z0-9_.-])${OWNER_REPO.replace(/[/.-]/g, '\\$&')}(?![A-Za-z0-9_-])`, 'gi');
 
 /** Unpinned occurrences of the fork in `text`, each as a short excerpt. */

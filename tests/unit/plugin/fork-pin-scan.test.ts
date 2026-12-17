@@ -27,6 +27,10 @@ describe('fork spec pinned in every tracked file', () => {
     ['git+ssh URL', `git+ssh://git@github.com/${R}.git#main`],
     ['tarball URL on a branch', `https://github.com/${R}/tarball/main`],
     ['codeload archive on a branch', `https://codeload.github.com/${R}/tar.gz/main`],
+    ['tree URL (npm: git spec on that ref)', `https://github.com/${R}/tree/main`],
+    ['release asset tarball', `https://github.com/${R}/releases/download/v1.0.0/arc-1.tgz`],
+    ['blob raw tarball', `https://github.com/${R}/blob/main/arc-1.tgz?raw=true`],
+    ['documentation link outside Markdown', `https://github.com/${R}/blob/main/docs/adr/0017.md`],
   ])('reports %s', (_n, spec) => {
     expect(flagged(spec)).toBe(true);
   });
@@ -36,8 +40,7 @@ describe('fork spec pinned in every tracked file', () => {
     ['lower-case owner with pin', `github:${R.toLowerCase()}#4556c9090f3e`],
     ['git+https URL with pin', `git+https://github.com/${R}.git#4556c9090f3e`],
     ['tarball URL with pin', `https://github.com/${R}/tarball/4556c9090f3e`],
-    ['documentation link', `https://github.com/${R}/blob/main/docs/adr/0017.md`],
-    ['issues link', `https://github.com/${R}/issues/12`],
+    ['zipball URL with pin', `https://github.com/${R}/zipball/4556c9090f3e`],
     ['other repository', `github:${R}-extra`],
   ])('accepts %s', (_n, spec) => {
     expect(flagged(spec)).toBe(false);
