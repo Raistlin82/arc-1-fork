@@ -47,8 +47,9 @@ every release). Neither alone is complete; the authoritative ALOG is reachable o
    by `TARSYSTEM` in SQL (`LIKE '<SID>%'`, exact match client-side), so the rows of other systems of
    the same transport domain neither answer for the target nor count against the row cap. Because
    that read no longer returns other systems, the cross-check is a separate bounded query:
-   `TPSTAT_KEY IN (<TPSTAT keys>) AND TARSYSTEM NOT LIKE '<SID>%'` — any row withdraws attribution,
-   and an SAP refusal of that query withdraws it too (the check can no longer be made).
+   `TPSTAT_KEY IN (<TPSTAT keys>) AND TARSYSTEM NOT LIKE '<SID>%'` — any row naming another SID
+   withdraws attribution; an SAP refusal of that query, or an answer cut at its 10-row cap without
+   such a row, withdraws it too (the check could not be completed; second verification, N2).
    **TPSTAT `TARSYSTEM` is not read.** The research lists it only "on newer releases" and its
    presence per release is not live-qualified; asking for a column that is absent makes SAP refuse
    the whole TPSTAT query, which would lose the evidence on exactly the older ECC systems Nova reads,

@@ -305,6 +305,11 @@ async function readContradictingSids(
         const sid = tpalogSid(r.TARSYSTEM ?? '');
         if (wanted.has((r.TPSTAT_KEY ?? '').trim()) && sid && sid !== configuredSid) sids.add(sid);
       }
+      // A cut answer without a contradiction proves nothing: a contradicting row may be among those
+      // SAP did not return. Like a cut TPALOG read, it must not decide (verification 2, N2).
+      if (rows.length >= CROSS_CHECK_ROW_CAP && sids.size === 0) {
+        return { sids, state: `cut: the TPALOG cross-check reached its ${CROSS_CHECK_ROW_CAP}-row cap` };
+      }
     }
   } catch (err) {
     if (err instanceof AdtApiError) return { sids, state: `unavailable: ${err.message.slice(0, 200)}` };
@@ -491,12 +496,12 @@ export async function readImportStatus(
       crossCheckState = check.state;
     }
   }
-  const crossCheckFailed = crossCheckState.startsWith('unavailable');
+  const crossCheckFailed = crossCheckState.startsWith('unavailable') || crossCheckState.startsWith('cut');
   const attributed = configuredSid === target.system && contradicting.size === 0 && !crossCheckFailed;
   if (!attributed) {
     notes.push(
       crossCheckFailed
-        ? `TPSTAT rows are shown but do not decide the status: SAP refused the TPALOG cross-check of their tp calls (${crossCheckState}).`
+        ? `TPSTAT rows are shown but do not decide the status: the TPALOG cross-check of their tp calls could not be completed (${crossCheckState}).`
         : contradicting.size > 0
           ? `TPSTAT rows belong to tp calls that TPALOG records for ${[...contradicting].join(', ')}, not for the configured system ${configuredSid}: check ARC1_IDE_SYSTEM_ID. TPSTAT rows are shown but do not decide the status.`
           : configuredSid
