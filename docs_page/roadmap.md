@@ -105,6 +105,7 @@ sequence.
 | [FEAT-77](#feat-77) | Verified read-only POST operations for extensions | P2 | M | Needs research | Integration |
 | [FEAT-101](#feat-101) | Live qualification of the Nova SAP-note download | P1 | M | Needs environment | Integration |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
+| [FEAT-104](#feat-104) | Live qualification of the Nova SPAU support | P1 | M | Needs environment | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
 | [FEAT-62](#feat-62) | Transaction source and write support | P3 | M | Blocked | Object coverage |
 | [FEAT-70](#feat-70) | Additional table technical settings | P3 | S | Needs research | Object coverage |
@@ -992,6 +993,32 @@ backends and asynchronous postconditions vary.
 
 **Resume with.** Pick one customer-backed operation, capture live contracts on the target release,
 require the existing Git-write gates, and define verifiable postconditions and recovery behavior.
+
+<a id="feat-104"></a>
+### FEAT-104 — Live qualification of the Nova SPAU support
+
+- **Priority / effort / status:** P1 / M / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0013](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0013-read-only-spau-support-through-extension-execution.md)
+and the `nova-spau` extension (read-only SPAU worklist through `ctx.run.classRun`, and
+`RSUPG_AUTO_ADJ_SPAU` in check mode only through a customer wrapper report run with
+`ctx.run.programRun`) are covered by unit tests and an abaplint parse only. Both ABAP samples refuse
+until verified: the check-mode parameter of `RSUPG_AUTO_ADJ_SPAU` is the placeholder `VERIFY_ME`, and
+the worklist reader on `SPAU_PUBLIC` is not implemented. Unverified: the report's existence per
+release (incl. the customer's ECC), the parameter name, its kind (checkbox or radio button) and check-only semantics, list capture
+from an ADT `programrun`, `RS_REPORTSELECTIONS_INFO`, the `SPAU_PUBLIC` classes and methods, ADT
+classrun/programrun and `IF_OO_ADT_CLASSRUN` on ECC/7.50, console line format, and display-only
+authorizations. `ctx.run` has no parameters (FEAT-76), which is why the check value lives in the
+wrapper.
+
+**Resume with.** A disposable test system after a support package with a non-empty SPAU worklist,
+where Basis installs the samples in `$ZNOVA`, fills in the verified values, runs both tools, and
+records every check in [the operator guide](nova-spau.md#live-checks-before-first-use); then fix the
+samples and the contract in the same change. Hardening follow-ups from the independent review: check
+the wrapper's program attributes (executable, no logical database) through ADT metadata; refuse a
+class include that is absent instead of reading SAP's placeholder text; replace the class screen with
+an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format`, `out->write`).
 
 <a id="feat-34"></a>
 ### FEAT-34 — Translation workflows beyond text symbols
