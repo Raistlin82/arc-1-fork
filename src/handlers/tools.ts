@@ -207,7 +207,7 @@ const SAPMANAGE_ACTIONS_WRITE = [
   'set_api_state',
 ];
 
-const SAPTRANSPORT_ACTIONS_READ = ['list', 'get', 'diff', 'check', 'history', 'layers', 'targets'];
+const SAPTRANSPORT_ACTIONS_READ = ['list', 'get', 'released_list', 'diff', 'check', 'history', 'layers', 'targets'];
 const SAPTRANSPORT_ACTIONS_WRITE = ['create', 'release', 'delete', 'remove_object', 'reassign', 'release_recursive'];
 
 const SAPGIT_ACTIONS_READ = ['list_repos', 'whoami', 'config', 'branches', 'history', 'objects', 'check'];
@@ -1597,7 +1597,7 @@ export function getToolDefinitions(
               "list: show transports (defaults to current user, modifiable only). Pass summary=true for a headers-only overview that omits each transport's object lists (keeps an objectCount) — far cheaper when many transports are open. " +
               'get: fetch transport details including tasks and objects. ' +
               'diff: source review. Released requests need attributed snapshots; open requests use active source, never drafts. baselineStatus: prior-revision=attributed pair; prior-revision-unverified=unattributed candidate; no-prior-snapshot=missing history, NOT creation; baseline-ambiguous=uncertain predecessor; baseline-unavailable=no comparison, NOT unchanged. Non-source gaps are explicit. Follow nextOffset; pages are not snapshots. ' +
-              'create: create a new transport request (description required). To target another system, pass target=<system | system.client | /group/> (the Transportziel / TR_TARGET, e.g. "/TRG/" or "C11"; the group and system.client forms require extended transport control to be active). Otherwise omit target and pass an optional package to let SAP infer the route (defaults to $TMP). The response reports the resolved transport target; an empty target means a LOCAL request (cannot be transported onward). ' +
+              'create: create a new transport request (description required). To target another system, pass target. Otherwise omit target and pass an optional package to let SAP infer the route (defaults to $TMP). The response reports the resolved transport target; an empty target means a LOCAL request (cannot be transported onward). ' +
               'release: release a single transport or task. ' +
               'delete: delete a transport (use recursive=true to delete tasks first; removeLockedObjects=true to strip locked objects that otherwise block deletion with "...contains locked objects"). ' +
               'remove_object: remove one object from a request, keeping the request — needs the full key pgmid+type+name. ' +
@@ -1605,15 +1605,16 @@ export function getToolDefinitions(
               'release_recursive: release all unreleased tasks first, then the transport itself. ' +
               'check: check create/modify transport needs for a package/object (requires type, name, package; operation defaults to create). ' +
               'history: inspect the current object lock and assignment candidates (legacy action name; not complete transport history; requires type, name; works without SAP_ALLOW_TRANSPORT_WRITES). ' +
-              "layers: list the transport layers this system offers (name + description + resolved target where any) — the valid values for create's transportLayer. Use this to discover a real value instead of guessing; works without SAP_ALLOW_TRANSPORT_WRITES. " +
-              "targets: list the valid transport targets (Transportziel / TR_TARGET) this system offers — the valid values for create's target. Use this to discover a real target (e.g. before create with target=). Read-only. Both report unavailability at runtime on releases that lack the value-help endpoint.",
+              "layers: transport layers (name, description, resolved target) — the valid values for create's transportLayer; read-only, never guess one. " +
+              "targets: the valid transport targets (TR_TARGET) for create's target; read-only. Both report unavailability on releases without the value help. " +
+              'released_list: released K/W requests with release time, owner, target, objects. Filters: ids (only these), excludeIds (already processed), releasedFrom/releasedTo (YYYY-MM-DD[THH:MM:SS], inclusive, SAP system time), user, requestType, target; offset/maxResults (default 20, max 100). source=tables adds E071K keys.',
           },
           id: {
             type: 'string',
             description:
               'Transport request ID, e.g. A4HK900123 (required for get/diff/release/delete/reassign/release_recursive/remove_object)',
           },
-          offset: { type: 'number', description: 'diff: first object to diff (default 0).' },
+          offset: { type: 'number', description: 'diff: first object to diff; released_list: first row (default 0).' },
           limit: { type: 'number', description: 'diff: objects per call (default 20, max 40); page with offset.' },
           description: { type: 'string', description: 'Transport description text (required for create)' },
           name: { type: 'string', description: 'Object name (for check, history, or remove_object actions)' },
@@ -1625,7 +1626,7 @@ export function getToolDefinitions(
           target: {
             type: 'string',
             description:
-              'Explicit transport target (Transportziel / TR_TARGET) for create — what the user means by "create a transport with target X". Forms: a system ("C11"), system.client ("C11.021"), or target group ("/TRG/"). The group and system.client forms require extended transport control (CTC) to be active. Created via the tm:root/newrequest endpoint (the only ADT path that sets the target directly) — this needs a newer ABAP Platform / S/4HANA; SAP_BASIS 7.50 rejects it with "user action is not supported" (an ADT-stack limitation, so set the target in SE09/SE10 there instead). SAP validates the target — an unknown target is rejected. Pass the exact value the user gives; do not invent one.',
+              'create: explicit target (Transportziel / TR_TARGET): system "C11", system.client "C11.021" or group "/TRG/" (the last two need extended transport control). Uses tm:root/newrequest, which SAP_BASIS 7.50/7.51 rejects (set it in SE09 there). SAP validates it; pass the exact value given, never invent one. released_list: exact target filter.',
           },
           transportLayer: {
             type: 'string',
@@ -1684,6 +1685,21 @@ export function getToolDefinitions(
           timeoutSeconds: {
             type: 'number',
             description: 'release timeout seconds: 1-1800; default 300.',
+          },
+          requestType: {
+            type: 'string',
+            enum: ['K', 'W'],
+            description:
+              'create: K Workbench (default) or W Customizing (needs target, description ≤60 chars). released_list: filter.',
+          },
+          ids: { type: 'array', items: { type: 'string' } },
+          excludeIds: { type: 'array', items: { type: 'string' } },
+          releasedFrom: { type: 'string' },
+          releasedTo: { type: 'string' },
+          source: {
+            type: 'string',
+            enum: ['adt', 'tables'],
+            description: 'released_list: adt (default) or tables (E070/E071/E071K; data scope, admin opt-in).',
           },
         },
         required: ['action'],

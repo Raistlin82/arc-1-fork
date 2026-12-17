@@ -85,6 +85,12 @@ action name: `relatedTransports` contains at most the current lock request, whil
 object and are not conflict/history evidence. Full historical membership requires E071/E070 access;
 the standard ADT endpoints used here do not provide it.
 
+For **released** requests (release time, owner, target, objects), use
+`SAPTransport(action="released_list", releasedFrom="2026-12-01", excludeIds=["DEVK900001"])`; it
+sorts by release time and pages with `nextOffset`. Customizing keys (E071K) need
+`source="tables"`, which the administrator must enable (`SAP_ALLOW_TRANSPORT_HISTORY_READ`) and which
+needs the `data` scope.
+
 Do not infer `$TMP` from a transport manifest: CTS entries do not expose package, and local-package
 objects normally are not transport contents. Resolve package separately before making such a claim.
 

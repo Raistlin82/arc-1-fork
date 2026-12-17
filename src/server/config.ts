@@ -113,6 +113,11 @@ export const CLI_CONFIG_OPTION_SPECS: readonly CliConfigOptionSpec[] = [
   },
   { name: 'allow-git-writes', valueName: 'boolean', description: 'Enable Git mutations (true/false)' },
   {
+    name: 'allow-transport-history-read',
+    valueName: 'boolean',
+    description: 'Let SAPTransport released_list read E070/E071/E071K via TABLE_QUERY (true/false)',
+  },
+  {
     name: 'blocked-data-sources',
     valueName: 'names',
     description: 'Experimental exact SQL/CDS source blocklist (comma-separated)',
@@ -723,6 +728,12 @@ export function resolveConfig(args: string[]): { config: ServerConfig; sources: 
     'allowTransportWrites',
   );
   config.allowGitWrites = resolveBool('allow-git-writes', 'SAP_ALLOW_GIT_WRITES', false, 'allowGitWrites');
+  config.allowTransportHistoryRead = resolveBool(
+    'allow-transport-history-read',
+    'SAP_ALLOW_TRANSPORT_HISTORY_READ',
+    false,
+    'allowTransportHistoryRead',
+  );
 
   // Experimental data-source blocklist. Unset / empty / ASCII-whitespace-only all mean off, which is
   // what lets the shipped Dockerfile and MTA descriptors carry a visible `""` default and still give

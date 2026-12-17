@@ -449,6 +449,8 @@ export interface TransportRequest {
   target?: string;
   /** Human-readable target description (e.g. "Local Change Requests" when target is empty). */
   targetDesc?: string;
+  /** `tm:lastchanged_timestamp` (E070 AS4DATE+AS4TIME, SAP system time) as YYYYMMDDHHMMSS, when SAP sends it. */
+  lastChanged?: string;
   tasks: TransportTask[];
   /**
    * Objects recorded directly on the REQUEST rather than under a task — the shape a transport

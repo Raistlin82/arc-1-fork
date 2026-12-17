@@ -51,6 +51,9 @@ export const CTS_CONTENT_TYPE_ORGANIZER = 'application/vnd.sap.adt.transportorga
 /** XML namespace for CTS ADT transport manager payloads */
 export const CTS_NAMESPACE_TM = 'http://www.sap.com/cts/adt/tm';
 
+/** CTS request categories ARC-1 can create: Workbench (K) or Customizing (W). */
+export type TransportRequestCategory = 'K' | 'W';
+
 export const DEFAULT_RELEASE_TIMEOUT_MS = 300_000;
 const DEFAULT_RELEASE_INITIAL_DELAY_MS = 250;
 const DEFAULT_RELEASE_MAX_DELAY_MS = 2_000;
@@ -280,6 +283,9 @@ export async function createTransport(
  *
  * @param target  the transport target (`TR_TARGET`); e.g. `C11`, `C11.021`, `/TRG/`, `LOCAL`
  * @param owner   task owner; defaults to the connected user when omitted
+ * @param requestType `K` (Workbench, default) or `W` (Customizing). `W` through `tm:type` is the
+ *        same resource Eclipse's organizer uses; it is NOT live-verified yet (see
+ *        docs/research/2026-12-17-released-transport-read.md).
  */
 export async function createTransportWithTarget(
   http: AdtHttpClient,
@@ -287,13 +293,17 @@ export async function createTransportWithTarget(
   description: string,
   target: string,
   owner?: string,
+  requestType: TransportRequestCategory = 'K',
 ): Promise<string> {
   checkTransport(safety, '', 'CreateTransport', true);
+  if (requestType !== 'K' && requestType !== 'W') {
+    throw new Error(`Unsupported transport request type "${String(requestType)}" (expected K or W).`);
+  }
 
   const ownerAttr = owner ? ` tm:owner="${escapeXmlAttr(owner)}"` : '';
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <tm:root xmlns:tm="${CTS_NAMESPACE_TM}" tm:useraction="newrequest">
-  <tm:request tm:desc="${escapeXmlAttr(description)}" tm:type="K" tm:target="${escapeXmlAttr(target)}" tm:cts_project="">
+  <tm:request tm:desc="${escapeXmlAttr(description)}" tm:type="${requestType}" tm:target="${escapeXmlAttr(target)}" tm:cts_project="">
     <tm:task${ownerAttr}/>
   </tm:request>
 </tm:root>`;
@@ -1402,6 +1412,12 @@ function findDeepValue(obj: unknown, key: string): unknown {
 
 // ─── Parsers ────────────────────────────────────────────────────────
 
+/** Normalize `tm:lastchanged_timestamp` to 14 digits (YYYYMMDDHHMMSS); anything else is absent. */
+function lastChangedTimestamp(value: unknown): string | undefined {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  return /^\d{14}$/.test(digits) && digits !== '00000000000000' ? digits : undefined;
+}
+
 export function parseTransportList(xml: string, path: string): TransportRequest[] {
   const parsed = parseXml(xml);
   if (!Object.hasOwn(parsed, 'root')) {
@@ -1468,6 +1484,11 @@ export function parseTransportList(xml: string, path: string): TransportRequest[
       type: String(req['@_type'] ?? ''),
       target: String(req['@_target'] ?? ''),
       targetDesc: String(req['@_target_desc'] ?? ''),
+      // E070 AS4DATE+AS4TIME as YYYYMMDDHHMMSS (SAP system time); for a released request this is the
+      // release moment (live a4h 758 fixture). Absent on releases/responses that omit the attribute.
+      ...(lastChangedTimestamp(req['@_lastchanged_timestamp'])
+        ? { lastChanged: lastChangedTimestamp(req['@_lastchanged_timestamp']) }
+        : {}),
       tasks,
       ...(requestObjects.length ? { requestObjects } : {}),
     };

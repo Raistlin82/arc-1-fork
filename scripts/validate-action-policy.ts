@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
-import { ACTION_POLICY, allPolicyKeys } from '../src/authz/policy.js';
+import { ACTION_POLICY, allPolicyKeys, invocationPolicyKey } from '../src/authz/policy.js';
 import { OperationType, type OperationTypeCode } from '../src/adt/safety.js';
 import { SAPQuerySchema } from '../src/handlers/query-input.js';
 import { SAPREAD_TYPES_ONPREM } from '../src/handlers/tool-registry.js';
@@ -97,7 +97,19 @@ function main(): number {
   // ── Pass 2: every ACTION_POLICY key corresponds to a real action/tool (or is SAP.* hyperfocused)
   const knownTools = new Set(toolActions.map((t) => t.tool));
   knownTools.add('SAP'); // hyperfocused tool alias — not in schemas.ts as SAPSchema but valid
+  // Policy keys that dispatch synthesizes from arguments (not schema enum values). Each must be
+  // produced by invocationPolicyKey for the listed arguments, so a renamed key cannot go stale.
+  const synthesized: Record<string, Record<string, unknown>> = {
+    'SAPTransport.released_list_tables': { action: 'released_list', source: 'tables' },
+  };
+  for (const [key, args] of Object.entries(synthesized)) {
+    const [tool, action] = key.split('.');
+    if (invocationPolicyKey(tool, args) !== action) {
+      errors.push(`Synthesized ACTION_POLICY key ${key} is not produced by invocationPolicyKey(${JSON.stringify(args)})`);
+    }
+  }
   for (const key of allPolicyKeys()) {
+    if (key in synthesized) continue;
     const [tool, action] = key.split('.');
     if (!knownTools.has(tool)) {
       errors.push(`Dead entry in ACTION_POLICY: ${key} (unknown tool '${tool}')`);

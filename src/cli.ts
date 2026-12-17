@@ -887,6 +887,7 @@ export function createCliProgram(options: CreateCliProgramOptions = {}): Command
         ['allowFreeSQL', config.allowFreeSQL],
         ['allowTransportWrites', config.allowTransportWrites],
         ['allowGitWrites', config.allowGitWrites],
+        ['allowTransportHistoryRead', config.allowTransportHistoryRead],
         ['blockedDataSources', JSON.stringify(config.blockedDataSources)],
         ['allowedPackages', JSON.stringify(config.allowedPackages)],
         ['allowedTransports', JSON.stringify(config.allowedTransports)],

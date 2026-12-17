@@ -45,8 +45,10 @@ const BUDGETS = {
   // +references packages/detail: keep two small parameter definitions beside SAPNavigate.
   // Fork: +SAPDiagnose atc_results/atc_remote enum + description line, atcResult field and shared
   // objects/timeout refinements (W8); their inputs live in diagnose-fields.ts and atc-results-input.ts.
-  'src/handlers/tools.ts': 1789, // Combined SHLP/extension guidance and own-method signature selector.
-  'src/handlers/schemas.ts': 1601, // Includes service-info validation (#1199) and exact-text edit inputs.
+  // +16: SAPTransport released_list + Customizing create properties (ADR-0014).
+  'src/handlers/tools.ts': 1805, // Combined SHLP/extension guidance and own-method signature selector.
+  // +34: SAPTransport released_list inputs and their action-scoping refinements (ADR-0014).
+  'src/handlers/schemas.ts': 1635, // Includes service-info validation (#1199) and exact-text edit inputs.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.
@@ -93,7 +95,8 @@ const BUDGETS = {
   'src/adt/http.ts': 1644,
   'tests/unit/adt/http.test.ts': 3008, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
-  'src/adt/transport.ts': 1475, // Exhaustive lock-holder parsing extracted to transport-locks.ts (#1080).
+  // +21: lastChanged parsing and the K/W request category; released_list lives in transport-history.ts.
+  'src/adt/transport.ts': 1496, // Exhaustive lock-holder parsing extracted to transport-locks.ts (#1080).
   // Target-authorization helpers are extracted; retain shared transport renewal and fail-closed
   // XSUAA startup from main.
   // PP pool wiring and secret-free reuse audit status; logic lives in per-user-transport.ts (#1085).
