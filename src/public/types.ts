@@ -58,6 +58,26 @@ export interface PluginGates {
   checkTransportRequest(transport: string): void;
 }
 
+/** One table read through core's TABLE_QUERY path (ADR-0014). */
+export interface PluginTableQuery {
+  /** Columns to select (at least one; no `SELECT *`). */
+  columns: string[];
+  /** AND-combined conditions with core's TABLE_QUERY operators (e.g. `=`, `IN`, `STARTS_WITH`). */
+  where?: Array<{ field: string; op: string; value?: string }>;
+  /** Row cap (core clamps it). */
+  maxRows?: number;
+}
+
+/**
+ * Table reads for `data`-scoped extension tools (ADR-0014). Available only when the admin sets
+ * `SAP_ALLOW_PLUGIN_DATA_READ=true`; each call also needs `SAP_ALLOW_DATA_PREVIEW=true`, passes
+ * `SAP_BLOCKED_DATA_SOURCES` and the data-result limits exactly like `SAPQuery TABLE_QUERY`, and
+ * throws `AdtSafetyError` when a gate is closed. No free SQL.
+ */
+export interface PluginDataReader {
+  tableQuery(table: string, query: PluginTableQuery): Promise<{ columns: string[]; rows: Record<string, string>[] }>;
+}
+
 /** Minimal structured logger handed to plugins (stderr only — never `console.log`). */
 export interface PluginLogger {
   info(message: string, data?: unknown): void;
@@ -74,6 +94,8 @@ export interface ToolContext {
   /** Package/transport checks against the server ceiling (ADR-0014). Optional only for test doubles
    *  and older hosts: an extension that writes must refuse when it is absent. */
   readonly gates?: PluginGates;
+  /** Gated table reads (ADR-0014). Optional only for test doubles and older hosts. */
+  readonly data?: PluginDataReader;
   readonly logger: PluginLogger;
   readonly authInfo?: { userName?: string; scopes: string[]; clientId?: string };
   readonly requestId: string;

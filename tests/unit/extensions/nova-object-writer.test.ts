@@ -182,13 +182,15 @@ describe('nova-object-writer: configuration', () => {
     [{ NOVA_OBJECT_WRITER_KINDS: 'VIEW_DATABASE,' }, /empty entry/],
     [{ NOVA_OBJECT_WRITER_NAMESPACES: '/SAP/' }, /customer namespaces/],
     [{ NOVA_OBJECT_WRITER_BASE_TABLES: 'some' }, /'customer' or 'any'/],
+    [{ NOVA_OBJECT_WRITER_DDIC_READ: 'yes' }, /true or false/],
   ])('refuses %j', (e, message) => {
     expect(() => readConfig(e)).toThrow(message);
   });
 
-  it('the default export has the read, merge and write tools only', () => {
+  it('the default export has the read, DDIC read, merge and write tools only', () => {
     expect(plugin.tools.map((t) => [t.name, t.policy.scope])).toEqual([
       ['Custom_NovaViewRead', 'read'],
+      ['Custom_NovaViewReadDdic', 'data'],
       ['Custom_NovaViewMerge', 'read'],
       ['Custom_NovaViewWrite', 'write'],
     ]);

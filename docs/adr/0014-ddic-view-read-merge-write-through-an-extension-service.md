@@ -41,7 +41,7 @@ of a development system, called by an in-tree extension.
 1. **Core gains no view write and no transaction write.** `SAPWrite` is unchanged. Transactions are
    copied by transport (FEAT-62 stays the core path if a release ever advertises
    `/sap/bc/adt/aps/iam/tran`). Core never imports the extension.
-2. **One narrow, generic core addition: `ctx.gates`** (`createPluginGates` in
+2. **Two narrow, generic core additions. First: `ctx.gates`** (`createPluginGates` in
    `src/server/safe-http-client.ts`, types in `src/public/types.ts`). An extension that writes through
    its own non-ADT service gets checks against the per-request server ceiling:
    `checkObjectPackage(pkg)` and `isObjectPackageAllowed(pkg)` (core's `SAP_ALLOWED_PACKAGES`
@@ -49,16 +49,25 @@ of a development system, called by an in-tree extension.
    `checkTransportRequest(tr)` (`SAP_ALLOWED_TRANSPORTS`). They grant nothing; refusals carry a
    generic message without the allowlists. Plugins are not loaded in multi-target mode; the gates
    refuse there instead of approximating its rules.
+   **Second core addition: `ctx.data.tableQuery`** (`createPluginDataReader`), table reads for
+   extension tools that declare `data` scope, behind a new default-off opt-in
+   `SAP_ALLOW_PLUGIN_DATA_READ`. It is core's `runTableQuery` (SAPQuery `TABLE_QUERY`), so
+   `SAP_ALLOW_DATA_PREVIEW`, `SAP_BLOCKED_DATA_SOURCES` and the data-result limits apply unchanged;
+   explicit columns are required and there is no free SQL.
 3. **The extension `nova-object-writer`** (`src/extensions/nova-object-writer/`) is inert until listed
    in `ARC1_PLUGINS` and has three tools:
    - `Custom_NovaViewRead` (`read`) — `GET <service>/view?name=`; the service reads the active
      definition with `DDIF_VIEW_GET` and returns it in the **canonical format** (kind, description,
      maintenance status, delivery class, ordered base tables, fields with key/data element/maintenance
      flag, joins, selection conditions). The extension adds a **fingerprint** (SHA-256 of the
-     canonical JSON). Runs where the service is installed: the S/4HANA development system. No Nova
-     service goes on ECC without a product-owner decision; core `SAPRead type=VIEW` there returns
-     metadata only, so the full ECC read is an open decision (read-only service, or core `SAPQuery`
-     on `DD25L`/`DD26S`/`DD27S`/`DD28J`/`DD28S`; see the operator guide).
+     canonical JSON). Runs where the service is installed: the S/4HANA development system.
+   - `Custom_NovaViewReadDdic` (`data`) — for ECC, where no ABAP is installed (product owner,
+     17 December 2026, option b; core `SAPRead type=VIEW` returns metadata only). Reads the view from
+     a **fixed allowlist** of DDIC tables (`DD25L`, `DD25T`, `DD26S`, `DD27S`, `DD28J`, `DD28S`,
+     `TADIR`), explicit columns, equality on the one view name, through `ctx.data` (below), and maps
+     it to the **same** canonical format and fingerprint, so the merge is identical for ECC and
+     S/4HANA. Off by default (`NOVA_OBJECT_WRITER_DDIC_READ`); what it cannot map (negations,
+     foreign-key joins of maintenance views, unsupported view classes) is reported as `problems`.
    - `Custom_NovaViewMerge` (`read`, no SAP call) — three-way merge: scalars by value, fields by
      view-field name, joins by tuple; base tables and selection conditions as whole ordered sections
      (their order carries the primary table and the AND/OR logic). One-sided changes win, equal
@@ -124,7 +133,8 @@ Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keepi
 - Nova reads a classic view completely on S/4HANA (ECC: open decision), merges the ECC changes into an adjusted
   S/4HANA copy and writes it on a transport, under the same package and transport ceiling as core
   ADT writes, once each kind is qualified live.
-- `ctx.gates` is available to every extension; it only narrows.
+- `ctx.gates` is available to every extension; it only narrows. `ctx.data` lets any loaded extension
+  with a `data` tool read tables once the admin opts in: load only the extensions an instance needs.
 - An update replaces whole sections; a concurrent change makes it refuse (the caller re-reads and
   re-merges), except in the short window described above.
 - A view recorded by `RS_CORR_INSERT` whose `DDIF_VIEW_PUT` then fails leaves a request entry without
@@ -136,8 +146,9 @@ Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keepi
 ## Alternatives rejected
 
 - **Core `SAPRead`/`SAPWrite` on the VIT URL:** metadata only; no evidence of write support.
-- **Reading the DD tables with `SAPQuery`:** needs data preview on DD tables, several queries per
-  view and release-specific joins; one classic API call in the service is simpler and authorizable.
+- **Reading the DD tables on S/4HANA too:** possible with the same tool, but where the service is
+  installed one classic API call (`DDIF_VIEW_GET`) is simpler and maps maintenance-view joins.
+- **A read-only Nova service on ECC:** rejected by the product owner (no ABAP on ECC).
 - **`ctx.run.classRun` with a console class:** cannot pass a definition (no parameters, FEAT-76).
 - **Generating the SE54 dialog in the service:** no released or classic API; code generation needs its
   own ADR.

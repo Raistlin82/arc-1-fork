@@ -24,7 +24,7 @@ function walk(dir: string): string[] {
   });
 }
 
-const ON: NovaObjectWriterConfig = { ...DEFAULT_CONFIG, enabledKinds: ['VIEW_PROJECTION'] };
+const ON: NovaObjectWriterConfig = { ...DEFAULT_CONFIG, enabledKinds: ['VIEW_PROJECTION'], ddicRead: true };
 let registered = false;
 function register(): void {
   if (registered) return;
@@ -89,6 +89,8 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
       .map((f) => readFileSync(f, 'utf8'))
       .join('\n');
     expect(code).not.toMatch(/ctx\.run\b|classRun|programRun/);
+    // Table reads go through ctx.data only, never free SQL.
+    expect(code).not.toMatch(/runQuery|freestyle|SELECT /);
     expect(code).not.toMatch(/ctx\.http\.(put|delete)\b/);
     expect(code.match(/ctx\.http\.post\(/g)).toHaveLength(1);
   });
@@ -194,5 +196,31 @@ describe('nova-object-writer boundary (ADR-0014)', () => {
     const { c } = client({ ...unrestrictedSafetyConfig(), allowedPackages: ['ZSECRET_LIST*'] });
     const res = await handleToolCall(c, serverConfig(), 'Custom_NovaViewWrite', VIEW, admin);
     expect(res.content[0].text).not.toMatch(/ZSECRET_LIST/);
+  });
+
+  it('DDIC read: needs the data scope and SAP_ALLOW_PLUGIN_DATA_READ through the real loader', async () => {
+    register();
+    const { c } = client(unrestrictedSafetyConfig());
+    const runTableQuery = vi.fn(async () => ({ columns: [], rows: [] }));
+    Object.assign(c, { runTableQuery });
+    const readOnly = await handleToolCall(c, serverConfig(), 'Custom_NovaViewReadDdic', { name: 'ZV_ORDERS' }, {
+      token: 't',
+      scopes: ['read'],
+      clientId: 'c',
+      extra: {},
+    } as never);
+    expect(readOnly.content[0].text).toMatch(/Insufficient scope: 'data'/);
+    const off = await handleToolCall(c, serverConfig(), 'Custom_NovaViewReadDdic', { name: 'ZV_ORDERS' }, admin);
+    expect(off.content[0].text).toMatch(/SAP_ALLOW_PLUGIN_DATA_READ/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+    const on = await handleToolCall(
+      c,
+      serverConfig({ allowPluginDataRead: true } as Partial<ServerConfig>),
+      'Custom_NovaViewReadDdic',
+      { name: 'ZV_ORDERS' },
+      admin,
+    );
+    expect(JSON.parse(on.content[0].text)).toMatchObject({ source: 'ddic', exists: false });
+    expect(runTableQuery.mock.calls.map((call) => (call as unknown[])[0])).toEqual(['DD25L']);
   });
 });

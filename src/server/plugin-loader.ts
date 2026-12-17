@@ -15,6 +15,7 @@ import type { Plugin, PluginToolDefinition, ToolContext } from '../public/types.
 import type { RegistryEntry, ToolDispatchContext, ToolRegistry, ToolResult } from '../registry/tool-registry.js';
 import { logger } from './logger.js';
 import {
+  createPluginDataReader,
   createPluginGates,
   createPluginRunOps,
   createReadOnlyAdtClient,
@@ -118,6 +119,12 @@ function makePluginInvoke(def: PluginToolDefinition): (ctx: ToolDispatchContext)
         def.name,
       ),
       gates: createPluginGates(dispatchCtx.client, def.name),
+      data: createPluginDataReader(
+        dispatchCtx.client,
+        dispatchCtx.config.allowPluginDataRead,
+        def.policy.scope,
+        def.name,
+      ),
       logger: pluginLogger(def.name),
       authInfo: dispatchCtx.authInfo
         ? {

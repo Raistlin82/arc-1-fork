@@ -29,6 +29,9 @@ export interface NovaObjectWriterConfig {
   /** Basis tables a written view may use: `customer` (default: Z, Y, configured namespaces) or `any`
    *  (SAP tables too; a view can expose a table outside its authorization group, see ADR-0014). */
   readonly baseTables: 'customer' | 'any';
+  /** Custom_NovaViewReadDdic (read a view from the DDIC tables, no ABAP on the system; meant for the
+   *  ECC instance). Off by default. Also needs SAP_ALLOW_PLUGIN_DATA_READ and SAP_ALLOW_DATA_PREVIEW. */
+  readonly ddicRead: boolean;
 }
 
 export const DEFAULT_CONFIG: NovaObjectWriterConfig = {
@@ -39,6 +42,7 @@ export const DEFAULT_CONFIG: NovaObjectWriterConfig = {
   enabledKinds: [],
   namespaces: [],
   baseTables: 'customer',
+  ddicRead: false,
 };
 
 // ICF path segments: letters, digits, underscore. No dots (no traversal), no query, no encoding.
@@ -102,6 +106,11 @@ export function readConfig(env: Record<string, string | undefined>): NovaObjectW
       `nova-object-writer: NOVA_OBJECT_WRITER_BASE_TABLES must be 'customer' or 'any'; got '${rawBaseTables}'.`,
     );
   }
+  const rawDdicRead = (pick(env, 'NOVA_OBJECT_WRITER_DDIC_READ') ?? 'false').toLowerCase();
+  if (!['true', 'false', '1', '0'].includes(rawDdicRead)) {
+    throw new Error(`nova-object-writer: NOVA_OBJECT_WRITER_DDIC_READ must be true or false; got '${rawDdicRead}'.`);
+  }
+  const ddicRead = rawDdicRead === 'true' || rawDdicRead === '1';
   let kinds: string[];
   let namespaces: string[];
   try {
@@ -136,5 +145,6 @@ export function readConfig(env: Record<string, string | undefined>): NovaObjectW
     enabledKinds: kinds as ObjectKind[],
     namespaces,
     baseTables: rawBaseTables,
+    ddicRead,
   };
 }

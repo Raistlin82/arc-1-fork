@@ -984,19 +984,21 @@ an allowlist of call targets (the verified `SPAU_PUBLIC` reader, `cl_abap_format
 - **Category:** Integration
 
 **Remaining gap.** [ADR-0014](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0014-ddic-view-read-merge-write-through-an-extension-service.md)
-and the `nova-object-writer` extension (full view read through `DDIF_VIEW_GET`, local three-way merge,
+and the `nova-object-writer` extension (full view read through `DDIF_VIEW_GET` on S/4HANA and from the DDIC tables on ECC, local three-way merge,
 create/section update through `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + `DDIF_VIEW_ACTIVATE`, gated by the
 new `ctx.gates`) are covered by unit tests, real-dispatcher boundary tests and an abaplint parse only.
 Every write kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verified_*` constants).
 Unverified: `DDIF_VIEW_GET`/`DDIF_VIEW_PUT` parameters and DD structure fields (`ROLLNAMEVI`, `RDONLY`,
 `DD28V` constants and connectors, maintenance-view joins in `DD28J` or `DD26V`), `VIEWCLASS`/`VIEWGRANT`
 values, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the classic
-`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, and the `S_DEVELOP`/`S_TRANSPRT` checks. Open product-owner decision: the full read of the
-ECC original (read-only Nova service on ECC, or core `SAPQuery` on the DD tables). Deferred: deletion,
+`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, and the `S_DEVELOP`/`S_TRANSPRT` checks. ECC read without ABAP (`Custom_NovaViewReadDdic`
+through the new `ctx.data`): DD column names and formats, `DD25T` language keys, `CONSTANTS`
+quoting, maintenance-view joins, and freestyle data preview on the ECC release. Deferred: deletion,
 help views, negated selection conditions, per-entry merge instructions.
 
-**Resume with.** A disposable S/4HANA test system where Basis installs the sample in `$ZNOVA`, reads
-one view of each kind, creates and updates one per kind on a test request, and records
+**Resume with.** A disposable ECC and S/4HANA pair: on ECC read one view of each kind from the DDIC
+tables; on S/4HANA Basis installs the sample in `$ZNOVA`, reads the same views (fingerprints must
+match after a transport of copies), creates and updates one per kind on a test request, and records
 every check in [the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the
 sample and the contract and turn on only the qualified kinds, in the same change.
 

@@ -5,6 +5,7 @@ import { AdtSafetyError } from '../../../src/adt/errors.js';
 import type { AdtHttpClient } from '../../../src/adt/http.js';
 import { defaultSafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import {
+  createPluginDataReader,
   createPluginGates,
   createPluginRunOps,
   createReadOnlyAdtClient,
@@ -356,5 +357,48 @@ describe('createPluginGates (ADR-0014)', () => {
       'checkTransportRequest',
       'isObjectPackageAllowed',
     ]);
+  });
+});
+
+describe('createPluginDataReader (ADR-0014)', () => {
+  const fakeClient = () => {
+    const runTableQuery = vi.fn(async () => ({ columns: ['A'], rows: [{ A: '1' }] }));
+    return { client: { runTableQuery } as unknown as AdtClient, runTableQuery };
+  };
+
+  it('is off unless SAP_ALLOW_PLUGIN_DATA_READ is set', async () => {
+    const { client, runTableQuery } = fakeClient();
+    const reader = createPluginDataReader(client, false, 'data', 'Custom_X');
+    await expect(reader.tableQuery('DD25L', { columns: ['VIEWNAME'] })).rejects.toThrow(/SAP_ALLOW_PLUGIN_DATA_READ/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it('needs a data-scoped tool and explicit columns', async () => {
+    const { client, runTableQuery } = fakeClient();
+    await expect(
+      createPluginDataReader(client, true, 'read', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+    ).rejects.toThrow(/needs scope 'data'/);
+    await expect(
+      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: [] }),
+    ).rejects.toThrow(/explicit columns/);
+    expect(runTableQuery).not.toHaveBeenCalled();
+  });
+
+  it("delegates to core's TABLE_QUERY path with copies of the arguments", async () => {
+    const { client, runTableQuery } = fakeClient();
+    const where = [{ field: 'VIEWNAME', op: '=', value: 'ZV' }];
+    await createPluginDataReader(client, true, 'sql', 'Custom_X').tableQuery('DD25L', {
+      columns: ['VIEWNAME'],
+      where,
+      maxRows: 5,
+    });
+    expect(runTableQuery).toHaveBeenCalledWith('DD25L', { columns: ['VIEWNAME'], where, maxRows: 5 });
+  });
+
+  it('still needs SAP_ALLOW_DATA_PREVIEW through the real client', async () => {
+    const client = new AdtClient({ safety: { ...defaultSafetyConfig(), allowDataPreview: false } } as never);
+    await expect(
+      createPluginDataReader(client, true, 'data', 'Custom_X').tableQuery('DD25L', { columns: ['VIEWNAME'] }),
+    ).rejects.toThrow(AdtSafetyError);
   });
 });

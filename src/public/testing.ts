@@ -6,7 +6,7 @@
 
 import type { AdtResponse } from '../adt/http.js';
 import type { SafeHttpClient } from '../server/safe-http-client.js';
-import type { PluginGates, ToolContext } from './types.js';
+import type { PluginDataReader, PluginGates, ToolContext } from './types.js';
 
 export interface MockHttpCall {
   method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
@@ -39,6 +39,8 @@ export interface MockToolContextOptions {
   programRunOutput?: string;
   /** `ctx.gates` double (ADR-0014). Omitted: the context has no gates, as on an older host. */
   gates?: PluginGates;
+  /** `ctx.data` double (ADR-0014). Omitted: the context has no data reader, as on an older host. */
+  data?: PluginDataReader;
 }
 
 export function createMockToolContext(options: MockToolContextOptions = {}): MockToolContext {
@@ -88,6 +90,7 @@ export function createMockToolContext(options: MockToolContextOptions = {}): Moc
     http,
     run,
     ...(options.gates ? { gates: options.gates } : {}),
+    ...(options.data ? { data: options.data } : {}),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     authInfo: { userName: 'test-user', scopes: options.scopes ?? ['read'], clientId: 'test' },
     requestId: options.requestId ?? 'test-request',

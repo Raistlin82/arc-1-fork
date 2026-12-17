@@ -13,7 +13,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **Design:** `docs/research/2026-06-17-extension-framework-spec.md` (spec) + `extension-framework-deep-research.md` (rationale).
 - **In-tree extension (fork):** [`nova-sap-notes`](nova-sap-notes.md) — SAP-note download through a local Nova ICF service in the development system (ADR-0012); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
-- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views, three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
+- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views (on ECC from the DDIC tables through `ctx.data`, no ABAP), three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
 
 ---
 
@@ -197,6 +197,13 @@ Refused with an `AdtSafetyError` unless **all** hold:
     is no ABAP package in them) — those writes are gated by the opt-in + `allowWrites` + scope +
     the service's own SAP-side auth (+ Cloud Connector resource allowlist on BTP). The
     custom service's ABAP handler owns its locking/transport.
+
+!!! tip "Reading tables: `ctx.data.tableQuery`"
+    A tool that declares `data` scope can read a table through core's `TABLE_QUERY` path when the
+    admin sets `SAP_ALLOW_PLUGIN_DATA_READ=true` **and** `SAP_ALLOW_DATA_PREVIEW=true`:
+    `await ctx.data.tableQuery('DD25L', { columns: ['VIEWNAME'], where: [{ field: 'VIEWNAME', op: '=', value: name }] })`.
+    `SAP_BLOCKED_DATA_SOURCES` and the data-result limits apply; columns are required; there is no
+    free SQL. Keep a fixed table allowlist in your extension.
 
 !!! tip "Applying the package and transport allowlists yourself: `ctx.gates`"
     When your service creates or changes **repository objects**, ask the server ceiling before the

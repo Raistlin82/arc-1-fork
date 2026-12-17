@@ -43,6 +43,7 @@ import {
   type WriteResponse,
   writeResponseSchema,
 } from './contract.js';
+import { readViewFromDdic } from './ddic-reader.js';
 import { mergeViews } from './merge.js';
 
 /** ADT metadata URL used to read a view's REAL package (VIT generic workbench, read only). */
@@ -254,6 +255,7 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
       const problems = viewProblems(definition);
       return jsonResult({
         operation: 'read',
+        source: 'service',
         name,
         exists: true,
         package: r.package,
@@ -262,6 +264,59 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
         definition,
         ...(problems.length > 0 ? { problems } : {}),
         messages: r.messages,
+      });
+    },
+  });
+
+  const readDdic = defineTool({
+    name: 'Custom_NovaViewReadDdic',
+    description:
+      'Read the full definition of one classic DDIC view from the DDIC tables (DD25L, DD25T, DD26S, DD27S, DD28J, ' +
+      'DD28S, TADIR) of the connected system, without any Nova ABAP service (meant for ECC). Same canonical format ' +
+      'and fingerprint as Custom_NovaViewRead.',
+    schema: z
+      .object({
+        name: viewName.describe('DDIC view name.'),
+        language: z
+          .string()
+          .regex(/^[A-Za-z0-9]{1,2}$/)
+          .default('E')
+          .describe('Language key of the short text (default E).'),
+      })
+      .strict(),
+    policy: { scope: 'data', opType: OperationType.Query },
+    availableOn: 'onprem',
+    async handler(args, ctx) {
+      if (!config.ddicRead) {
+        refuse('the DDIC-table read is switched off (NOVA_OBJECT_WRITER_DDIC_READ=false).');
+      }
+      if (!ctx.data) refuse('this ARC-1 host offers no table reads for extensions (ctx.data).');
+      const a = args as { name: string; language: string };
+      const name = up(a.name);
+      const r = await readViewFromDdic(ctx.data, name, a.language);
+      if (!r.exists || !r.definition) {
+        return jsonResult({
+          operation: 'read',
+          source: 'ddic',
+          name,
+          exists: r.exists,
+          ...(r.package ? { package: r.package } : {}),
+          ...(r.activationState ? { activationState: r.activationState } : {}),
+          problems: r.problems,
+          tablesRead: r.tablesRead,
+        });
+      }
+      return jsonResult({
+        operation: 'read',
+        source: 'ddic',
+        name,
+        exists: true,
+        package: r.package,
+        activationState: r.activationState,
+        fingerprint: viewFingerprint(r.definition),
+        definition: r.definition,
+        ...(r.problems.length > 0 ? { problems: r.problems } : {}),
+        tablesRead: r.tablesRead,
       });
     },
   });
@@ -359,5 +414,5 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
     },
   });
 
-  return [read, merge, write];
+  return [read, readDdic, merge, write];
 }

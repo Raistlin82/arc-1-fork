@@ -31,7 +31,7 @@ import {
 } from '../adt/safety.js';
 import { hasRequiredScope, type Scope } from '../authz/policy.js';
 import { READ_ONLY_CLIENT_KEYS, type ReadOnlyAdtClient } from '../public/read-only-client.js';
-import type { PluginGates, PluginRunOps } from '../public/types.js';
+import type { PluginDataReader, PluginGates, PluginRunOps } from '../public/types.js';
 
 /** The gated HTTP surface a plugin tool receives as `ctx.http`. GET/HEAD always; POST/PUT/DELETE to
  *  NON-ADT paths only when the server opts in — see {@link createSafeHttpClient}. */
@@ -310,4 +310,43 @@ export function createPluginGates(client: AdtClient, opLabel: string): PluginGat
       }
     },
   });
+}
+
+/**
+ * Build `ctx.data` (ADR-0014): table reads for extension tools through core's `runTableQuery`, so
+ * `SAP_ALLOW_DATA_PREVIEW` (checkOperation Query), `SAP_BLOCKED_DATA_SOURCES` and the data-result
+ * memory limits apply exactly as for `SAPQuery TABLE_QUERY`. On top: the server opt-in
+ * `SAP_ALLOW_PLUGIN_DATA_READ`, a tool that declares `data` (or `sql`) scope, explicit columns, and no
+ * free SQL. Plugins remain trusted in-process code; this is an API boundary, not a sandbox.
+ */
+export function createPluginDataReader(
+  client: AdtClient,
+  allowPluginDataRead: boolean,
+  toolScope: Scope,
+  opLabel: string,
+): PluginDataReader {
+  const reader: PluginDataReader = {
+    async tableQuery(table, query) {
+      if (!allowPluginDataRead) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}' tried to read table data, but plugin data reads are disabled. ` +
+            'Set SAP_ALLOW_PLUGIN_DATA_READ=true (and SAP_ALLOW_DATA_PREVIEW=true) to allow it.',
+        );
+      }
+      if (!hasRequiredScope([toolScope], 'data')) {
+        throw new AdtSafetyError(
+          `Extension tool '${opLabel}' declares scope '${toolScope}' and may not read table data (needs scope 'data').`,
+        );
+      }
+      if (!Array.isArray(query?.columns) || query.columns.length === 0) {
+        throw new AdtSafetyError(`Extension tool '${opLabel}': ctx.data.tableQuery needs explicit columns.`);
+      }
+      return client.runTableQuery(table, {
+        columns: [...query.columns],
+        ...(query.where ? { where: query.where.map((w) => ({ ...w })) } : {}),
+        ...(query.maxRows !== undefined ? { maxRows: query.maxRows } : {}),
+      });
+    },
+  };
+  return Object.freeze(reader);
 }

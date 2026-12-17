@@ -16,8 +16,10 @@ export { defineTool } from './define-tool.js';
 export type {
   ElicitOutcome,
   Plugin,
+  PluginDataReader,
   PluginGates,
   PluginLogger,
+  PluginTableQuery,
   PluginToolDefinition,
   ReadOnlyAdtClient,
   ToolContext,
