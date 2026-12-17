@@ -1590,10 +1590,13 @@ export function getToolDefinitions(
 
   // Transport reads stay available; writes also require transports scope + allowTransportWrites.
   if (config.featureTransport !== 'off') {
+    // import_status needs the history switch and data preview (ADR-0017): advertise it only then.
+    const importStatusOn = config.allowTransportHistoryRead && config.allowDataPreview;
+    const transportReads = SAPTRANSPORT_ACTIONS_READ.filter((a) => importStatusOn || a !== 'import_status');
     const sapTransportActions =
       config.allowWrites && config.allowTransportWrites
-        ? [...SAPTRANSPORT_ACTIONS_READ, ...SAPTRANSPORT_ACTIONS_WRITE]
-        : SAPTRANSPORT_ACTIONS_READ;
+        ? [...transportReads, ...SAPTRANSPORT_ACTIONS_WRITE]
+        : transportReads;
     tools.push({
       name: 'SAPTransport',
       description: btp ? SAPTRANSPORT_DESC_BTP : SAPTRANSPORT_DESC_ONPREM,
@@ -1617,8 +1620,8 @@ export function getToolDefinitions(
               'history: inspect the current object lock and assignment candidates (legacy action name; not complete transport history; requires type, name; works without SAP_ALLOW_TRANSPORT_WRITES). ' +
               "layers: transport layers (name, description, resolved target) — the valid values for create's transportLayer; read-only, never guess one. " +
               "targets: the valid transport targets (TR_TARGET) for create's target; read-only. Both report unavailability on releases without the value help. " +
-              'released_list: released K/W requests (release time, owner, target, objects). Filters: ids, excludeIds (processed), releasedFrom/releasedTo (YYYY-MM-DD[THH:MM:SS], inclusive, SAP system time), user, requestType, target; offset/maxResults (≤100). source=tables adds E071K keys. ' +
-              'import_status: import evidence of ids on target (TPALOG/TPSTAT).',
+              'released_list: released K/W requests (release time, owner, target, objects). Filters: ids, excludeIds (processed), releasedFrom/releasedTo (YYYY-MM-DD[THH:MM:SS], inclusive, SAP system time), user, requestType, target; offset/maxResults (≤100). source=tables adds E071K keys.' +
+              (importStatusOn ? ' import_status: import evidence of ids on target (TPALOG/TPSTAT).' : ''),
           },
           id: {
             type: 'string',
@@ -1637,7 +1640,8 @@ export function getToolDefinitions(
           target: {
             type: 'string',
             description:
-              'create: explicit target (Transportziel / TR_TARGET): system "C11", system.client "C11.021" or group "/TRG/" (the last two need extended transport control). Uses tm:root/newrequest, which SAP_BASIS 7.50/7.51 rejects (set it in SE09 there). SAP validates it; pass the exact value given, never invent one. released_list: exact target filter. import_status: SID[.CLIENT].',
+              'create: explicit target (Transportziel / TR_TARGET): system "C11", system.client "C11.021" or group "/TRG/" (the last two need extended transport control). Uses tm:root/newrequest, which SAP_BASIS 7.50/7.51 rejects (set it in SE09 there). SAP validates it; pass the exact value given, never invent one. released_list: exact target filter.' +
+              (importStatusOn ? ' import_status: SID[.CLIENT].' : ''),
           },
           transportLayer: {
             type: 'string',

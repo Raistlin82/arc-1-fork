@@ -71,6 +71,7 @@ export const FULL: Partial<ServerConfig> = {
   allowGitWrites: true,
   allowDataPreview: true,
   allowFreeSQL: true,
+  allowTransportHistoryRead: true,
 };
 
 /** onprem/btp config with every gate flag on — every tool registered. */
