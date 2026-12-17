@@ -2,7 +2,7 @@
 "! DOCUMENTATION SAMPLE — ARC-1 never installs it. Basis creates it in the local package $ZNOVA of
 "! the development system and attaches it to one HTTP node (SICF), see docs_page/nova-object-writer.md.
 "!
-"!   GET  <node>/view?name=ZV_ORDERS   one view in the canonical format (ECC and S/4HANA)
+"!   GET  <node>/view?name=ZV_ORDERS   one view in the canonical format
 "!   POST <node>/view                  write one view (contract v1 keys only)
 "!
 "! Any other path, method, parameter or key is refused. The node's own authorization (S_ICF) and
@@ -20,7 +20,7 @@ CLASS zcl_nova_object_writer_http DEFINITION PUBLIC FINAL CREATE PUBLIC.
     CONSTANTS c_contract_version TYPE i VALUE 1.
     CONSTANTS c_max_body TYPE i VALUE 131072.
     CONSTANTS c_view_keys TYPE string
-      VALUE `|operation|name|package|transport|kind|description|maintenanceStatus|deliveryClass|baseTables|fields|table|field|key|dataElement|maintenanceFlag|joins|leftTable|leftField|rightTable|rightField|selections|operator|value|connector|`.
+      VALUE `|operation|expectedVersion|name|package|transport|kind|description|maintenanceStatus|deliveryClass|baseTables|fields|table|field|key|dataElement|maintenanceFlag|joins|leftTable|leftField|rightTable|rightField|selections|operator|value|connector|`.
     METHODS reply
       IMPORTING io_server TYPE REF TO if_http_server
                 iv_status TYPE i
@@ -73,7 +73,7 @@ CLASS zcl_nova_object_writer_http IMPLEMENTATION.
 
     DATA(lv_method) = to_upper( server->request->get_header_field( '~request_method' ) ).
     DATA(lv_path) = to_lower( server->request->get_header_field( '~path_info' ) ).
-    " VERIFY LIVE: /UI2/CL_JSON is present (SAP_UI) on the development systems, ECC included.
+    " VERIFY LIVE: /UI2/CL_JSON is present (SAP_UI) on the development system.
     CASE |{ lv_method } { lv_path }|.
       WHEN `GET /view`.
         DATA(lv_name) = to_upper( server->request->get_form_field( 'name' ) ).

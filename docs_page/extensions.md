@@ -13,7 +13,7 @@ and per-user principal propagation. This is the FEAT-61 extension framework.
 - **Design:** `docs/research/2026-06-17-extension-framework-spec.md` (spec) + `extension-framework-deep-research.md` (rationale).
 - **In-tree extension (fork):** [`nova-sap-notes`](nova-sap-notes.md) — SAP-note download through a local Nova ICF service in the development system (ADR-0012); inert unless listed in `ARC1_PLUGINS`.
 - **In-tree extension (fork):** [`nova-spau`](nova-spau.md) — read-only SPAU worklist and `RSUPG_AUTO_ADJ_SPAU` in check mode only, through customer objects in a local package (ADR-0013); inert unless listed in `ARC1_PLUGINS`.
-- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views on ECC and S/4HANA, three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
+- **In-tree extension (fork):** [`nova-object-writer`](nova-object-writer.md) — full read of classic DDIC views, three-way merge, and create/section update on S/4HANA through a local Nova ICF service, on a transport, with `SAP_ALLOWED_PACKAGES`/`SAP_ALLOWED_TRANSPORTS` applied through `ctx.gates` (ADR-0014); every write kind off until qualified live; inert unless listed in `ARC1_PLUGINS`.
 
 ---
 

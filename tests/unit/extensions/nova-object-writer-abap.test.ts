@@ -62,6 +62,14 @@ describe('nova-object-writer ABAP sample', () => {
     );
   });
 
+  it('reads the newest version and re-checks the version token and view class before an update', () => {
+    const logic = code('zcl_nova_object_writer.clas.abap');
+    expect(logic).toMatch(/state\s+= 'M'/);
+    expect(logic).toMatch(/is_view-expected_version <> version_token\( is_view-name \)/);
+    expect(logic).toMatch(/an update may not change the view class/);
+    expect(source('zcl_nova_object_writer_http.clas.abap')).toContain('|expectedVersion|');
+  });
+
   it('pins both service classes to the local package in check_environment', () => {
     const logic = code('zcl_nova_object_writer.clas.abap');
     expect(logic).toMatch(/obj_name = @c_handler_class/);

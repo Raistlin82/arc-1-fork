@@ -55,17 +55,24 @@ of a development system, called by an in-tree extension.
      definition with `DDIF_VIEW_GET` and returns it in the **canonical format** (kind, description,
      maintenance status, delivery class, ordered base tables, fields with key/data element/maintenance
      flag, joins, selection conditions). The extension adds a **fingerprint** (SHA-256 of the
-     canonical JSON). Runs on ECC (read only) and on S/4HANA.
+     canonical JSON). Runs where the service is installed: the S/4HANA development system. No Nova
+     service goes on ECC without a product-owner decision; core `SAPRead type=VIEW` there returns
+     metadata only, so the full ECC read is an open decision (read-only service, or core `SAPQuery`
+     on `DD25L`/`DD26S`/`DD27S`/`DD28J`/`DD28S`; see the operator guide).
    - `Custom_NovaViewMerge` (`read`, no SAP call) — three-way merge: scalars by value, fields by
-     view-field name, joins by tuple, selections by (table, field, operator, value), the primary table
-     as a scalar. One-sided changes win, equal changes merge, different changes or change-versus-
-     removal are **conflicts** listed explicitly (the entry keeps `current`); the merged definition is
-     re-checked for consistency.
+     view-field name, joins by tuple; base tables and selection conditions as whole ordered sections
+     (their order carries the primary table and the AND/OR logic). One-sided changes win, equal
+     changes merge, different changes or change-versus-removal are **conflicts** listed explicitly
+     (the entry keeps `current`); the inputs and the merged definition are checked for consistency.
    - `Custom_NovaViewWrite` (`write`) — `create` with a full definition, or `update` with only the
      sections to replace plus the `expectedFingerprint` of the definition the change is based on.
-     The extension re-reads the current definition through the service and refuses on a mismatch
-     (no lost update), then sends the full canonical definition. The service records the object on
-     the request (`RS_CORR_INSERT`), writes it (`DDIF_VIEW_PUT`) and activates it.
+     The extension re-reads the newest version through the service and refuses when an inactive
+     version exists, when the fingerprint differs, or when the service returns no version token; it
+     then sends the full canonical definition and the token. The service re-checks the token (DD25L
+     date/time) right before `RS_CORR_INSERT` + `DDIF_VIEW_PUT` + activation, and refuses a change of
+     view class. This **narrows but does not close** the window for a concurrent SE11/ADT change
+     between the re-check and the put (no DDIC enqueue is taken; to verify live whether
+     `RS_CORR_INSERT`'s global lock covers it).
 4. **Every write kind is switched off twice** until its live qualification passes (FEAT-105): in the
    extension (`NOVA_OBJECT_WRITER_KINDS`, empty by default) and in the ABAP service (`c_verified_*`,
    all `abap_false`). Reads are not switched.
@@ -73,8 +80,8 @@ of a development system, called by an in-tree extension.
    (`NOVA_OBJECT_WRITER_BASE_TABLES=customer`, ABAP `c_allow_sap_base_tables = abap_false`). Views
    over SAP tables — the usual readiness case — need both settings opened deliberately, because a view
    can expose a table's rows outside the table's authorization group (`S_TABU_DIS`/`S_TABU_NAM`).
-6. **The ABAP service** (`ZCL_NOVA_OBJECT_WRITER_HTTP` + `ZCL_NOVA_OBJECT_WRITER`) lives only in
-   development systems, in `$ZNOVA`, published as documentation (`docs/extensions/nova-object-writer/abap/`).
+6. **The ABAP service** (`ZCL_NOVA_OBJECT_WRITER_HTTP` + `ZCL_NOVA_OBJECT_WRITER`) lives only in the
+   S/4HANA development system, in `$ZNOVA`, published as documentation (`docs/extensions/nova-object-writer/abap/`).
    It calls only `DDIF_VIEW_GET`, `RS_CORR_INSERT`, `DDIF_VIEW_PUT` and `DDIF_VIEW_ACTIVATE`, never
    deletes, never generates code and has no dispatcher. The live qualification decides between the
    internal `DDIF_VIEW_ACTIVATE` and the classic `RS_DD_CHECK_ACTIVATE`.
@@ -86,7 +93,7 @@ of a development system, called by an in-tree extension.
 | `ARC1_PLUGINS` lists the extension | server config | nothing reachable otherwise |
 | `write` scope; `SAP_DENY_ACTIONS` by tool name | dispatcher | refused and audited before the handler |
 | strict schema; canonical definition consistent | extension | unknown keys, quotes in values, inconsistent views refused |
-| kind enabled in `NOVA_OBJECT_WRITER_KINDS` | extension | refused before any SAP call |
+| kind enabled in `NOVA_OBJECT_WRITER_KINDS` | extension | create: before any SAP call; update: right after the read that gives the kind |
 | view, package and (by default) basis tables in the customer namespace; package not `$` | extension, again in the service (`TRNSPACE` for `/NS/`) | SAP objects and local packages refused |
 | `ctx.gates` present | extension | an older host refuses all writes |
 | `SAP_ALLOWED_TRANSPORTS` allows the request | `ctx.gates` | refused otherwise |
@@ -94,11 +101,16 @@ of a development system, called by an in-tree extension.
 | `SAP_ALLOWED_PACKAGES` allows the object's package | `ctx.gates.checkObjectPackage` | refused otherwise |
 | existing object: create refuses; update needs the same REAL package | extension (ADT VIT metadata, 404 = absent, other errors refuse) and service (`TADIR`) | no overwrite, no package move |
 | both service classes in `$ZNOVA` | extension (ADT) and service (`TADIR`); every answer's `servicePackage` | refused otherwise |
-| update: current definition still has `expectedFingerprint`; service reports the same package | extension (read through the service) | lost update refused |
+| update: newest version active, same fingerprint, same package, version token present | extension (read through the service); token and view class re-checked by the service before the put | lost update refused, best effort (see above) |
 | `SAP_ALLOW_PLUGIN_RAW_WRITES` + `SAP_ALLOW_WRITES` | core `ctx.http.post` | default off |
 | development client; package has a transport layer; request is a modifiable workbench request of the caller (or holds a modifiable task of the caller); `S_DEVELOP` | service | SAP-side backstop under the caller's identity |
 | POST needs `Content-Type: application/json` and `X-Nova-Request-Id`; unknown JSON keys refused | service | CSRF barrier, closed request shape |
 | answer names the same view, kind, package and request | extension | otherwise an error; `refused`, `failed` or failed activation return `isError` |
+
+`SAP_ALLOWED_PACKAGES`, `SAP_ALLOWED_TRANSPORTS`, the kind switch of the extension and the
+fingerprint exist only in ARC-1: a caller that reaches the ICF node directly (with `S_ICF` and
+`S_DEVELOP`) bypasses them and is limited by the service's own checks (client role, namespace, basis
+tables, transportable package, own request, view class, version token, `c_verified_*`).
 
 Every call is audited by the dispatcher (`tool_call_start`/`tool_call_end` with plugin name, user,
 arguments and outcome); writes are also logged with name, kind, package, request and outcome.
@@ -109,12 +121,12 @@ Nova instance denies `SAPWrite,SAPActivate,SAPManage,SAPTransport,SAPGit`. Keepi
 
 ## Consequences
 
-- Nova reads a classic view completely on ECC and S/4HANA, merges the ECC changes into an adjusted
+- Nova reads a classic view completely on S/4HANA (ECC: open decision), merges the ECC changes into an adjusted
   S/4HANA copy and writes it on a transport, under the same package and transport ceiling as core
   ADT writes, once each kind is qualified live.
 - `ctx.gates` is available to every extension; it only narrows.
-- An update replaces whole sections; the fingerprint makes a concurrent change visible, not mergeable
-  by the service (the caller re-reads and re-merges).
+- An update replaces whole sections; a concurrent change makes it refuse (the caller re-reads and
+  re-merges), except in the short window described above.
 - A view recorded by `RS_CORR_INSERT` whose `DDIF_VIEW_PUT` then fails leaves a request entry without
   a definition; the answer reports `failed` and the developer cleans up.
 - Generated maintenance dialogs must still be generated in SE54 by a person (FEAT-106).

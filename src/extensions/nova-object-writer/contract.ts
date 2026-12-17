@@ -34,7 +34,7 @@ const shortText = (max: number) =>
     .string()
     .min(1)
     .max(max)
-    .regex(/^[^\p{Cc}]*$/u, 'no control characters');
+    .regex(/^[^\p{Cc}"\\]*$/u, 'no control characters, quotes or backslashes');
 
 /**
  * Customer namespace check (the extension never writes an SAP object): Z or Y names, or names in one
@@ -235,6 +235,16 @@ const envelope = {
 };
 const message = z.object({ severity: z.enum(['S', 'I', 'W', 'E', 'A']), text: z.string().max(500) }).strict();
 
+/** What the service reads may hold what a write would refuse (empty text, blank constants); it is
+ *  accepted here and reported as problems, never thrown away. */
+const readDefinition = viewDefinition.extend({
+  description: z.string().max(60).default(''),
+  selections: z
+    .array(viewSelection.extend({ value: z.string().max(60).default('') }))
+    .max(50)
+    .default([]),
+});
+
 export const readResponseSchema = z.object({
   ...envelope,
   result: z.object({
@@ -242,7 +252,16 @@ export const readResponseSchema = z.object({
     exists: z.boolean().default(false),
     package: z.string().max(30).optional(),
     activationState: z.enum(['active', 'inactive', 'active_with_inactive_version']).optional(),
-    definition: viewDefinition.optional(),
+    /** Opaque change token of the stored definition (DD25L date/time); echoed on update. */
+    versionToken: z
+      .string()
+      .regex(/^[0-9A-Za-z:_-]{1,40}$/)
+      .optional(),
+    // `/ui2/cl_json` may serialize an absent definition as `{}`.
+    definition: z.preprocess(
+      (v) => (v && typeof v === 'object' && Object.keys(v).length === 0 ? undefined : v),
+      readDefinition.optional(),
+    ),
     messages: z.array(message).max(50).default([]),
   }),
 });

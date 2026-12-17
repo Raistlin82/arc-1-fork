@@ -991,12 +991,12 @@ Every write kind is off twice (`NOVA_OBJECT_WRITER_KINDS` and the ABAP `c_verifi
 Unverified: `DDIF_VIEW_GET`/`DDIF_VIEW_PUT` parameters and DD structure fields (`ROLLNAMEVI`, `RDONLY`,
 `DD28V` constants and connectors, maintenance-view joins in `DD28J` or `DD26V`), `VIEWCLASS`/`VIEWGRANT`
 values, `RS_CORR_INSERT` for `DICT`, the internal `DDIF_VIEW_ACTIVATE` versus the classic
-`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, `/UI2/CL_JSON`
-on ECC, and the `S_DEVELOP`/`S_TRANSPRT` checks. Deferred: deletion, help views, negated selection
-conditions, per-entry merge instructions.
+`RS_DD_CHECK_ACTIVATE`, 404 of the VIT metadata URL for absent views, `TRNSPACE` roles, and the `S_DEVELOP`/`S_TRANSPRT` checks. Open product-owner decision: the full read of the
+ECC original (read-only Nova service on ECC, or core `SAPQuery` on the DD tables). Deferred: deletion,
+help views, negated selection conditions, per-entry merge instructions.
 
-**Resume with.** A disposable ECC and S/4HANA test pair where Basis installs the sample in `$ZNOVA`,
-reads one view of each kind on both, creates and updates one per kind on a test request, and records
+**Resume with.** A disposable S/4HANA test system where Basis installs the sample in `$ZNOVA`, reads
+one view of each kind, creates and updates one per kind on a test request, and records
 every check in [the operator guide](nova-object-writer.md#live-checks-before-first-use); then fix the
 sample and the contract and turn on only the qualified kinds, in the same change.
 

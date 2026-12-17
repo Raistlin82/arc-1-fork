@@ -27,6 +27,7 @@ import {
 import type { NovaObjectWriterConfig } from './config.js';
 import {
   applyChanges,
+  canonicalView,
   isCustomerName,
   normalizeView,
   parseServiceResponse,
@@ -37,6 +38,7 @@ import {
   viewDefinition,
   viewFingerprint,
   viewName,
+  viewProblems,
   viewWriteInput,
   type WriteResponse,
   writeResponseSchema,
@@ -179,8 +181,9 @@ async function preflight(
   ctx: ToolContext,
   config: NovaObjectWriterConfig,
   w: ViewWriteInput,
-  kind: ViewDefinition['kind'] | undefined,
+  definition: ViewDefinition | undefined,
 ): Promise<void> {
+  const kind = definition?.kind;
   if (kind && !config.enabledKinds.includes(kind)) {
     refuse(
       `${kind} writes are switched off. The operator enables a kind in NOVA_OBJECT_WRITER_KINDS only after its live ` +
@@ -193,6 +196,7 @@ async function preflight(
   }
   if (w.package.startsWith('$')) refuse(`package ${w.package} is local: the package must be transportable.`);
   if (!isCustomerName(w.package, config.namespaces)) refuse(`package ${w.package} is not a customer package; refused.`);
+  if (definition) checkTables(definition, config);
   const gates = ctx.gates;
   if (!gates) refuse('this ARC-1 host offers no package/transport gates (ctx.gates); write refused.');
   gates.checkTransportRequest(w.transport);
@@ -245,7 +249,9 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
       const r = await readView(ctx, config, name);
       if (!r.exists || !r.definition)
         return jsonResult({ operation: 'read', name, exists: false, messages: r.messages });
-      const definition = normalizeView(r.definition);
+      // Report, never refuse, what a write would reject: an existing SAP view stays readable.
+      const definition = canonicalView(r.definition);
+      const problems = viewProblems(definition);
       return jsonResult({
         operation: 'read',
         name,
@@ -254,6 +260,7 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
         activationState: r.activationState,
         fingerprint: viewFingerprint(definition),
         definition,
+        ...(problems.length > 0 ? { problems } : {}),
         messages: r.messages,
       });
     },
@@ -287,31 +294,48 @@ export function createNovaObjectWriterTools(config: NovaObjectWriterConfig): Plu
       const raw = args as ViewWriteInput;
       const w: ViewWriteInput = { ...raw, name: up(raw.name), package: up(raw.package), transport: up(raw.transport) };
       let definition: ViewDefinition;
+      let expectedVersion: string | undefined;
       if (w.operation === 'create') {
         definition = normalizeView(w.definition);
-        checkTables(definition, config);
-        await preflight(ctx, config, w, definition.kind);
+        await preflight(ctx, config, w, definition);
       } else {
         await preflight(ctx, config, w, undefined);
         const current = await readView(ctx, config, w.name);
         if (!current.exists || !current.definition) refuse(`VIEW ${w.name} could not be read for the update.`);
+        if (!config.enabledKinds.includes(current.definition.kind)) {
+          refuse(`${current.definition.kind} writes are switched off (NOVA_OBJECT_WRITER_KINDS).`);
+        }
+        // An inactive version (another developer's pending change) would be overwritten unseen.
+        if (current.activationState !== 'active') {
+          refuse(
+            `VIEW ${w.name} has an inactive version (${current.activationState ?? 'unknown'}); activate or discard it first.`,
+          );
+        }
+        if (!current.versionToken) refuse(`the service returned no version token for VIEW ${w.name}; update refused.`);
+        expectedVersion = current.versionToken;
         if ((current.package ?? '').toUpperCase() !== w.package) {
           refuse(
             `the service reports VIEW ${w.name} in package '${current.package ?? ''}', not ${w.package}; refused.`,
           );
         }
-        const currentDef = normalizeView(current.definition);
+        const currentDef = canonicalView(current.definition);
         if (viewFingerprint(currentDef) !== w.expectedFingerprint) {
           refuse(`VIEW ${w.name} changed since it was read (fingerprint mismatch); read it again and redo the merge.`);
         }
         definition = normalizeView(applyChanges(currentDef, w.changes));
-        if (!config.enabledKinds.includes(definition.kind)) {
-          refuse(`${definition.kind} writes are switched off (NOVA_OBJECT_WRITER_KINDS).`);
-        }
         checkTables(definition, config);
       }
       // Fixed body: the validated, canonical definition (contract v1); the service refuses other keys.
-      const body = { operation: w.operation, name: w.name, package: w.package, transport: w.transport, ...definition };
+      // On update the service re-checks `expectedVersion` right before it writes (narrows, does not close,
+      // the window between this read and DDIF_VIEW_PUT; see ADR-0014).
+      const body = {
+        operation: w.operation,
+        name: w.name,
+        package: w.package,
+        transport: w.transport,
+        ...(expectedVersion ? { expectedVersion } : {}),
+        ...definition,
+      };
       const parsed = await callService(
         () =>
           ctx.http.post(`${config.servicePath}/view`, JSON.stringify(body), 'application/json', requestHeaders(ctx)),

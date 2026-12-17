@@ -6,8 +6,9 @@
 //   base     = the definition both sides started from (the ECC version copied to S/4HANA),
 //   current  = the S/4HANA definition now (possibly adjusted),
 //   incoming = the new ECC definition.
-// Scalars merge by value; fields by view-field name; joins by their full tuple; selections by
-// (table, field, operator, value); base tables by name with the primary table compared separately.
+// Scalars merge by value; fields by view-field name; joins by their full tuple. Base tables and
+// selection conditions merge as whole ordered sections: their order carries meaning (primary table;
+// AND/OR connectors to the next condition), so entry-wise merging could silently change the logic.
 // A change on one side wins; the same change on both sides is taken once; different changes, or a
 // change on one side and a removal on the other, are conflicts. Conflicting entries keep `current`.
 
@@ -31,6 +32,8 @@ export interface MergeConflict {
 
 export interface MergeResult {
   merged: ViewDefinition;
+  /** Consistency problems of the inputs (e.g. duplicate field names, which the merge collapses). */
+  inputProblems: { base: string[]; current: string[]; incoming: string[] };
   conflicts: MergeConflict[];
   /** Consistency problems of the merged definition (e.g. key fields no longer first). */
   problems: string[];
@@ -124,46 +127,31 @@ export function mergeViews(
     incoming.deliveryClass,
     conflicts,
   );
-  // The primary (first) table defines the view's root; it is merged as a scalar.
-  const primary = mergeScalar(
-    'baseTables',
-    base.baseTables[0],
-    current.baseTables[0],
-    incoming.baseTables[0],
-    conflicts,
-  );
-  const others = mergeKeyed(
-    'baseTables',
-    (t) => t,
-    base.baseTables.slice(1),
-    current.baseTables.slice(1),
-    incoming.baseTables.slice(1),
-    conflicts,
-  ).filter((t) => t !== primary);
+  const baseTables = mergeScalar('baseTables', base.baseTables, current.baseTables, incoming.baseTables, conflicts);
   const fields = mergeKeyed('fields', (f) => f.name, base.fields, current.fields, incoming.fields, conflicts);
   const joinKey = (j: ViewDefinition['joins'][number]) =>
     `${j.leftTable}-${j.leftField}=${j.rightTable}-${j.rightField}`;
   const joins = mergeKeyed('joins', joinKey, base.joins, current.joins, incoming.joins, conflicts);
-  const selKey = (s: ViewDefinition['selections'][number]) => `${s.table}-${s.field} ${s.operator} ${s.value}`;
-  const selections = mergeKeyed(
-    'selections',
-    selKey,
-    base.selections,
-    current.selections,
-    incoming.selections,
-    conflicts,
-  );
+  const selections = mergeScalar('selections', base.selections, current.selections, incoming.selections, conflicts);
 
   const merged: ViewDefinition = canonicalView({
     kind,
     description,
     maintenanceStatus,
     ...(deliveryClass ? { deliveryClass } : {}),
-    baseTables: [primary, ...others],
+    baseTables,
     fields,
     joins,
     selections,
   });
   const problems = viewProblems(merged);
-  return { merged, conflicts, problems, clean: conflicts.length === 0 && problems.length === 0 };
+  const inputProblems = { base: viewProblems(base), current: viewProblems(current), incoming: viewProblems(incoming) };
+  const inputsClean = Object.values(inputProblems).every((p) => p.length === 0);
+  return {
+    merged,
+    inputProblems,
+    conflicts,
+    problems,
+    clean: conflicts.length === 0 && problems.length === 0 && inputsClean,
+  };
 }

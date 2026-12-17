@@ -10,17 +10,18 @@
 Nova keeps customer objects in ECC and S/4HANA by double maintenance without retrofit. Identical
 copies (transactions, for example) travel by transport of copies. Classic DDIC views also need
 **adjustment**: the S/4HANA readiness ATC can report findings on a view over simplified tables, while
-the ECC original keeps changing. This extension reads a view completely on both systems, merges the
-changes three-way and writes the result on S/4HANA, on a transport. ADT has no structured read and no
+the ECC original keeps changing. This extension reads a view completely on the S/4HANA development system,
+merges the changes three-way and writes the result there, on a transport. ADT has no structured read and no
 write for classic views on any release Nova targets, so it uses a small Nova ABAP service in `$ZNOVA`.
 
 ## How it fits together
 
 ```
-ECC instance                                   S/4HANA instance
-Custom_NovaViewRead ──► $ZNOVA service ──► DDIF_VIEW_GET   Custom_NovaViewRead ──► … ──► DDIF_VIEW_GET
-        │ (incoming, and base at copy time)                         │ (current, fingerprint)
-        └───────────────► Custom_NovaViewMerge (local, no SAP call) ◄┘
+ECC (source, no Nova service)            S/4HANA development system ($ZNOVA service)
+core SAPRead type=VIEW → metadata only   Custom_NovaViewRead ──► DDIF_VIEW_GET (current, fingerprint)
+full ECC definition: open PO decision ─┐                    │
+                                       ▼                    ▼
+                         Custom_NovaViewMerge (local, no SAP call)
                                      │ merged definition + conflicts
                                      ▼
                          Custom_NovaViewWrite (S/4HANA, write scope)
@@ -29,9 +30,16 @@ Custom_NovaViewRead ──► $ZNOVA service ──► DDIF_VIEW_GET   Custom_No
                          RS_CORR_INSERT + DDIF_VIEW_PUT + DDIF_VIEW_ACTIVATE
 ```
 
+!!! note "Reading views on ECC"
+    No Nova service is installed on ECC without a product-owner decision. Core `SAPRead type=VIEW`
+    reads the ADT VIT metadata only (name, package, description, author, dates; recorded on 7.50,
+    7.58 and 8.16), not the basis tables, fields, joins, selection conditions, maintenance status or
+    field flags the canonical format needs. Until the decision, `base` and `incoming` must come from
+    another source (see [open question](#open-question-full-read-on-ecc)).
+
 | Tool | Scope | What it does |
 |---|---|---|
-| `Custom_NovaViewRead` | `read` | Full definition of one database, projection or maintenance view in the canonical format, with package, activation state and fingerprint. Works on ECC and S/4HANA. |
+| `Custom_NovaViewRead` | `read` | Full definition of one database, projection or maintenance view in the canonical format, with package, activation state and fingerprint. Only where the Nova service is installed (S/4HANA development system). |
 | `Custom_NovaViewMerge` | `read` | Three-way merge of `base` (ECC at copy time), `current` (S/4HANA now) and `incoming` (ECC now); returns the merged definition, its fingerprint, the conflicts and consistency problems. No SAP call. |
 | `Custom_NovaViewWrite` | `write` | `create` with a full definition, or `update` with only the sections to replace and the `expectedFingerprint` from `Custom_NovaViewRead`; records the view on the request, writes and activates it. Never generates the SE54 dialog, never deletes. |
 
@@ -42,38 +50,63 @@ optional `dataElement`, `maintenanceFlag` R/S/H), `joins` (`leftTable`, `leftFie
 `rightField`), `selections` (`table`, `field`, `operator`, `value`, `connector` to the next
 condition). Names are upper case; the fingerprint is SHA-256 of this JSON.
 
-**Merge rules.** Fields merge by view-field name, joins by their four parts, selections by table,
-field, operator and value, base tables by name with the primary table as a single value. A change on
-one side wins; the same change on both sides is taken once; different changes, or a change on one
-side and a removal on the other, are conflicts (the entry keeps `current` until a person decides).
-Then the merged view is checked again (key fields first, tables used, joins present).
+**Merge rules.** Fields merge by view-field name and joins by their four parts. Base tables and
+selection conditions merge as whole ordered sections, because their order carries meaning (the
+primary table; each condition's AND/OR connector to the next one). A change on one side wins; the
+same change on both sides is taken once; different changes, or a change on one side and a removal
+on the other, are conflicts (the entry keeps `current` until a person decides). The inputs and the
+merged view are checked for consistency (key fields first, tables used, joins present, no
+duplicates); `clean: true` only when there is no conflict and no problem.
 
-**Update without lost changes.** `update` re-reads the S/4HANA definition and refuses when its
-fingerprint differs from `expectedFingerprint`: read again, merge again.
+**Update without lost changes (best effort).** `update` re-reads the newest S/4HANA version and
+refuses when an inactive version exists or the fingerprint differs from `expectedFingerprint`: read
+again, merge again. The service re-checks a version token (DD25L date and time) just before it
+writes. A change saved in SE11 in the short moment between that re-check and the write is not
+detected (no DDIC lock is taken; to verify live).
+
+**Reading odd views.** A read never refuses a stored definition a write would reject (no key field,
+empty text, blank constants): it returns it with `problems`.
 
 ## Typical flow (readiness finding on ZV_ORDERS)
 
-1. ECC instance: `Custom_NovaViewRead name=ZV_ORDERS` → `incoming` (and, at copy time, `base`; Nova
-   stores it with the copy).
+1. `base` (ECC version at copy time) and `incoming` (ECC now) in the canonical format — source still
+   open on ECC (see below).
 2. S/4HANA instance: `Custom_NovaViewRead name=ZV_ORDERS` → `current` and its fingerprint.
 3. `Custom_NovaViewMerge base current incoming` → merged definition; resolve every conflict.
 4. S/4HANA instance: `Custom_NovaViewWrite operation=update … expectedFingerprint=<2> changes=<the
    changed sections>` on the Nova request.
 
+## Open question: full read on ECC
+
+What the canonical format needs and what core gives on ECC today without installing anything:
+
+| Canonical field | Core `SAPRead type=VIEW` (ADT VIT) | Where SAP keeps it |
+|---|---|---|
+| name, package, description | yes | `TADIR`, `DD25T` |
+| kind (view class), maintenance status, delivery class, primary table | **no** | `DD25L` (`VIEWCLASS`, `VIEWGRANT`, `CUSTOMAUTH`, `ROOTTAB`) |
+| basis tables and order | **no** | `DD26S` |
+| fields, key flag, replacement data element, maintenance flag | **no** | `DD27S` (`VIEWFIELD`, `KEYFLAG`, `ROLLNAMEVI`, `RDONLY`) |
+| join conditions | **no** | `DD28J` (maintenance views: foreign keys via `DD26S`) |
+| selection conditions | **no** | `DD28S` |
+
+Options for the product owner: (a) a **read-only** Nova service on the ECC development system (same
+sample, write switches off: `GET /view` only); (b) no ABAP on ECC: read the DD tables above with core
+`SAPQuery` (`TABLE_QUERY`, needs `SAP_ALLOW_DATA_PREVIEW` and the `data` scope on the ECC instance) and
+map them to the canonical format in Nova — field names to verify live on ECC; (c) take `base` and
+`incoming` from the transport of copies' source definition by hand. Not implemented until decided.
+
 ## Why this path (evidence)
 
 | Need | ADT? | Path | Evidence |
 |---|---|---|---|
-| full read | No: VIT `viewdv` URL returns metadata only; `/ddic/views` has no URI mapping on 7.50 | service → `DDIF_VIEW_GET` (classic API) | [view.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/view.md#write-path-evidence-2026-12-17) |
+| full read | No: VIT `viewdv` URL returns metadata only; `/ddic/views` has no URI mapping on 7.50 | S/4HANA: service → `DDIF_VIEW_GET` (classic API); ECC: open question | [view.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/view.md#write-path-evidence-2026-12-17) |
 | write | No: "Table views cannot be maintained using the Dictionary DDL in ADT" | `RS_CORR_INSERT` + `DDIF_VIEW_PUT` (classic) + `DDIF_VIEW_ACTIVATE` (internal) | same |
 | SE54 dialog | No API | manual ([FEAT-106](roadmap.md#feat-106)) | — |
 | transactions | No (`/aps/iam/tran` absent) | transport of copies, outside this extension | [tran.md](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/research/abap-types/types/tran.md#write-path-evidence-2026-12-17) |
 
 ## Enabling it
 
-**ECC instance (read only).** `ARC1_PLUGINS` with the extension, nothing else; `SAP_ALLOW_WRITES`
-stays `false`. The read tool needs only the `read` scope; the service on ECC answers reads only
-(its write switches stay off).
+**ECC instance.** Nothing from this extension until the product owner decides the ECC read (above).
 
 **S/4HANA instance (writes).**
 
@@ -108,15 +141,16 @@ The source is in
 ARC-1 never installs it.
 
 1. Complete the [live checks](#live-checks-before-first-use) on a disposable test system first.
-2. In each development system (ECC for reads, S/4HANA for reads and writes) use the local package
-   `$ZNOVA`. Never in quality or production; never move the classes to a transportable package.
+2. In the **S/4HANA development system only** (never on ECC without a product-owner decision) use
+   the local package `$ZNOVA`. Never in quality or production; never move the classes to a
+   transportable package.
 3. Create `ZCL_NOVA_OBJECT_WRITER` and `ZCL_NOVA_OBJECT_WRITER_HTTP` from the sample. Correct every
-   `VERIFY LIVE` line for the release. On S/4HANA set `c_verified_<kind>` to `abap_true` only for
-   the kinds whose checks passed; on ECC leave them all off.
+   `VERIFY LIVE` line for the release. Set `c_verified_<kind>` to `abap_true` only for the kinds
+   whose checks passed.
 4. Create one SICF node (default `/sap/bc/znova_obj_writer`) with handler `ZCL_NOVA_OBJECT_WRITER_HTTP`,
    normal (principal-propagation) logon, no anonymous logon.
-5. Authorizations of the Nova users: `S_ICF` on the node; `S_DEVELOP` display (`03`) for `VIEW`; on
-   S/4HANA also create/change (`01`/`02`) for `VIEW` in the target packages and the transport
+5. Authorizations of the Nova users: `S_ICF` on the node; `S_DEVELOP` display (`03`) for `VIEW`; also
+   create/change (`01`/`02`) for `VIEW` in the target packages and the transport
    authorizations to add objects to their own requests (`S_TRANSPRT`). Nothing else.
 6. Set the extension settings and restart.
 
@@ -135,10 +169,10 @@ same request, with the function group, screen numbers and authorization group of
 
 All marked **da provare dal vivo**; record the release, the result and the corrected sample.
 
-1. `SE37 DDIF_VIEW_GET` on ECC and S/4HANA: parameters, `GOTSTATE` values, `DD27P-ROLLNAMEVI` and
+1. `SE37 DDIF_VIEW_GET` on S/4HANA: parameters, `GOTSTATE` values, `DD27P-ROLLNAMEVI` and
    `RDONLY`, `DD28V-CONSTANTS`/`AND_OR`; for maintenance views whether the joins come from `DD28J`
    or from the foreign-key columns of `DD26V`.
-2. Read one view of each kind on both systems; compare with SE11; read twice and compare fingerprints.
+2. Read one view of each kind; compare with SE11; read twice and compare fingerprints.
 3. `SE37 DDIF_VIEW_PUT`: structure fields, `VIEWCLASS` values (`D`, `P`, `C`), `VIEWGRANT` values.
 4. `RS_CORR_INSERT` with `OBJECT_CLASS = 'DICT'`: puts `R3TR VIEW <name>` on the request and task.
 5. Activation: internal `DDIF_VIEW_ACTIVATE` versus classic `RS_DD_CHECK_ACTIVATE`; keep the one

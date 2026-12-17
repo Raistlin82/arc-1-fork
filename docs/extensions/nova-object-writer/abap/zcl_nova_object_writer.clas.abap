@@ -1,7 +1,7 @@
 "! Nova object-writer service: logic (ADR-0014 of the ARC-1 fork), contract version 1.
 "! DOCUMENTATION SAMPLE — ARC-1 never installs, creates or deletes this class. Basis installs it
-"! manually, in the local package $ZNOVA of the development system (ECC for reads, S/4HANA for reads
-"! and writes) after the live checks in docs_page/nova-object-writer.md. Every line marked
+"! manually, in the local package $ZNOVA of the S/4HANA development system only (never on ECC without
+"! a product-owner decision) after the live checks in docs_page/nova-object-writer.md. Every line marked
 "! "VERIFY LIVE" depends on SAP interfaces this repository has not verified on a real system.
 "!
 "! What it does: reads one classic DDIC view with SAP's classic API DDIF_VIEW_GET and returns it in
@@ -58,8 +58,9 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
     "! A write request: the definition plus its target.
     TYPES: BEGIN OF ty_write.
              INCLUDE TYPE ty_definition.
-    TYPES:   operation TYPE string,
-             name      TYPE viewname,
+    TYPES:   operation        TYPE string,
+             expected_version TYPE string,
+             name             TYPE viewname,
              package   TYPE devclass,
              transport TYPE trkorr,
            END OF ty_write.
@@ -69,6 +70,7 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
              exists           TYPE abap_bool,
              package          TYPE devclass,
              activation_state TYPE string,
+             version_token    TYPE string,
              definition       TYPE ty_definition,
              messages         TYPE ty_messages,
            END OF ty_read_result.
@@ -95,7 +97,7 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
 
     "! Per-kind write switches. Each stays abap_false until that kind's live qualification passed
     "! (FEAT-105); the extension has its own switch (NOVA_OBJECT_WRITER_KINDS). Both must be on.
-    "! Reads are never switched: on ECC the service only reads.
+    "! Reads are never switched.
     CONSTANTS c_verified_view_database TYPE abap_bool VALUE abap_false.
     CONSTANTS c_verified_view_projection TYPE abap_bool VALUE abap_false.
     CONSTANTS c_verified_view_maintenance TYPE abap_bool VALUE abap_false.
@@ -128,6 +130,11 @@ CLASS zcl_nova_object_writer DEFINITION PUBLIC FINAL CREATE PUBLIC.
     METHODS existing_package
       IMPORTING iv_name           TYPE csequence
       RETURNING VALUE(rv_package) TYPE devclass.
+    "! Change token of the stored definition: newest DD25L row's date and time (VERIFY LIVE that
+    "! every DDIC save of a view updates them).
+    METHODS version_token
+      IMPORTING iv_name         TYPE csequence
+      RETURNING VALUE(rv_token) TYPE string.
     METHODS add_message
       IMPORTING iv_severity TYPE c
                 iv_text     TYPE string
@@ -189,6 +196,15 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       WHERE pgmid = 'R3TR' AND object = 'VIEW' AND obj_name = @iv_name.
   ENDMETHOD.
 
+  METHOD version_token.
+    SELECT as4local, as4date, as4time FROM dd25l INTO TABLE @DATA(lt_rows) WHERE viewname = @iv_name.
+    SORT lt_rows BY as4date DESCENDING as4time DESCENDING.
+    READ TABLE lt_rows INTO DATA(ls_row) INDEX 1.
+    IF sy-subrc = 0.
+      rv_token = |{ ls_row-as4date }{ ls_row-as4time }{ ls_row-as4local }|.
+    ENDIF.
+  ENDMETHOD.
+
   METHOD read_view.
     rs_result-name = iv_name.
     " Display authorization of the caller for the view (principal propagation).
@@ -216,7 +232,7 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
     CALL FUNCTION 'DDIF_VIEW_GET'
       EXPORTING
         name          = iv_name
-        state         = 'A'
+        state         = 'M'
         langu         = sy-langu
       IMPORTING
         gotstate      = lv_state
@@ -234,7 +250,10 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
       RETURN.
     ENDIF.
     rs_result-exists = abap_true.
-    rs_result-activation_state = COND #( WHEN lv_state = 'A' THEN `active` ELSE `inactive` ).
+    " State 'M' returns the newest version: VERIFY LIVE that GOTSTATE is 'A' only when no inactive
+    " version exists. The extension updates only views read as `active`.
+    rs_result-activation_state = COND #( WHEN lv_state = 'A' THEN `active` ELSE `active_with_inactive_version` ).
+    rs_result-version_token = version_token( iv_name ).
 
     DATA(ls_def) = VALUE ty_definition(
       kind = SWITCH #( ls_dd25v-viewclass
@@ -347,8 +366,19 @@ CLASS zcl_nova_object_writer IMPLEMENTATION.
         lv_reason = |view { is_view-name } already exists in { lv_existing }|.
       ELSEIF is_view-operation = `update` AND lv_existing <> is_view-package.
         lv_reason = |view { is_view-name } is not in package { is_view-package }|.
+      ELSEIF is_view-operation = `update` AND ( is_view-expected_version IS INITIAL
+          OR is_view-expected_version <> version_token( is_view-name ) ).
+        " Re-checked right before the write: narrows, does not close, the window since the read.
+        lv_reason = |view { is_view-name } changed since it was read; read it again|.
       ELSEIF is_view-operation <> `create` AND is_view-operation <> `update`.
         lv_reason = `operation must be create or update`.
+      ENDIF.
+    ENDIF.
+    IF lv_reason IS INITIAL AND is_view-operation = `update`.
+      SELECT SINGLE viewclass FROM dd25l INTO @DATA(lv_class) WHERE viewname = @is_view-name AND as4local = 'A'.
+      IF lv_class <> SWITCH #( is_view-kind WHEN `VIEW_DATABASE` THEN 'D' WHEN `VIEW_PROJECTION` THEN 'P'
+                                             WHEN `VIEW_MAINTENANCE` THEN 'C' ).
+        lv_reason = `an update may not change the view class`.
       ENDIF.
     ENDIF.
     IF lv_reason IS NOT INITIAL.

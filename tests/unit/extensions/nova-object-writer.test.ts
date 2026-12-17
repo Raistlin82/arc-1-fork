@@ -72,11 +72,19 @@ function notFound(): Error {
 }
 
 const env = (servicePackage = '$ZNOVA') => ({ service: SERVICE_ID, contractVersion: CONTRACT_VERSION, servicePackage });
-const readAnswer = (def: ViewDefinition | null = definition, pkg = 'ZMIG') => ({
+const readAnswer = (def: ViewDefinition | null = definition, pkg = 'ZMIG', extra: Record<string, unknown> = {}) => ({
   ...env(),
   result: def
-    ? { name: 'ZV_ORDERS', exists: true, package: pkg, activationState: 'active', definition: def }
-    : { name: 'ZV_ORDERS' },
+    ? {
+        name: 'ZV_ORDERS',
+        exists: true,
+        package: pkg,
+        activationState: 'active',
+        versionToken: '20261217101500A',
+        definition: def,
+        ...extra,
+      }
+    : { name: 'ZV_ORDERS', definition: {} },
 });
 const writeAnswer = (result: Record<string, unknown>, servicePackage = '$ZNOVA') => ({
   ...env(servicePackage),
@@ -222,6 +230,7 @@ describe('nova-object-writer: canonical format', () => {
     ).toThrow();
     expect(() => tool('Custom_NovaViewWrite').schema.parse({ ...createArgs, extra: 1 })).toThrow();
     expect(() => tool('Custom_NovaViewWrite').schema.parse({ ...createArgs, package: '$TMP' })).toThrow();
+    expect(() => viewDefinition.parse({ ...definition, description: 'say "hi":' })).toThrow(/quotes/);
   });
 
   it('refuses foreign, malformed and oversized answers, and surfaces service refusals', () => {
@@ -284,6 +293,37 @@ describe('nova-object-writer: three-way merge', () => {
     expect(r.merged.fields.map((f) => f.name)).not.toContain('AMOUNT');
   });
 
+  it('merges selections as one ordered section (connector order carries the logic)', () => {
+    const sel = (field: string, connector: 'AND' | 'OR' = 'AND') => ({
+      table: 'ZITEM',
+      field,
+      operator: 'EQ' as const,
+      value: 'X',
+      connector,
+    });
+    const base = { ...definition, selections: [sel('X'), sel('Y')] };
+    const current = { ...definition, selections: [sel('X'), sel('Y', 'OR'), sel('W')] };
+    const incoming = { ...definition, selections: [sel('X'), sel('Y'), sel('Z')] };
+    const r = mergeViews(base, current, incoming);
+    expect(r.clean).toBe(false);
+    expect(r.conflicts).toEqual([expect.objectContaining({ section: 'selections' })]);
+    expect(r.merged.selections.map((s) => s.field)).toEqual(['X', 'Y', 'W']);
+    expect(mergeViews(base, base, incoming).merged.selections.map((s) => s.field)).toEqual(['X', 'Y', 'Z']);
+  });
+
+  it('a primary-table swap against a removal is a conflict, not a silent merge', () => {
+    const swapped = { ...definition, baseTables: ['ZITEM', 'ZORDER'] };
+    const reduced = { ...definition, baseTables: ['ZORDER'] };
+    expect(mergeViews(definition, swapped, reduced).conflicts.map((c) => c.section)).toEqual(['baseTables']);
+  });
+
+  it('reports problems of the inputs (duplicates would otherwise be collapsed)', () => {
+    const dup = { ...definition, fields: [...definition.fields, definition.fields[3]] };
+    const r = mergeViews(definition, dup, definition);
+    expect(r.inputProblems.current.join(' ')).toMatch(/Duplicate view field AMOUNT/);
+    expect(r.clean).toBe(false);
+  });
+
   it('conflicts on a changed primary table and reports consistency problems', () => {
     const c = { ...definition, baseTables: ['ZITEM', 'ZORDER'] };
     const n = { ...definition, baseTables: ['ZORDER2', 'ZITEM'] };
@@ -311,6 +351,14 @@ describe('nova-object-writer: read', () => {
     expect(r).toMatchObject({ exists: true, package: 'ZMIG', fingerprint: viewFingerprint(definition) });
     expect(resolveObjectPackage).toHaveBeenCalledWith(LOGIC_URL);
     expect(ctx.httpCalls).toEqual([{ method: 'GET', path: READ_PATH }]);
+  });
+
+  it('reads, and reports instead of refusing, a definition a write would reject', async () => {
+    const odd = { ...definition, description: '', fields: definition.fields.map((f) => ({ ...f, key: false })) };
+    const { ctx } = setup({ read: readAnswer(odd as ViewDefinition) });
+    const r = out(await call('Custom_NovaViewRead', { name: 'ZV_ORDERS' }, ctx));
+    expect(r.exists).toBe(true);
+    expect(r.problems.join(' ')).toMatch(/At least one key field/);
   });
 
   it('reports an absent view', async () => {
@@ -488,6 +536,36 @@ describe('nova-object-writer: write (update)', () => {
     expect(body.description).toBe('Adjusted for S/4HANA');
     expect(body.fields).toHaveLength(4);
     expect(body.joins).toHaveLength(2);
+  });
+
+  it('sends the service version token so the service re-checks it before writing', async () => {
+    const { ctx } = setup({ packages: existing, read: readAnswer(), write: writeAnswer({ outcome: 'updated' }) });
+    await call('Custom_NovaViewWrite', updateArgs, ctx);
+    const body = JSON.parse(ctx.httpCalls.find((c) => c.method === 'POST')?.body ?? '');
+    expect(body.expectedVersion).toBe('20261217101500A');
+  });
+
+  it('refuses a view with an inactive version, or without a version token', async () => {
+    const inactive = setup({
+      packages: existing,
+      read: readAnswer(definition, 'ZMIG', { activationState: 'active_with_inactive_version' }),
+      write: writeAnswer({ outcome: 'updated' }),
+    });
+    await expect(call('Custom_NovaViewWrite', updateArgs, inactive.ctx)).rejects.toThrow(/inactive version/);
+    const noToken = setup({
+      packages: existing,
+      read: readAnswer(definition, 'ZMIG', { versionToken: undefined }),
+      write: writeAnswer({ outcome: 'updated' }),
+    });
+    await expect(call('Custom_NovaViewWrite', updateArgs, noToken.ctx)).rejects.toThrow(/no version token/);
+    expect(noToken.ctx.httpCalls.filter((c) => c.method === 'POST')).toEqual([]);
+  });
+
+  it('refuses an update of a switched-off kind right after the read', async () => {
+    const { ctx } = setup({ packages: existing, read: readAnswer(), write: writeAnswer({ outcome: 'updated' }) });
+    await expect(
+      call('Custom_NovaViewWrite', updateArgs, ctx, { ...ON, enabledKinds: ['VIEW_MAINTENANCE'] }),
+    ).rejects.toThrow(/VIEW_DATABASE writes are switched off/);
   });
 
   it('refuses when the view changed since it was read (lost-update guard)', async () => {
