@@ -1,28 +1,46 @@
 /**
  * Every tracked file that can start the fork from git must pin a 12-character commit, never the moving
  * tip of the default branch (supply chain). plugin-manifest.test.ts checks the three known client
- * configs; this scan also catches a new one (verification 2026-12-17, S3). Markdown prose may show the
- * unpinned form or the `#<commit>` placeholder; it starts nothing.
+ * configs; this scan also catches a new one (verification 2026-12-17, S3) in any npm spelling
+ * (verification 3, B-S1). Markdown prose may show the unpinned form or the `#<commit>` placeholder; it
+ * starts nothing.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { unpinnedForkSpecs } from '../../../scripts/ci/fork-pin-spec.mjs';
 
 const ROOT = join(__dirname, '..', '..', '..');
-const SPEC = ['github:', 'Raistlin82/arc-1-fork'].join('');
-const UNPINNED = new RegExp(`${SPEC.replace(/[/.]/g, '\\$&')}(?!#[0-9a-f]{12}(?![0-9A-Za-z]))`, 'g');
-
-function unpinnedFork(text: string): number {
-  return [...text.matchAll(UNPINNED)].length;
-}
+const R = ['Raistlin82', 'arc-1-fork'].join('/');
+const flagged = (spec: string) => unpinnedForkSpecs(`{"args":["-y","${spec}"]}`).length > 0;
 
 describe('fork spec pinned in every tracked file', () => {
-  it('detects an unpinned, a 40-character and a ref-name spec, accepts a 12-character pin', () => {
-    expect(unpinnedFork(`"${SPEC}"`)).toBe(1);
-    expect(unpinnedFork(`"${SPEC}#main"`)).toBe(1);
-    expect(unpinnedFork(`"${SPEC}#${'a'.repeat(40)}"`)).toBe(1);
-    expect(unpinnedFork(`"${SPEC}#4556c9090f3e"`)).toBe(0);
+  it.each([
+    ['unpinned github:', `github:${R}`],
+    ['branch name', `github:${R}#main`],
+    ['40-character commit', `github:${R}#${'a'.repeat(40)}`],
+    ['lower-case owner', `github:${R.toLowerCase()}`],
+    ['upper-case owner', `github:${R.toUpperCase()}`],
+    ['bare owner/repo shorthand', R],
+    ['git+https URL', `git+https://github.com/${R}.git`],
+    ['git+ssh URL', `git+ssh://git@github.com/${R}.git#main`],
+    ['tarball URL on a branch', `https://github.com/${R}/tarball/main`],
+    ['codeload archive on a branch', `https://codeload.github.com/${R}/tar.gz/main`],
+  ])('reports %s', (_n, spec) => {
+    expect(flagged(spec)).toBe(true);
+  });
+
+  it.each([
+    ['12-character pin', `github:${R}#4556c9090f3e`],
+    ['lower-case owner with pin', `github:${R.toLowerCase()}#4556c9090f3e`],
+    ['git+https URL with pin', `git+https://github.com/${R}.git#4556c9090f3e`],
+    ['tarball URL with pin', `https://github.com/${R}/tarball/4556c9090f3e`],
+    ['documentation link', `https://github.com/${R}/blob/main/docs/adr/0017.md`],
+    ['issues link', `https://github.com/${R}/issues/12`],
+    ['other repository', `github:${R}-extra`],
+  ])('accepts %s', (_n, spec) => {
+    expect(flagged(spec)).toBe(false);
   });
 
   it('no tracked non-Markdown file starts the fork without a pin', () => {
@@ -37,7 +55,7 @@ describe('fork spec pinned in every tracked file', () => {
       } catch {
         continue; // submodule or deleted-in-worktree entry: nothing to start from
       }
-      if (unpinnedFork(text) > 0) offenders.push(f);
+      for (const hit of unpinnedForkSpecs(text)) offenders.push(`${f}: ${hit}`);
     }
     expect(offenders).toEqual([]);
   });
