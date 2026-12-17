@@ -24,8 +24,14 @@ unitari con risposte SAP simulate, nessuna è una prova dal vivo.
 
 ## Pronto per la verifica avversariale
 
-- **Commit da verificare:** `e575e4d` (codice e test). Il commit successivo aggiunge solo
+- **Commit da verificare:** `6c2ce83` (codice e test). Il commit successivo aggiunge solo
   l'aggiornamento di questo documento.
+- **Quarta verifica (fork):** `docs/audit/2026-12-17-verifica-fork-4.md` sul ramo
+  `verifica/fork-4-2026-12-17` (`f9c4125`), verificato a `8cbfdca`: ramo pronto per `main`, un SEGUITO
+  (A-S2: togliendo il `+ 1` i test del ramo restavano verdi). Corretto in `6c2ce83`: la prova
+  `tests/unit/handlers/transport-imports.verifica4.test.ts` (risposte simulate come SAP: filtro `IN` e
+  `NOT LIKE`, al massimo `rowNumber` righe) entra nel ramo; con il `+ 1` tolto 6 test diventano rossi
+  (R1–R6, provato), con il codice vero 9/9 verdi.
 - **Terza verifica (fork):** `docs/audit/2026-12-17-verifica-fork-3.md` sul ramo
   `verifica/fork-3-2026-12-17` (`938a1df`), verificato a `3f3acda`: ramo pronto per `main`, un SEGUITO
   (A-S1), corretto in `e575e4d`: il controllo incrociato chiede 11 righe e solo più di 10 contano come
@@ -74,11 +80,11 @@ K1 e K2 (controlli) restano verdi. Le prove W1, W2, K1, K2 sono nel ramo
   `import_status`; su ABAP Cloud SAP rifiuterà quasi certamente TPALOG/TPSTAT e l'azione risponde con un
   errore. Coerente con `released_list source=tables`; la conferma della variante è del PO.
 
-## Gate su `e575e4d`
+## Gate su `6c2ce83`
 
 Tutti con uscita 0: `npm run typecheck`, `npm run lint`, `npm run validate:policy`, `npm run build`,
 `npm run check:sizes`, `npm run check:skill-refs`, `npm run check:clean-core-skills`, `npm test`
-(489 file, 13.092 test verdi).
+(490 file, 13.101 test verdi; uscita 0; lanciato dopo il commit, albero pulito).
 
 ## Roadmap
 
