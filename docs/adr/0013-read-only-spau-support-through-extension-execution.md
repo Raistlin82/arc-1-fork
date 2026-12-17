@@ -2,7 +2,7 @@
 
 **Status:** Accepted for the fork, pending live qualification (2026-12-16)
 **Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
-ADR-0012 (sibling extension `nova-sap-notes`, same local-package model; on branch `feat/nova-sap-notes` until merged),
+[ADR-0012](0012-sap-note-download-through-a-local-extension-service.md) (sibling extension `nova-sap-notes`, same local-package model),
 [extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-spau.md),
 [SPAU research](../research/2026-05-08-spau-programmatic-access.md), roadmap [FEAT-104](../../docs_page/roadmap.md#feat-104)
 
