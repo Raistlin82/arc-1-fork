@@ -275,7 +275,11 @@ async function readCacheEnd(client: AdtClient): Promise<{ until: string | null; 
   }
 }
 
-/** Most tp keys checked per cross-check query (IN list), and rows asked for: one row is enough. */
+/**
+ * Most tp keys checked per cross-check query (IN list), and rows read per query. One row is enough to
+ * withdraw attribution; the query asks for one row more than the cap, so a complete answer of exactly
+ * the cap is told apart from a cut one (verification 3, A-S1).
+ */
 const KEY_CHUNK = 10;
 const CROSS_CHECK_ROW_CAP = 10;
 
@@ -298,7 +302,7 @@ async function readContradictingSids(
           { field: 'TPSTAT_KEY', op: 'IN', value: chunk.join(',') },
           { field: 'TARSYSTEM', op: 'NOT LIKE', value: `${configuredSid}%` },
         ],
-        maxRows: CROSS_CHECK_ROW_CAP,
+        maxRows: CROSS_CHECK_ROW_CAP + 1,
       });
       const wanted = new Set(chunk);
       for (const r of rows) {
@@ -307,8 +311,8 @@ async function readContradictingSids(
       }
       // A cut answer without a contradiction proves nothing: a contradicting row may be among those
       // SAP did not return. Like a cut TPALOG read, it must not decide (verification 2, N2).
-      if (rows.length >= CROSS_CHECK_ROW_CAP && sids.size === 0) {
-        return { sids, state: `cut: the TPALOG cross-check reached its ${CROSS_CHECK_ROW_CAP}-row cap` };
+      if (rows.length > CROSS_CHECK_ROW_CAP && sids.size === 0) {
+        return { sids, state: `cut: the TPALOG cross-check returned more than its ${CROSS_CHECK_ROW_CAP}-row cap` };
       }
     }
   } catch (err) {

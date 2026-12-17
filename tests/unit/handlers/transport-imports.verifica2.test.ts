@@ -95,10 +95,11 @@ describe('VERIFICA 2 import_status', () => {
           ],
         };
       if (/NOT LIKE/i.test(sql))
-        // 10 rows (the cap) whose TARSYSTEM is not SID-shaped; SAP dropped the rest (e.g. a PRD row).
+        // Cut answer: the cross-check asks for cap + 1 = 11 rows (verification 3, A-S1) and gets all 11,
+        // none SID-shaped; SAP dropped the rest (e.g. a PRD row).
         return {
           columns: ['TPSTAT_KEY', 'TARSYSTEM'],
-          rows: Array.from({ length: 10 }, () => ({ TPSTAT_KEY: '20261215142900', TARSYSTEM: '/QAS_GRP/' })),
+          rows: Array.from({ length: 11 }, () => ({ TPSTAT_KEY: '20261215142900', TARSYSTEM: '/QAS_GRP/' })),
         };
       return EMPTY; // main TPALOG read: nothing yet (STMS history not refreshed)
     });
