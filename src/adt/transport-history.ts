@@ -75,6 +75,9 @@ export interface ReleasedTransportKey {
 
 export interface ReleasedTransport {
   id: string;
+  /** SID of the system that created the request (the TRKORR prefix): on an arrival system it tells
+   *  imported requests apart from the system's own local ones. */
+  origin: string;
   description: string;
   owner: string;
   type: string;
@@ -318,6 +321,7 @@ export function releasedFromAdtRequest(t: TransportRequest): ReleasedTransport {
   const ts = t.lastChanged ?? '';
   return {
     id: t.id,
+    origin: t.id.slice(0, 3),
     description: t.description,
     owner: t.owner,
     type: t.type,
@@ -448,6 +452,7 @@ export async function listReleasedTransportsFromTables(
 
   const items: ReleasedTransport[] = headerRows.map((r) => ({
     id: (r.TRKORR ?? '').trim(),
+    origin: (r.TRKORR ?? '').trim().slice(0, 3),
     description: '',
     owner: (r.AS4USER ?? '').trim(),
     type: (r.TRFUNCTION ?? '').trim(),

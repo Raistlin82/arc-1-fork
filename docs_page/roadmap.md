@@ -1078,13 +1078,21 @@ data-preview XML on the customer's ECC release (TRTIME, RETCODE padding, TARSYST
 TPSTAT MODDATE/MODTIME, whether TPSTAT has rows per request for an "import all"), `S_TABU_DIS`/
 `S_TABU_NAM` needs for the three tables, how STMS refreshes TPALOG on that release and which
 automatic refresh Basis can schedule, and whether the accelerated main-import step `i` replaces `I`
-in the customer's import mode (today it does not count).
+in the customer's import mode (today it does not count). Also unverified: whether TPALOG `TRCLI` is
+the client the step ran in when TARSYSTEM has no suffix; whether TPALOG `TPSTAT_KEY` equals TPSTAT
+`TIMESTAMP` (run grouping and the attribution cross-check); whether TPALOG `TRTIME` and TPSTAT
+`MODDATE`/`MODTIME` share a time base; and, for the PO's "read everything from the chosen system"
+scenario, how imported requests look in the arrival system's E070/E071/E071K (`TRSTATUS`,
+`AS4DATE`/`AS4TIME` = development release or import time, `TARSYSTEM`), with ADT read-only through a
+dedicated production instance. Residual risk: a wrong `ARC1_IDE_SYSTEM_ID` (copied between instances)
+can attribute TPSTAT rows to the wrong system when TPALOG holds no contradicting row.
 
 **Resume with.** The ECC test system (then production) with 3–5 recently imported change requests,
 including one imported after the last STMS import-history refresh and one with return code 8: compare
 STMS import history (`Goto → Import History`, display more) with `import_status` and with SE16 on
-TPALOG and TPSTAT; record the formats, the authorizations and the refresh mechanism; fix the contract
-in the same change.
+TPALOG and TPSTAT; on the same systems run `released_list source=tables` for those requests and for a
+local request (check `origin`, `releasedAt`, status); record the formats, the authorizations and the
+refresh mechanism; fix the contract in the same change.
 
 <a id="feat-109"></a>
 ### FEAT-109 — Separate deny key for extension table reads (`ctx.data`)

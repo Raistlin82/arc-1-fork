@@ -159,6 +159,21 @@ for `TPALOG`, `TPALOGHDR` and `TPSTAT` (`S_TABU_DIS` for their authorization gro
 
 The same caveat applies to this extension's `alreadyImported` answer, which also reads TPALOG.
 
+**Reading everything from the chosen ECC system.** In the "after test" and "after production"
+scenarios Nova reads the released list, the objects, the code and the remote ATC from the chosen ECC
+system, with the development system as fallback. That needs, per system, **a dedicated read-only ARC-1
+instance with ADT** (`SAP_ALLOW_WRITES=false`; in production ADT is used read-only through that
+instance only), plus the settings above. On an arrival system:
+
+- `SAPTransport(action="released_list", source="tables")` lists the imported requests (their E070,
+  E071, E071K arrive with the import) **and** the system's own local requests: keep the requests whose
+  `origin` is the ECC development SID.
+- Do not filter by `target` there: an imported request keeps the target recorded at release.
+- A listed request is not proof of a successful import: confirm with `import_status` on the same
+  instance (`target` = that system's SID).
+- Whether `releasedAt` is the development release time and which status SAP stores for imported
+  requests are checked live below; until then prefer `ids` (from WOLF) over a date window there.
+
 ## Live checks before first use
 
 None of these points has been verified on a SAP system. Record the result per release.
@@ -178,6 +193,8 @@ None of these points has been verified on a SAP system. Record the result per re
 | Duration of a typical import against the ICF/ARC-1 HTTP timeout; behaviour of two concurrent imports of the same request | Synchronous design limits. |
 | Sensitive-table list covers the customer's security-relevant tables; E071K `OBJNAME`/`MASTERNAME` carry the table names checked | Table-content rule. |
 | On S/4HANA Cloud Private Edition, who may run TMS imports and create HTTP nodes (SAP ECS) | Ownership. |
+| On the ECC test and production systems: `import_status` against the STMS import history for 3–5 requests (one imported after the last history refresh, one with return code 8); TPALOG/TPSTAT field formats; `S_TABU_*` for TPALOG, TPALOGHDR, TPSTAT; the automatic history refresh Basis can schedule | Carry-over rule P16 ([FEAT-110](roadmap.md#feat-110)). |
+| On the same systems: `released_list source=tables` — imported requests present in E070/E071/E071K with which `TRSTATUS`, `AS4DATE`/`AS4TIME` (development release time or import time), `TARSYSTEM`; local requests told apart by `origin`; ADT read-only through the dedicated production instance | Reading everything from the chosen system. |
 
 **To remove it,** delete the HTTP node and the package `$ZNOVA`; imported objects and target
 requests stay.

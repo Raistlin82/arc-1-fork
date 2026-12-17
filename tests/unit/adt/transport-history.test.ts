@@ -17,6 +17,7 @@ const fixture = readFileSync(join(import.meta.dirname, '../../fixtures/xml/trans
 function item(id: string, releasedAt: string | null, extra: Partial<ReleasedTransport> = {}): ReleasedTransport {
   return {
     id,
+    origin: id.slice(0, 3),
     description: '',
     owner: 'DEV',
     type: 'K',
