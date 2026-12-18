@@ -363,6 +363,50 @@ The repository root doubles as a **single-plugin Claude Code marketplace**.
 Skills load namespaced as `/arc-1:<skill>`. `plugin.json` `$.version` is bumped by release-please.
 Validate locally with `claude plugin validate .`. Guard: `tests/unit/plugin/plugin-manifest.test.ts`.
 
+### Fork: the pinned commit (refresh on every round on `main`)
+
+In this fork the three client configs — `mcp.json`, `.cursor-plugin/mcp.json` and the inline
+`mcpServers` of `.claude-plugin/plugin.json` — start `npx -y github:Raistlin82/arc-1-fork#<commit>`,
+never the moving tip of the default branch. A file cannot contain its own commit, so the pin always
+names an **earlier** commit that is already on `main`. After each merge round on `main`:
+
+1. Take the new tip: `git fetch origin main && git rev-parse --short=12 origin/main` (12 characters:
+   npm 10's `npx` rejects the full 40-character form for GitHub specs).
+2. Replace the old 12-character commit in all three files (same value in each).
+3. Run `npx vitest run tests/unit/plugin/plugin-manifest.test.ts` (requires the pin, identical in the
+   three configs), then merge the bump through the normal branch flow. The bump commit itself is not the
+   pinned one; the next round pins it.
+
+Check that the pinned commit is on `main` (`git merge-base --is-ancestor <commit> origin/main`) and that
+its CI is green before you bump. The `Test` workflow does not run on pushes to `main`, so run it on that
+commit first (GitHub Actions → Test → Run workflow, or
+`gh api -X POST repos/Raistlin82/arc-1-fork/actions/workflows/test.yml/dispatches -f ref=main` while the
+tip is that commit) and pin only a commit whose `Test` run is green. `mbt` (used by the `btp:*` scripts) is
+pinned the same way as an exact devDependency; `tests/unit/server/mbt-pin.test.ts` guards it, and the
+`mta-validate` CI job checks that `npx --no-install mbt --version` is that version.
+`tests/unit/plugin/fork-pin-scan.test.ts` refuses an unpinned fork spec in any tracked non-Markdown file.
+
+**Residual risk — a ref named like the pin.** npm resolves the text after `#` as a ref name before it
+tries it as a commit. A tag or branch named exactly like the 12 characters of the pin (for example
+`4556c9090f3e`) therefore overrides the pin for every new client start, without any change to the
+three files and without review. The full 40-character commit is not an escape: npm 10's `npx` rejects
+it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). Never create a
+tag or branch whose name is hexadecimal; when you bump the pin, check that no ref carries its name
+(`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0; the `test` CI job runs it too). That CI check only
+flags such a ref after the fact; it does not prevent its creation, and it runs only on pull requests
+to `main` and on manual dispatch of the `Test` workflow — not on pushes to `main`, not on a schedule,
+not when a tag is created. A ref created between two such runs stays unnoticed until the next one.
+
+**Residual risk — the pin itself on `main`.** The marketplace reads the plugin manifest from the tip
+of `main`.
+Anyone with write access to the fork can change the pin on `main` with a direct push, without review;
+no CI job checks a pin changed that way. Of the prepared rulesets
+(`docs/plans/2026-12-17-pin-client-configs-handoff.md`), the name rules would refuse hexadecimal
+branch and tag names, but `protect-main` would only block deletion and force pushes — not a normal
+push that changes the pin, because it requires no pull request (owner decision). None of them is
+active: the Nova product owner accepted both residual risks while only the owner and Claude sessions
+write to the fork (2026-12-17).
+
 ### Submit to the Community Marketplace (optional)
 
 - **claude.ai** (Team/Enterprise + directory-management access): https://claude.ai/admin-settings/directory/submissions/plugins/new
