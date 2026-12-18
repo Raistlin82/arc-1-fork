@@ -137,6 +137,7 @@ describe('Tool Definitions', () => {
     const tools = getToolDefinitions({ ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: false });
     const sapTransport = tools.find((t) => t.name === 'SAPTransport')!;
     const actionEnum = (sapTransport.inputSchema as Record<string, any>).properties.action.enum as string[];
+    // import_status is advertised only with SAP_ALLOW_TRANSPORT_HISTORY_READ + data preview (off here).
     expect(actionEnum).toEqual(['list', 'get', 'released_list', 'diff', 'check', 'history', 'layers', 'targets']);
   });
 

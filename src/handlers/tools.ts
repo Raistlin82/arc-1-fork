@@ -207,7 +207,17 @@ const SAPMANAGE_ACTIONS_WRITE = [
   'set_api_state',
 ];
 
-const SAPTRANSPORT_ACTIONS_READ = ['list', 'get', 'released_list', 'diff', 'check', 'history', 'layers', 'targets'];
+const SAPTRANSPORT_ACTIONS_READ = [
+  'list',
+  'get',
+  'released_list',
+  'import_status',
+  'diff',
+  'check',
+  'history',
+  'layers',
+  'targets',
+];
 const SAPTRANSPORT_ACTIONS_WRITE = ['create', 'release', 'delete', 'remove_object', 'reassign', 'release_recursive'];
 
 const SAPGIT_ACTIONS_READ = ['list_repos', 'whoami', 'config', 'branches', 'history', 'objects', 'check'];
@@ -1580,10 +1590,13 @@ export function getToolDefinitions(
 
   // Transport reads stay available; writes also require transports scope + allowTransportWrites.
   if (config.featureTransport !== 'off') {
+    // import_status needs the history switch and data preview (ADR-0017): advertise it only then.
+    const importStatusOn = config.allowTransportHistoryRead && config.allowDataPreview;
+    const transportReads = SAPTRANSPORT_ACTIONS_READ.filter((a) => importStatusOn || a !== 'import_status');
     const sapTransportActions =
       config.allowWrites && config.allowTransportWrites
-        ? [...SAPTRANSPORT_ACTIONS_READ, ...SAPTRANSPORT_ACTIONS_WRITE]
-        : SAPTRANSPORT_ACTIONS_READ;
+        ? [...transportReads, ...SAPTRANSPORT_ACTIONS_WRITE]
+        : transportReads;
     tools.push({
       name: 'SAPTransport',
       description: btp ? SAPTRANSPORT_DESC_BTP : SAPTRANSPORT_DESC_ONPREM,
@@ -1594,7 +1607,7 @@ export function getToolDefinitions(
             type: 'string',
             enum: sapTransportActions,
             description:
-              "list: show transports (defaults to current user, modifiable only). Pass summary=true for a headers-only overview that omits each transport's object lists (keeps an objectCount) — far cheaper when many transports are open. " +
+              'list: show transports (defaults to current user, modifiable only; see summary). ' +
               'get: fetch transport details including tasks and objects. ' +
               'diff: source review. Released requests need attributed snapshots; open requests use active source, never drafts. baselineStatus: prior-revision=attributed pair; prior-revision-unverified=unattributed candidate; no-prior-snapshot=missing history, NOT creation; baseline-ambiguous=uncertain predecessor; baseline-unavailable=no comparison, NOT unchanged. Non-source gaps are explicit. Follow nextOffset; pages are not snapshots. ' +
               'create: create a new transport request (description required). To target another system, pass target. Otherwise omit target and pass an optional package to let SAP infer the route (defaults to $TMP). The response reports the resolved transport target; an empty target means a LOCAL request (cannot be transported onward). ' +
@@ -1607,7 +1620,8 @@ export function getToolDefinitions(
               'history: inspect the current object lock and assignment candidates (legacy action name; not complete transport history; requires type, name; works without SAP_ALLOW_TRANSPORT_WRITES). ' +
               "layers: transport layers (name, description, resolved target) — the valid values for create's transportLayer; read-only, never guess one. " +
               "targets: the valid transport targets (TR_TARGET) for create's target; read-only. Both report unavailability on releases without the value help. " +
-              'released_list: released K/W requests with release time, owner, target, objects. Filters: ids (only these), excludeIds (already processed), releasedFrom/releasedTo (YYYY-MM-DD[THH:MM:SS], inclusive, SAP system time), user, requestType, target; offset/maxResults (default 20, max 100). source=tables adds E071K keys.',
+              'released_list: released K/W requests (release time, owner, target, objects). Filters: ids, excludeIds (processed), releasedFrom/releasedTo (YYYY-MM-DD[THH:MM:SS], inclusive, SAP system time), user, requestType, target; offset/maxResults (≤100). source=tables adds E071K keys.' +
+              (importStatusOn ? ' import_status: import evidence of ids on target (TPALOG/TPSTAT).' : ''),
           },
           id: {
             type: 'string',
@@ -1626,7 +1640,8 @@ export function getToolDefinitions(
           target: {
             type: 'string',
             description:
-              'create: explicit target (Transportziel / TR_TARGET): system "C11", system.client "C11.021" or group "/TRG/" (the last two need extended transport control). Uses tm:root/newrequest, which SAP_BASIS 7.50/7.51 rejects (set it in SE09 there). SAP validates it; pass the exact value given, never invent one. released_list: exact target filter.',
+              'create: explicit target (Transportziel / TR_TARGET): system "C11", system.client "C11.021" or group "/TRG/" (the last two need extended transport control). Uses tm:root/newrequest, which SAP_BASIS 7.50/7.51 rejects (set it in SE09 there). SAP validates it; pass the exact value given, never invent one. released_list: exact target filter.' +
+              (importStatusOn ? ' import_status: SID[.CLIENT].' : ''),
           },
           transportLayer: {
             type: 'string',

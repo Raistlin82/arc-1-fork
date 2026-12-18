@@ -164,7 +164,12 @@ describe('SAPTransport released_list', () => {
       expect(result.isError).toBeUndefined();
       const body = json(result);
       expect(body).toMatchObject({ source: 'adt', keysAvailable: false, total: 1, complete: true });
-      expect(body.transports[0]).toMatchObject({ id: 'A4HK906291', releasedAt: '2026-06-23T11:23:44', type: 'K' });
+      expect(body.transports[0]).toMatchObject({
+        id: 'A4HK906291',
+        releasedAt: '2026-06-23T11:23:44',
+        type: 'K',
+        origin: 'A4H',
+      });
       expect(body.transports[0].objects.every((o: { pgmid: string }) => o.pgmid !== 'CORR')).toBe(true);
       expect(String(mockFetch.mock.calls[0]?.[0])).toContain('/cts/transportrequests/A4HK906291');
       // GET only: never a write on the source system.
@@ -371,6 +376,18 @@ describe('SAPTransport released_list', () => {
       );
       expect(sql.map((q) => /FROM\s+(\w+)/i.exec(q)?.[1])[1]).toBe('E070C');
       expect(body.transports.map((t: { id: string }) => t.id)).toEqual(['ECCK900020']);
+    });
+
+    it('reports origin (the SID prefix) so imported requests stand apart from local ones on an arrival system', async () => {
+      installTableMock();
+      const body = json(
+        await handleToolCall(client(), historyConfig, 'SAPTransport', {
+          action: 'released_list',
+          source: 'tables',
+          ids: ['ECCK900010'],
+        }),
+      );
+      expect(body.transports[0]).toMatchObject({ id: 'ECCK900010', origin: 'ECC' });
     });
 
     it('rejects limit on released_list', async () => {

@@ -209,6 +209,14 @@ export function isActionDenied(tool: string, action: string | undefined, pattern
   ) {
     return true;
   }
+  // import_status reads only through the TABLE_QUERY data route (ADR-0017).
+  if (
+    tool === 'SAPTransport' &&
+    action === 'import_status' &&
+    (isActionDenied('SAPRead', 'TABLE_QUERY', patterns) || isActionDenied('SAP', 'read', patterns))
+  ) {
+    return true;
+  }
   const fullKey = action ? `${tool}.${action}` : tool;
 
   for (const pattern of patterns) {

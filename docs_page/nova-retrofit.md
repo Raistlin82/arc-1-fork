@@ -129,6 +129,59 @@ the cofile.
    package check. No `S_DEVELOP` change authorization is needed: tp imports with its own identity.
 6. Set the extension settings and restart the Nova ARC-1 instance.
 
+## When a change request is carried over (import status on ECC)
+
+Nova lets the project choose when an ECC change request is carried over to S/4HANA: when it is
+released in development, after its import into the ECC test system, or after its import into ECC
+production (the default). The last two need to know whether, and when, the request was imported. The
+core action `SAPTransport(action="import_status", ids=[…], target="QAS.100")` answers that read-only,
+run against the **read-only ARC-1 instance of that ECC system** (test or production); it is not part
+of this extension and needs no ABAP. See [tools reference](tools.md#saptransport) and
+[ADR-0017](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0017-import-status-from-tp-import-logs.md).
+Nova passes `SID.CLIENT` (for example `QAS.100`) for the client its carry-over rule waits for. A bare
+`SID` decides on the newest main import over all clients of that system, so a later failed import
+into another client answers `failed`.
+
+- `imported` — the main-import step `I` ran on that system with return code below 8.
+- `failed` — the main import ended with return code 8 or higher: do not carry it over.
+- `in_progress` — return code 5000+ (central CTS) or a main import without a return code yet.
+- `no_evidence` — no main import found **up to `tpalogCachedUntil`**. This is not "not imported":
+  ask again later.
+- `incomplete` — SAP returned only part of the rows for that request (row cap), so nothing is
+  decided: `importedAt`, `returnCode` and `evidence` are empty. Do not carry it over; ask again with
+  this id alone, and if it is still cut, ask Basis to check the import history in STMS.
+
+Treat any status not listed here as "not yet": carry a request over only on `imported`.
+
+Instance settings: `SAP_ALLOW_TRANSPORT_HISTORY_READ=true`, `SAP_ALLOW_DATA_PREVIEW=true`, the `data`
+scope for Nova's key, and `ARC1_IDE_SYSTEM_ID` set to the ECC system's SID so the import monitor
+(TPSTAT) counts as evidence for imports not yet in the STMS history.
+
+**Basis prerequisite (recommended): refresh the STMS import history automatically.** The import
+history table TPALOG is a copy of the transport logs (ALOG) that SAP refreshes only when someone opens
+or refreshes the import history in STMS. Until then a new import shows as `no_evidence`, which only
+delays the carry-over. Basis should schedule the refresh on the ECC test and production systems (the
+exact mechanism — a periodic job or the TMS alert/refresh option available on the release — is
+confirmed in the live checks below), and grant the read-only technical user display authorization
+for `TPALOG`, `TPALOGHDR` and `TPSTAT` (`S_TABU_DIS` for their authorization group, or `S_TABU_NAM`).
+
+The same caveat applies to this extension's `alreadyImported` answer, which also reads TPALOG.
+
+**Reading everything from the chosen ECC system.** In the "after test" and "after production"
+scenarios Nova reads the released list, the objects, the code and the remote ATC from the chosen ECC
+system, with the development system as fallback. That needs, per system, **a dedicated read-only ARC-1
+instance with ADT** (`SAP_ALLOW_WRITES=false`; in production ADT is used read-only through that
+instance only), plus the settings above. On an arrival system:
+
+- `SAPTransport(action="released_list", source="tables")` lists the imported requests (their E070,
+  E071, E071K arrive with the import) **and** the system's own local requests: keep the requests whose
+  `origin` is the ECC development SID.
+- Do not filter by `target` there: an imported request keeps the target recorded at release.
+- A listed request is not proof of a successful import: confirm with `import_status` on the same
+  instance (`target` = that system's SID).
+- Whether `releasedAt` is the development release time and which status SAP stores for imported
+  requests are checked live below; until then prefer `ids` (from WOLF) over a date window there.
+
 ## Live checks before first use
 
 None of these points has been verified on a SAP system. Record the result per release.
@@ -139,7 +192,7 @@ None of these points has been verified on a SAP system. Record the result per re
 | `TMS_MGR_FORWARD_TR_REQUEST` parameters (`IV_REQUEST`, `IV_TARGET`, `IV_IMPORT_AGAIN`, `IV_MONITOR`, `EV_TP_RET_CODE`, `ES_EXCEPTION` of type `STMSCALERT`) | Add to buffer. |
 | `TMS_MGR_IMPORT_TR_REQUEST` parameters (`IV_SYSTEM`, `IV_REQUEST`, `IV_CLIENT`, `IV_IGNORE_ORIGINALITY`, `IV_IGNORE_REPAIRS`, `IV_IGNORE_TRANSTYPE`, `IV_IGNORE_TABLETYPE`, `IV_IGNORE_CVERS`, `IV_IMPORT_AGAIN`, `IV_MONITOR`) and their mapping to the tp unconditional modes; synchronous behaviour and duration within the ICF timeout | The import and its options. |
 | `TR_READ_GLOBAL_INFO_OF_REQUEST` / `CTSLG_COFILE` fields `SYSTEMS-SYSTEMID`, `STEPS-STEPID`, `STEPS-RC` | Steps in the answer. |
-| `TPALOG` fields `TRKORR`, `TARSYSTEM` mark an import into this system | `alreadyImported`. |
+| `TPALOG` fields `TRKORR`, `TARSYSTEM` mark an import into this system (TPALOG is refreshed only from STMS, see above) | `alreadyImported`. |
 | `TR_INSERT_REQUEST_WITH_TASKS` for K (with task for the caller) and T (with `IV_TARGET`), and `TR_APPEND_TO_COMM_OBJS_KEYS` appending E071/E071K of a foreign request to a task (K) or a T request | Recording the objects in the target request. |
 | `TRNSPACE-ROLE = 'P'` identifies the customer's producer namespaces | Namespace rule. |
 | Minimal authorizations listed above (`S_CTS_ADMI` `IMPS`/`TABL`, `S_TRANSPRT`, `S_DATASET`) | Least privilege. |
@@ -148,6 +201,8 @@ None of these points has been verified on a SAP system. Record the result per re
 | Duration of a typical import against the ICF/ARC-1 HTTP timeout; behaviour of two concurrent imports of the same request | Synchronous design limits. |
 | Sensitive-table list covers the customer's security-relevant tables; E071K `OBJNAME`/`MASTERNAME` carry the table names checked | Table-content rule. |
 | On S/4HANA Cloud Private Edition, who may run TMS imports and create HTTP nodes (SAP ECS) | Ownership. |
+| On the ECC test and production systems: `import_status` against the STMS import history for 3–5 requests (one imported after the last history refresh, one with return code 8); TPALOG/TPSTAT field formats; `S_TABU_*` for TPALOG, TPALOGHDR, TPSTAT; the automatic history refresh Basis can schedule | Carry-over rule P16 ([FEAT-110](roadmap.md#feat-110)). |
+| On the same systems: `released_list source=tables` — imported requests present in E070/E071/E071K with which `TRSTATUS`, `AS4DATE`/`AS4TIME` (development release time or import time), `TARSYSTEM`; local requests told apart by `origin`; ADT read-only through the dedicated production instance | Reading everything from the chosen system. |
 
 **To remove it,** delete the HTTP node and the package `$ZNOVA`; imported objects and target
 requests stay.

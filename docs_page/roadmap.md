@@ -109,6 +109,7 @@ sequence.
 | [FEAT-106](#feat-106) | Live qualification of the Nova retrofit import | P1 | M | Needs environment | Integration |
 | [FEAT-107](#feat-107) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
 | [FEAT-108](#feat-108) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
+| [FEAT-110](#feat-110) | Live qualification of the import-status read on ECC | P1 | S | Needs environment | Integration |
 | [FEAT-109](#feat-109) | Separate deny key for extension table reads (`ctx.data`) | P3 | S | Revisit on trigger | Security |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-34](#feat-34) | Translation workflows beyond text symbols | P3 | L | Needs research | Localization |
@@ -1062,6 +1063,43 @@ needs its own ADR and security review. The manual SE54 step is documented in the
 
 **Resume when.** FEAT-107 qualified the view kinds and the volume of maintenance views makes the
 manual step a bottleneck; start with an SAP-documented generation interface for the target release.
+
+<a id="feat-110"></a>
+### FEAT-110 — Live qualification of the import-status read on ECC
+
+- **Priority / effort / status:** P1 / S / Needs environment
+- **Category:** Integration
+
+**Remaining gap.** [ADR-0017](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0017-import-status-from-tp-import-logs.md)
+adds `SAPTransport(action="import_status")`, which reads TPALOG, TPALOGHDR and TPSTAT through
+TABLE_QUERY behind `SAP_ALLOW_TRANSPORT_HISTORY_READ` (Nova carry-over rule P16). Everything is unit
+tests over mocks and public DDIC catalogues. Unverified: TPALOG/TPALOGHDR/TPSTAT field formats in the
+data-preview XML on the customer's ECC release (TRTIME, RETCODE padding, TARSYSTEM forms under CTC,
+TPSTAT MODDATE/MODTIME, whether TPSTAT has rows per request for an "import all"), `S_TABU_DIS`/
+`S_TABU_NAM` needs for the three tables, how STMS refreshes TPALOG on that release and which
+automatic refresh Basis can schedule, and whether the accelerated main-import step `i` replaces `I`
+in the customer's import mode (today it does not count). Also unverified: whether TPALOG `TRCLI` is
+the client the step ran in when TARSYSTEM has no suffix; whether TPALOG `TPSTAT_KEY` equals TPSTAT
+`TIMESTAMP` (run grouping and the attribution cross-check); whether TPALOG `TRTIME` and TPSTAT
+`MODDATE`/`MODTIME` share a time base; and, for the PO's "read everything from the chosen system"
+scenario, how imported requests look in the arrival system's E070/E071/E071K (`TRSTATUS`,
+`AS4DATE`/`AS4TIME` = development release or import time, `TARSYSTEM`), with ADT read-only through a
+dedicated production instance. Residual risk: a wrong `ARC1_IDE_SYSTEM_ID` (copied between instances)
+can attribute TPSTAT rows to the wrong system when TPALOG holds no contradicting row. Also open:
+whether TPSTAT has a `TARSYSTEM` column on the customer's release (not read today, so an absent
+column cannot make SAP refuse the TPSTAT query; reading it where present would tighten attribution),
+and whether the SQL `TARSYSTEM LIKE '<SID>%'` filter and the `TPSTAT_KEY IN … AND TARSYSTEM NOT LIKE`
+cross-check run on 7.50/7.51. Settled by the PO on 2026-12-17 after the independent verification (see
+ADR-0017): a read cut at the row cap answers `incomplete`, never `imported`/`failed`; for a `SID`
+target the newest main import over all clients decides, and Nova passes `SID.CLIENT` when it knows
+the client.
+
+**Resume with.** The ECC test system (then production) with 3–5 recently imported change requests,
+including one imported after the last STMS import-history refresh and one with return code 8: compare
+STMS import history (`Goto → Import History`, display more) with `import_status` and with SE16 on
+TPALOG and TPSTAT; on the same systems run `released_list source=tables` for those requests and for a
+local request (check `origin`, `releasedAt`, status); record the formats, the authorizations and the
+refresh mechanism; fix the contract in the same change.
 
 <a id="feat-109"></a>
 ### FEAT-109 — Separate deny key for extension table reads (`ctx.data`)
