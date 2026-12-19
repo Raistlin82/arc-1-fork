@@ -165,5 +165,5 @@ The report is in branch `verifica/nova-spau-idee-2026-12-19`, commit `1bf9352c`.
 
 Checks on the final commit of this round:
 - `build`, `typecheck`, `lint`, `check:sizes`, `validate:policy`, `check:skill-refs`, `check:clean-core-skills`: all exit 0.
-- `npm test`: see the message to the coordinator.
+- `npm test`: 500 files, 13265 tests, all green (run on `c57499c`).
 - `tests/unit/extensions/`: 417 green.
