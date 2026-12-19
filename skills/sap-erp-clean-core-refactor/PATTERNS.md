@@ -503,6 +503,11 @@ Reduce what SUM and SPDD/SPAU will cost, with the decisions of this chain, in th
 | 3 | `changed_internal_dependency` | the SAP object changelog reports an incompatible change of a used internal object between the two releases |
 | 4 | `unverified_internal_dependency` | internal objects used without a changelog that proves them unchanged (Level C unverified) |
 
+When the `nova-spau` extension is loaded, `Custom_NovaSpauModifications` is the read-only source of
+the `business_modification` driver: the `SMODILOG` inventory with a deterministic R1–R6 class per
+object. Without the extension, the driver comes from the other inventory sources. Either way a person
+decides each SPAU entry.
+
 Retire unused units first (`ANY_TO_REMOVED`), replace with standard where parity is accepted, then
 move modifications to released or classic extension points. A change made before SUM must be valid
 on both releases: when the released successor a decision needs exists only in the target release,

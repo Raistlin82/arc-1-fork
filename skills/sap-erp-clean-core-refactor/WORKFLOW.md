@@ -528,13 +528,19 @@ Upgrade mode, read-only, around a release upgrade of SAP S/4HANA Private Edition
    - collect `upgradeEffortDriver` per unit: business modifications from the modification inventory,
      implicit enhancement implementations, internal objects the SAP object changelog reports as
      changed incompatibly for the target release, internal objects without changelog evidence;
+   - only when the `nova-spau` extension is loaded: take the business modifications from
+     `Custom_NovaSpauModifications` (read-only `SMODILOG` inventory with the R1–R6 class per object);
+     without it, use the other inventory sources and leave the class unset;
    - resolve every unit with `runtime/resolve-plan.mjs`; record `successorAvailableInSource` when the
      decision relies on a successor;
    - run `runtime/resolve-upgrade.mjs --units <file>`: the units come back ranked, with their
      decision and `phaseFit` (`before`, or `after` when the successor exists only in the target);
    - plan the before-upgrade waves from the ranked list: retirement, standard replacement,
      modifications moved to extension points, changes valid on both releases.
-3. **After** (SUM done, SPDD/SPAU closed), on the development system at the target release:
+3. **After** (SUM done, SPDD/SPAU closed), on the development system at the target release.
+   While SPAU is still open, and only when the `nova-spau` extension is loaded, `Custom_NovaSpauModifications`
+   gives the person working in SPAU a read-only class per object (conflict first; reset candidate only
+   with proof); the decisions stay in SPAU, SE95 and SNOTE. Once SPAU is closed:
    - confirm the release with `system_probe` and `read_system` (`targetReleaseConfirmed`);
    - for every unit at B, C or D: `read_dependencies`, `read_api_state` on every SAP touchpoint,
      `atc_batch_assessment` with the Clean Core variant confirmed by `atc_variants`; record

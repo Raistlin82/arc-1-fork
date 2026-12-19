@@ -243,6 +243,11 @@ It is read-only, adds no decision and reuses the decisions above per unit (`chai
   unverified). Resolve each unit with `runtime/resolve-plan.mjs` as usual. Work before SUM only on what is valid on
   both releases: a unit whose successor is released only in the target release (`successorAvailableInSource=false`)
   moves to `after`.
+- SPAU (before and after SUM): only when the `nova-spau` extension is loaded (`ARC1_PLUGINS`), read the modification
+  inventory with `Custom_NovaSpauModifications` (read-only `SMODILOG` plus versions, deterministic R1–R6 class per
+  object: conflict, reset candidate only with proof, adopt note, adjust, review). It feeds the business modifications
+  of `upgradeEffortDriver`; a person still decides every entry in SPAU. Without the extension, use the inventory
+  sources above; never infer the class. See `docs_page/nova-spau.md`.
 - `after` (`reassess_after_upgrade`): prove the system runs the target release (`system_probe`, `read_system`:
   `targetReleaseConfirmed`), then for every unit at B, C or D re-read its dependencies (`read_dependencies`) and the
   API state of every SAP touchpoint on the target release (`read_api_state`), with `atc_batch_assessment` under the
