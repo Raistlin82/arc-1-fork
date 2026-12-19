@@ -96,11 +96,11 @@ reads data ARC-1 already reaches and installs nothing in SAP:
 | Rule | Classification | When |
 |---|---|---|
 | R1 | `conflict` | The object has both a manual modification and a note correction, or (modifications) a customer version is followed by a newer SAP version. Checked before everything else. |
-| R2 | `reset_candidate` | Only with proof: the active source equals the newest stored SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). Never with a capped inventory, an incomplete version history or a failed read. For a **modification**, a customer version newer than that SAP version makes it R6 instead. For a **note-only** object it stays R2 even when a customer version lies between two SAP versions: decision of the product owner (2026-12-19, «reset, as SPAU»), the way SPAU treats an obsolete note. |
+| R2 | `reset_candidate` | Only with proof: the active source equals the newest stored SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). Never with a capped inventory, an incomplete version history or a failed read. A customer version newer than that SAP version, or a customer inactive draft (`99999`), makes it R6 instead (modifications and notes). For a **note-only** object it stays R2 when a customer version lies **between** two SAP versions: decision of the product owner (2026-12-19, «reset, as SPAU»), the way SPAU treats an obsolete note. |
 | R3 | `adopt_unverified` | A note correction whose `SMODILOG` rows carry no note number (`INT_NAME`): the note is not identified. |
 | R4 | `adopt_note` | A note correction with its note number in `SMODILOG`. |
 | R5 | `adjust` | A manual modification with an SAP-authored base: the delta can be rebuilt. |
-| R6 | `review` | A manual modification without that evidence (no SAP base, version read failed, no version list for the object type), or a modification whose active source equals SAP although a customer version is newer than the SAP version (uncertain: ask a person). |
+| R6 | `review` | A manual modification without that evidence (no SAP base, version read failed, no version list for the object type), or an object whose active source equals SAP although a customer version is newer than the SAP version or a customer inactive draft exists (uncertain: ask a person). |
 
 An object with several changed sources takes the most cautious result (`conflict` > `review` >
 `adjust` > `adopt_unverified` > `adopt_note` > `reset_candidate`); parts without version evidence

@@ -827,3 +827,54 @@ describe('nova-spau verification fixes — I1, I2 (PO decision), I3', () => {
     ).toBe('reset_candidate');
   });
 });
+
+describe('nova-spau second internal review — edge cases (never a false reset)', () => {
+  const sap1 = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' };
+  const cust = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' };
+  const sap3 = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' };
+  const equal = { equal: true, currentSha256: 'a', sapSha256: 'a' };
+
+  it('a note-only object with a customer version AFTER the newest SAP version and active = SAP is R6', () => {
+    expect(
+      classifyEntry({ isNote: true, noteNumber: '7', noteLinked: true, revisions: [sap1, cust], comparison: equal }),
+    ).toMatchObject({ classification: 'review', rule: 'R6' });
+  });
+
+  it('a customer inactive draft (99999) blocks a reset, for modifications and notes', () => {
+    const draft = { author: 'DEV1', timestamp: '2026-02-01T00:00:00Z', uri: '/sap/bc/adt/v/9/99999/content' };
+    for (const isNote of [false, true]) {
+      expect(
+        classifyEntry({ isNote, noteNumber: '7', noteLinked: true, revisions: [sap3, draft], comparison: equal })
+          .classification,
+      ).toBe('review');
+    }
+  });
+
+  it('a customer and an SAP version with the same timestamp never give a reset, in either order', () => {
+    const tieCust = { ...cust, timestamp: sap3.timestamp };
+    for (const revisions of [
+      [sap1, tieCust, sap3],
+      [sap1, sap3, tieCust],
+    ]) {
+      expect(classifyEntry({ isNote: false, revisions, comparison: equal }).classification).not.toBe('reset_candidate');
+    }
+  });
+
+  it('an unnumbered SAP entry after the base, then a customer entry: no reset', () => {
+    const sapOdd = { author: 'SAP', timestamp: '2026-03-01T00:00:00Z', uri: '/sap/bc/adt/vers/odd' };
+    const later = { ...cust, timestamp: '2026-04-01T00:00:00Z' };
+    expect(
+      classifyEntry({ isNote: false, revisions: [sap3, sapOdd, later], comparison: equal }).classification,
+    ).not.toBe('reset_candidate');
+  });
+
+  it('a customer entry with an unparseable timestamp among ISO dates: no reset', () => {
+    const odd = { ...cust, timestamp: 'yesterday' };
+    for (const revisions of [
+      [sap1, odd, sap3],
+      [odd, sap3],
+    ]) {
+      expect(classifyEntry({ isNote: false, revisions, comparison: equal }).classification).not.toBe('reset_candidate');
+    }
+  });
+});

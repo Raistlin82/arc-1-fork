@@ -333,10 +333,10 @@ const result = (classification: Classification, rule: ClassifyResult['rule'], re
  * Deterministic classification, rules in order (the first that applies wins):
  *  R1 conflict — a manual modification and a note on the same object, or (for a modification) a
  *     customer version followed by a newer SAP version: both sides changed. Checked before anything.
- *  R2 reset_candidate — ONLY with proof: the active source equals the newest SAP-authored version. For a
- *     modification, a customer version newer than that SAP version makes it R6 instead (I3). For a
- *     note-only object it stays R2 even with a customer version in between (PO decision 2026-12-19,
- *     «reset, as SPAU»: an obsolete note).
+ *  R2 reset_candidate — ONLY with proof: the active source equals the newest SAP-authored version. A
+ *     customer version newer than that SAP version, or a customer inactive draft, makes it R6 instead
+ *     (I3, both origins). A note-only object stays R2 with a customer version BETWEEN two SAP versions
+ *     (PO decision 2026-12-19, «reset, as SPAU»: an obsolete note).
  *  R3 adopt_unverified — a note correction whose SMODILOG rows carry no note number (INT_NAME), so
  *     which note it belongs to is not proven.
  *  R4 adopt_note — a note with a proven link.
@@ -359,15 +359,21 @@ export function classifyEntry(input: ClassifyInput): ClassifyResult {
     if (firstCustomer >= 0 && history.slice(firstCustomer + 1).some(isSap)) {
       return result('conflict', 'R1', ['a customer version is followed by a newer SAP version: both sides changed']);
     }
-    // I3: a customer version after the newest SAP version while the active source equals SAP is
-    // uncertain (the customer change may have been lost): a person decides, never a reset.
-    if (base.reconstructable && input.comparison?.equal === true) {
-      const baseIndex = history.findIndex((r) => r.uri === base.baseUri);
-      if (history.slice(baseIndex + 1).some((r) => !isSap(r))) {
-        return result('review', 'R6', [
-          'a customer version is newer than the SAP version, yet the active source equals SAP: ask a person',
-        ]);
-      }
+  }
+  // I3 (both origins): a customer version newer than the newest SAP version, or a customer inactive
+  // draft, while the active source equals SAP is uncertain (the customer change may be lost or
+  // pending): a person decides, never a reset. The PO decision «reset, as SPAU» covers only a customer
+  // version BETWEEN two SAP versions of a note-only object.
+  if (base.reconstructable && input.comparison?.equal === true) {
+    const baseIndex = history.findIndex((r) => r.uri === base.baseUri);
+    const customerAfterBase = history.slice(baseIndex + 1).some((r) => !isSap(r));
+    const customerDraft = (input.revisions ?? []).some((r) => !isSap(r) && revisionNumberOf(r) === '99999');
+    if (customerAfterBase || customerDraft) {
+      return result('review', 'R6', [
+        customerDraft
+          ? 'a customer inactive draft exists, yet the active source equals SAP: ask a person'
+          : 'a customer version is newer than the SAP version, yet the active source equals SAP: ask a person',
+      ]);
     }
   }
   if (base.reconstructable && input.comparison?.equal === true) {

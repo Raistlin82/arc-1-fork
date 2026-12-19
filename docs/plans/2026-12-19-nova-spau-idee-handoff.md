@@ -140,3 +140,30 @@ remained, a version without a readable number, and it is fixed in `a25562e`.
   object" case stays R2 or R4 by design (the classic SPAU reset of an obsolete note).
 - `objectType`/`objectName` filter with exact equality; there are no patterns.
 - At most 20 sources per call. The rest are flagged and can be narrowed with `objectName`.
+
+---
+
+## Second round — after the adversarial verification of `e67f7c3` (verdict: NOT READY)
+
+The report is in branch `verifica/nova-spau-idee-2026-12-19`, commit `1bf9352c`. It found three false "reset" cases (I1–I3) and two follow-ups (S1, S2). Its test file `tests/unit/extensions/verifica-nova-spau-idee.test.ts` is now in this branch. Before the fixes it had 4 red tests (I1 ×2, I2, I3).
+
+| Item | Action | Proof |
+|---|---|---|
+| **I1** — a customer version without a readable number was ignored by R1 | Fixed. For R1 every entry counts unless it is a known work state, also one without a readable number. | 2 verification tests: red before, green after; plus a pure-rule test. |
+| **I2** — note-only object, customer version between two SAP versions, active = SAP | **PO decision (19/12, «Reset, come SPAU»):** it stays `reset_candidate`, as SPAU does with an obsolete note. The verification test was adapted to check the decided behaviour and is marked as a PO decision. Also written in `docs_page/nova-spau.md` (R2 row) and in the ADR-0013 amendment. | Verification test (adapted), plus a pure-rule test. |
+| **I3** — modification, customer version after the newest SAP version, active = SAP | Fixed: R6 «ask a person». The check covers both modifications and notes. The PO decision covers only a customer version *between* two SAP versions of a note-only object. | Verification test: red before, green after; plus pure-rule tests. |
+| **S1** — dates sorted as text when one cannot be parsed | Recorded as a follow-up in FEAT-104. | Test: an unparseable date never gives a reset. |
+| **S2** — a customer user named `SAP` | Recorded as a follow-up and as a live check in FEAT-104, and added to the live-checks table of the guide. | — |
+
+**Short internal verification (separate read-only agent).**
+- I1 and I3 are closed for every ordering, and the fix opens no new path to a false reset. I2 applies only to note-only objects.
+- Three minor findings remained. I closed all of them, in the cautious direction:
+  - a note-only object with a customer version *after* the newest SAP version → R6;
+  - a customer inactive draft (`99999`) → R6, for modifications and for notes;
+  - tests for equal timestamps, an SAP entry without a number after the base, and an unparseable date.
+- The first two each had a test that was red before the fix and green after. The other three cases were already handled.
+
+Checks on the final commit of this round:
+- `build`, `typecheck`, `lint`, `check:sizes`, `validate:policy`, `check:skill-refs`, `check:clean-core-skills`: all exit 0.
+- `npm test`: see the message to the coordinator.
+- `tests/unit/extensions/`: 417 green.
