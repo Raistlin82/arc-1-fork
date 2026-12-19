@@ -245,7 +245,7 @@ It is read-only, adds no decision and reuses the decisions above per unit (`chai
   moves to `after`.
 - SPAU (before and after SUM): only when the `nova-spau` extension is loaded (`ARC1_PLUGINS`), read the modification
   inventory with `Custom_NovaSpauModifications` (read-only `SMODILOG` plus versions, deterministic R1–R6 class per
-  object: conflict, reset candidate only with proof, adopt note, adjust, review). It feeds the business modifications
+  object: conflict, reset candidate only with proof, adopt not verified, adopt note, adjust, review). It feeds the business modifications
   of `upgradeEffortDriver`; a person still decides every entry in SPAU. Without the extension, use the inventory
   sources above; never infer the class. See `docs_page/nova-spau.md`.
 - `after` (`reassess_after_upgrade`): prove the system runs the target release (`system_probe`, `read_system`:
