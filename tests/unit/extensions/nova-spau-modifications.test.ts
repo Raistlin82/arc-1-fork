@@ -7,10 +7,18 @@ import {
   compareSources,
   deltaBase,
   parseSmodilogRow,
-  type SMODILOG_COLUMNS,
+  SMODILOG_COLUMNS,
   splitPaddedSubName,
   versionTargetOf,
 } from '../../../src/extensions/nova-spau/modifications.js';
+import {
+  createModificationsTool,
+  MAX_ROWS,
+  MAX_VERSION_TARGETS,
+  MODIFICATIONS_TOOL,
+} from '../../../src/extensions/nova-spau/modifications-tool.js';
+import type { PluginDataReader, PluginTableQuery } from '../../../src/public/index.js';
+import { createMockToolContext } from '../../../src/public/testing.js';
 
 const pad30 = (s: string) => s.padEnd(30, ' ');
 
@@ -309,5 +317,179 @@ describe('nova-spau modifications — inventory grouping', () => {
 
   it('an SMODILOG row without OBJ_NAME is refused, not silently skipped', () => {
     expect(() => parseSmodilogRow(row({ OBJ_NAME: '' }))).toThrow(/OBJ_NAME/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The tool, with a fake host (the real host gates are covered in nova-spau-boundary.test.ts).
+// ---------------------------------------------------------------------------------------------
+
+type TableQueryCall = { table: string; query: PluginTableQuery };
+
+function toolHarness(opts: {
+  rows: Record<string, string>[];
+  revisions?: Record<string, { author: string; timestamp: string; uri: string }[]>;
+  sources?: Record<string, string>;
+  revisionError?: Error;
+  noData?: boolean;
+}) {
+  const tableCalls: TableQueryCall[] = [];
+  const revisionCalls: string[] = [];
+  const sourceCalls: string[] = [];
+  const data: PluginDataReader = {
+    async tableQuery(table, query) {
+      tableCalls.push({ table, query });
+      return { columns: [...query.columns], rows: opts.rows };
+    },
+  };
+  const client = {
+    async getRevisions(type: string, name: string, o: { include?: string; group?: string } = {}) {
+      const key = [type, name, o.include ?? '', o.group ?? ''].join('|');
+      revisionCalls.push(key);
+      if (opts.revisionError) throw opts.revisionError;
+      return {
+        object: { name, type },
+        revisions: (opts.revisions?.[key] ?? []).map((r, i) => ({ id: String(i), ...r })),
+      };
+    },
+    async getRevisionSource(uri: string) {
+      sourceCalls.push(uri);
+      return opts.sources?.[uri] ?? '';
+    },
+  };
+  const ctx = createMockToolContext({ client, ...(opts.noData ? {} : { data }), scopes: ['data'] });
+  return { ctx, tableCalls, revisionCalls, sourceCalls };
+}
+
+async function runTool(h: ReturnType<typeof toolHarness>, args: Record<string, unknown> = {}) {
+  const tool = createModificationsTool();
+  const parsed = tool.schema.parse(args);
+  const res = await tool.handler(parsed, h.ctx);
+  return JSON.parse(res.content[0]?.text ?? '{}');
+}
+
+describe('nova-spau: Custom_NovaSpauModifications', () => {
+  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1' };
+  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2' };
+  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3' };
+
+  it('is a data-scoped read on SMODILOG only, without ctx.run', () => {
+    const tool = createModificationsTool();
+    expect(tool.name).toBe(MODIFICATIONS_TOOL);
+    expect(tool.policy).toEqual({ scope: 'data', opType: 'Q' });
+    expect(tool.dataTables).toEqual(['SMODILOG']);
+    expect(tool.availableOn).toBe('onprem');
+  });
+
+  it('reads SMODILOG with explicit columns and never filters OPERATION in SQL', async () => {
+    const h = toolHarness({ rows: [] });
+    await runTool(h, { objectName: 'sapmv45a', objectType: 'prog', maxRows: 50 });
+    expect(h.tableCalls).toHaveLength(1);
+    expect(h.tableCalls[0]?.table).toBe('SMODILOG');
+    expect(h.tableCalls[0]?.query.columns).toEqual([...SMODILOG_COLUMNS]);
+    expect(h.tableCalls[0]?.query.maxRows).toBe(50);
+    expect(h.tableCalls[0]?.query.where).toEqual([
+      { field: 'OBJ_TYPE', op: '=', value: 'PROG' },
+      { field: 'OBJ_NAME', op: '=', value: 'SAPMV45A' },
+    ]);
+    expect(JSON.stringify(h.tableCalls)).not.toMatch(/"field":"OPERATION"/);
+    expect(h.ctx.classRunCalls).toEqual([]);
+    expect(h.ctx.programRunCalls).toEqual([]);
+    expect(h.ctx.httpCalls).toEqual([]);
+  });
+
+  it('refuses when the host offers no table reads', async () => {
+    await expect(runTool(toolHarness({ rows: [], noData: true }))).rejects.toThrow(/ctx\.data/);
+  });
+
+  it('rejects unknown arguments and bad names', () => {
+    const tool = createModificationsTool();
+    expect(tool.schema.safeParse({ reset: true }).success).toBe(false);
+    expect(tool.schema.safeParse({ objectName: "X' OR '1'='1" }).success).toBe(false);
+    expect(tool.schema.safeParse({ maxRows: MAX_ROWS + 1 }).success).toBe(false);
+  });
+
+  it('marks a proven-equal note object as reset candidate (R2)', async () => {
+    const h = toolHarness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '0002345678' })],
+      revisions: { 'INCL|MV45AFZZ||': [custMod, sapNew] },
+      sources: { [sapNew.uri]: 'X = 1.' },
+    });
+    const out = await runTool(h);
+    expect(out.readOnly).toBe(true);
+    expect(out.objects[0].classification).toBe('reset_candidate');
+    expect(out.objects[0].rule).toBe('R2');
+    expect(out.byClassification).toEqual({ reset_candidate: 1 });
+  });
+
+  it('a modification overwritten by a newer SAP version is a conflict (R1)', async () => {
+    const h = toolHarness({
+      rows: [row({})],
+      revisions: { 'INCL|MV45AFZZ||': [sapOld, custMod, sapNew] },
+      sources: { [sapNew.uri]: 'X = 1.' },
+    });
+    expect((await runTool(h)).objects[0].classification).toBe('conflict');
+  });
+
+  it('reads the CCIMP versions through the ADT include `implementations`', async () => {
+    const h = toolHarness({
+      rows: [row({ OBJ_TYPE: 'CLAS', OBJ_NAME: 'CL_X', SUB_NAME: `${'CL_X'.padEnd(30, '=')}CCIMP` })],
+      revisions: { 'CLAS|CL_X|implementations|': [sapOld, custMod] },
+      sources: { [sapOld.uri]: 'a', [custMod.uri]: 'b' },
+    });
+    const out = await runTool(h);
+    expect(h.revisionCalls).toEqual(['CLAS|CL_X|implementations|']);
+    expect(out.objects[0].classification).toBe('adjust');
+    expect(out.objects[0].versions[0]).toMatchObject({ include: 'implementations', sourceEqualsSap: false });
+  });
+
+  it('a version-read failure never becomes a reset: it is reported and classified without versions', async () => {
+    const h = toolHarness({ rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })], revisionError: new Error('404') });
+    const out = await runTool(h);
+    expect(out.objects[0].classification).toBe('adopt_note');
+    expect(out.objects[0].versions[0].error).toMatch(/404/);
+  });
+
+  it('without version comparison no object can be a reset candidate', async () => {
+    const h = toolHarness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+    });
+    const out = await runTool(h, { compareVersions: false });
+    expect(h.revisionCalls).toEqual([]);
+    expect(out.objects[0].classification).toBe('adopt_note');
+  });
+
+  it('the most cautious part decides an object', async () => {
+    const h = toolHarness({
+      rows: [
+        row({ OPERATION: 'NOTE', INT_NAME: '7' }),
+        row({ OPERATION: 'NOTE', INT_NAME: '7', SUB_NAME: 'MV45AFZB' }),
+      ],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew], 'INCL|MV45AFZB||': [custMod] },
+      sources: { [sapNew.uri]: 'X' },
+    });
+    const out = await runTool(h);
+    expect(out.objects[0].versions.map((v: { rule: string }) => v.rule)).toEqual(['R2', 'R4']);
+    expect(out.objects[0].classification).toBe('adopt_note');
+  });
+
+  it('caps version reads and says so', async () => {
+    const rows = Array.from({ length: MAX_VERSION_TARGETS + 3 }, (_, i) =>
+      row({ OBJ_NAME: `ZP${i}`, SUB_NAME: `ZI${i}` }),
+    );
+    const h = toolHarness({ rows });
+    const out = await runTool(h);
+    expect(h.revisionCalls).toHaveLength(MAX_VERSION_TARGETS);
+    expect(out.versionTargetsSkipped).toBe(3);
+  });
+
+  it('warns when the row cap may have cut the inventory', async () => {
+    const out = await runTool(toolHarness({ rows: [row({}), row({ SUB_NAME: 'B' })] }), {
+      maxRows: 2,
+      compareVersions: false,
+    });
+    expect(out.truncated).toBe(true);
   });
 });

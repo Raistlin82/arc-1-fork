@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AdtClient } from '../../../src/adt/client.js';
+import { DataResultScope } from '../../../src/adt/data-result-context.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { DEFAULT_CONFIG } from '../../../src/extensions/nova-spau/config.js';
 import { createNovaSpauTools } from '../../../src/extensions/nova-spau/tools.js';
@@ -61,6 +62,23 @@ describe('nova-spau boundary (ADR-0013)', () => {
       expect(res.isError).toBe(true);
       expect(res.content[0].text).toMatch(/Insufficient scope: 'write'/);
     }
+  });
+
+  it('the modifications tool needs data scope, not write, and refuses without SAP_ALLOW_PLUGIN_DATA_READ', async () => {
+    // Registered by the previous test (the registry is process-wide).
+    const client = {
+      http: {},
+      safety: unrestrictedSafetyConfig(),
+      createDataResultScope: () => new DataResultScope(1024 * 1024),
+    } as unknown as AdtClient;
+    const config = { systemType: 'onprem', denyActions: [] } as unknown as ServerConfig;
+    const auth = (scopes: string[]) => ({ token: 't', scopes, clientId: 'c', extra: {} }) as never;
+    const readOnly = await handleToolCall(client, config, 'Custom_NovaSpauModifications', {}, auth(['read']));
+    expect(readOnly.isError).toBe(true);
+    expect(readOnly.content[0].text).toMatch(/Insufficient scope: 'data'/);
+    const closed = await handleToolCall(client, config, 'Custom_NovaSpauModifications', {}, auth(['data']));
+    expect(closed.isError).toBe(true);
+    expect(closed.content[0].text).toMatch(/SAP_ALLOW_PLUGIN_DATA_READ/);
   });
 
   it('can be denied by name with SAP_DENY_ACTIONS (emergency switch)', async () => {

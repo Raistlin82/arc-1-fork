@@ -148,17 +148,23 @@ describe('nova-spau: configuration', () => {
     expect(() => readConfig({ [key]: value })).toThrow(/nova-spau/);
   });
 
-  it('exports a valid FEAT-61 plugin with two on-prem, write-scoped tools', () => {
+  it('exports a valid FEAT-61 plugin: two write-scoped ctx.run tools and one data-scoped read tool, all on-prem', () => {
     expect(plugin.apiVersion).toBe(1);
     expect(plugin.name).toBe('nova-spau');
-    expect(plugin.tools.map((t) => t.name)).toEqual(['Custom_NovaSpauWorklist', 'Custom_NovaSpauAutoAdjustCheck']);
+    expect(plugin.tools.map((t) => t.name)).toEqual([
+      'Custom_NovaSpauWorklist',
+      'Custom_NovaSpauAutoAdjustCheck',
+      'Custom_NovaSpauModifications',
+    ]);
     expect(plugin.tools.every((t) => t.availableOn === 'onprem')).toBe(true);
-    // ctx.run requires write scope in core; both tools declare it.
+    // ctx.run requires write scope in core; the two run tools declare it, the inventory only reads data.
     expect(plugin.tools.map((t) => t.policy)).toEqual([
       { scope: 'write', opType: 'W' },
       { scope: 'write', opType: 'W' },
+      { scope: 'data', opType: 'Q' },
     ]);
-    expect(createNovaSpauPlugin(DEFAULT_CONFIG).tools).toHaveLength(2);
+    expect(plugin.tools[2]?.dataTables).toEqual(['SMODILOG']);
+    expect(createNovaSpauPlugin(DEFAULT_CONFIG).tools).toHaveLength(3);
   });
 
   it('the check tool takes no arguments at all (no way to ask for an adjustment run)', () => {

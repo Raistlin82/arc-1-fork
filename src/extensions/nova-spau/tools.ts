@@ -1,14 +1,16 @@
-// nova-spau extension — the two Custom_* tools (ADR-0013). Read-only and check-only by design:
+// nova-spau extension — the Custom_* tools (ADR-0013). Read-only and check-only by design:
 // SPDD, SPAU, SPAU_ENH, resets in SE95, SNOTE undo and every modification decision stay with a person.
 //
 // - Custom_NovaSpauWorklist: runs the customer's console class (ctx.run.classRun) that PRINTS the SPAU
 //   worklist. No decision, adjustment, reset, activation or transport.
+// - Custom_NovaSpauModifications (modifications-tool.ts): SMODILOG inventory + R1-R6 classification,
+//   data scope, no ctx.run.
 // - Custom_NovaSpauAutoAdjustCheck: first verifies through ADT that SAP's RSUPG_AUTO_ADJ_SPAU exists
 //   on this release; then runs the customer's wrapper report (ctx.run.programRun) that SUBMITs it with
 //   only the check-mode parameter set. ctx.run.programRun cannot pass selection parameters, so SAP's
 //   report is NEVER run directly (its defaults could adjust).
 //
-// Both use ctx.run, so core requires SAP_ALLOW_PLUGIN_EXECUTE + SAP_ALLOW_WRITES + this tool's write
+// The worklist and check tools use ctx.run, so core requires SAP_ALLOW_PLUGIN_EXECUTE + SAP_ALLOW_WRITES + this tool's write
 // scope. Before every run the extension checks that the Nova object is in the configured local `$`
 // package and screens its active source. Every call is audited by ARC-1's dispatcher.
 
@@ -30,6 +32,7 @@ import {
   screenSource,
   type WorklistItem,
 } from './contract.js';
+import { createModificationsTool } from './modifications-tool.js';
 
 export const WORKLIST_MARKER = '"! nova-spau worklist contract 1';
 export const CHECK_MARKER = '"! nova-spau auto-adjust-check contract 1';
@@ -349,5 +352,5 @@ export function createNovaSpauTools(config: NovaSpauConfig): PluginToolDefinitio
     },
   });
 
-  return [worklist, check];
+  return [worklist, check, createModificationsTool()];
 }
