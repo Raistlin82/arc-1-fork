@@ -230,10 +230,17 @@ export interface RevisionRef {
   uri: string;
 }
 
-/** The 5-digit version number, from the atom id or the content URI (`…/versions/<ts>/<nnnnn>/content`). */
+/** The 5-digit version number, from the atom id or the content URI (`…/versions/<ts>/<nnnnn>/content`,
+ *  possibly percent-encoded, with a query string or fragment). */
 export function revisionNumberOf(r: RevisionRef): string | undefined {
   if (r.id && /^[0-9]{5}$/.test(r.id.trim())) return r.id.trim();
-  return /\/([0-9]{5})(?:\/content)?\/?$/.exec(r.uri)?.[1];
+  let path = r.uri.split(/[?#]/, 1)[0] ?? '';
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return undefined;
+  }
+  return /\/([0-9]{5})(?:\/content)?\/?$/.exec(path)?.[1];
 }
 
 /** `00000` (active) and `99999` (inactive draft) are work states, not stored versions. */
@@ -251,9 +258,10 @@ const byTime = (a: RevisionRef, b: RevisionRef) => {
   return byClock || a.uri.localeCompare(b.uri) || a.author.localeCompare(b.author);
 };
 
-/** Stored versions only (work states removed), oldest first. */
+/** Stored versions only, oldest first: work states and versions without a readable number are left out
+ *  (an unidentified entry could be the active work state, so it must never become the SAP base). */
 export function storedVersions(revisions: readonly RevisionRef[]): RevisionRef[] {
-  return revisions.filter((r) => !isWorkState(r)).sort(byTime);
+  return revisions.filter((r) => revisionNumberOf(r) !== undefined && !isWorkState(r)).sort(byTime);
 }
 
 export type DeltaBase =

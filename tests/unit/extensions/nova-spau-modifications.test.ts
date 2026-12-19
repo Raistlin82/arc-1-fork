@@ -7,6 +7,7 @@ import {
   compareSources,
   deltaBase,
   parseSmodilogRow,
+  revisionNumberOf,
   SMODILOG_COLUMNS,
   splitPaddedSubName,
   versionTargetOf,
@@ -172,25 +173,35 @@ describe('nova-spau modifications — version targets', () => {
 describe('nova-spau modifications — author "SAP" decides whether the delta can be reconstructed', () => {
   it('uses the newest SAP-authored version as the base', () => {
     const base = deltaBase([
-      { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/v/1' },
-      { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/v/2' },
-      { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/v/3' },
+      { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' },
+      { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' },
+      { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' },
     ]);
-    expect(base).toEqual({ reconstructable: true, baseUri: '/v/3', baseTimestamp: '2026-01-01T00:00:00Z' });
+    expect(base).toEqual({
+      reconstructable: true,
+      baseUri: '/sap/bc/adt/v/3/00003/content',
+      baseTimestamp: '2026-01-01T00:00:00Z',
+    });
   });
 
   it('is not reconstructable without an SAP-authored version', () => {
-    expect(deltaBase([{ author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/v/2' }]).reconstructable).toBe(false);
+    expect(
+      deltaBase([{ author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' }])
+        .reconstructable,
+    ).toBe(false);
   });
 
   it('matches the author exactly: SAPUSER or DDIC is not SAP', () => {
     expect(
       deltaBase([
-        { author: 'SAPUSER', timestamp: '2025-01-01T00:00:00Z', uri: '/v/1' },
-        { author: 'DDIC', timestamp: '2025-01-01T00:00:00Z', uri: '/v/2' },
+        { author: 'SAPUSER', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' },
+        { author: 'DDIC', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' },
       ]).reconstructable,
     ).toBe(false);
-    expect(deltaBase([{ author: ' sap ', timestamp: '2025-01-01T00:00:00Z', uri: '/v/1' }]).reconstructable).toBe(true);
+    expect(
+      deltaBase([{ author: ' sap ', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' }])
+        .reconstructable,
+    ).toBe(true);
   });
 });
 
@@ -210,9 +221,9 @@ describe('nova-spau modifications — source comparison', () => {
 });
 
 describe('nova-spau modifications — deterministic classification (R1–R6)', () => {
-  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/v/1' };
-  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/v/2' };
-  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/v/3' };
+  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' };
+  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' };
+  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' };
   const modification: ClassifyInput = { isNote: false };
   const note: ClassifyInput = { isNote: true, noteNumber: '2345678' };
 
@@ -366,7 +377,7 @@ function toolHarness(opts: {
       if (opts.revisionError) throw opts.revisionError;
       return {
         object: { name, type },
-        revisions: (opts.revisions?.[key] ?? []).map((r, i) => ({ id: String(i), ...r })),
+        revisions: (opts.revisions?.[key] ?? []).map((r) => ({ id: '', ...r })),
       };
     },
     async getRevisionSource(uri: string) {
@@ -387,9 +398,9 @@ async function runTool(h: ReturnType<typeof toolHarness>, args: Record<string, u
 }
 
 describe('nova-spau: Custom_NovaSpauModifications', () => {
-  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1' };
-  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2' };
-  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3' };
+  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' };
+  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' };
+  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' };
 
   it('is a data-scoped read on SMODILOG only, without ctx.run', () => {
     const tool = createModificationsTool();
@@ -548,10 +559,10 @@ describe('nova-spau review fixes — pure functions', () => {
 
   it('orders revisions by time, not by string, when the formats differ', () => {
     const base = deltaBase([
-      { author: 'SAP', timestamp: '2026-01-02T00:00:00+05:00', uri: '/v/a' }, // 2026-01-01T19:00Z
-      { author: 'SAP', timestamp: '2026-01-01T20:00:00Z', uri: '/v/b' },
+      { author: 'SAP', timestamp: '2026-01-02T00:00:00+05:00', uri: '/sap/bc/adt/v/a/00001/content' }, // 2026-01-01T19:00Z
+      { author: 'SAP', timestamp: '2026-01-01T20:00:00Z', uri: '/sap/bc/adt/v/b/00002/content' },
     ]);
-    expect(base).toMatchObject({ baseUri: '/v/b' });
+    expect(base).toMatchObject({ baseUri: '/sap/bc/adt/v/b/00002/content' });
   });
 
   it('a partly collapsed SUB_NAME longer than 30 is split on the blank run and flagged', () => {
@@ -750,5 +761,26 @@ describe('nova-spau review fixes — the tool', () => {
     expect(out.truncated).toBe(true);
     expect(out.objects[0].classification).not.toBe('reset_candidate');
     expect(out.objects[0].incomplete).toBe(true);
+  });
+});
+
+describe('nova-spau review fixes — version numbers', () => {
+  it('reads the number from an encoded URI, a query string or a fragment', () => {
+    expect(revisionNumberOf({ author: 'SAP', timestamp: 't', uri: '/sap/bc/adt/x/versions/1%2F00000%2Fcontent' })).toBe(
+      '00000',
+    );
+    expect(revisionNumberOf({ author: 'SAP', timestamp: 't', uri: '/sap/bc/adt/x/versions/1/00000/content?a=b' })).toBe(
+      '00000',
+    );
+    expect(revisionNumberOf({ author: 'SAP', timestamp: 't', uri: '/sap/bc/adt/x/versions/1/99999/content#x' })).toBe(
+      '99999',
+    );
+  });
+
+  it('a version without a readable number is never an SAP base', () => {
+    expect(
+      deltaBase([{ id: 'urn:odd', author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/x/odd' }])
+        .reconstructable,
+    ).toBe(false);
   });
 });
