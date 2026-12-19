@@ -96,18 +96,19 @@ reads data ARC-1 already reaches and installs nothing in SAP:
 | Rule | Classification | When |
 |---|---|---|
 | R1 | `conflict` | The object has both a manual modification and a note correction, or (modifications) a customer version is followed by a newer SAP version. Checked before everything else. |
-| R2 | `reset_candidate` | Only with proof: the active source equals the newest stored SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). Never with a capped inventory, an incomplete version history or a failed read. |
+| R2 | `reset_candidate` | Only with proof: the active source equals the newest stored SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). Never with a capped inventory, an incomplete version history or a failed read. For a **modification**, a customer version newer than that SAP version makes it R6 instead. For a **note-only** object it stays R2 even when a customer version lies between two SAP versions: decision of the product owner (2026-12-19, «reset, as SPAU»), the way SPAU treats an obsolete note. |
 | R3 | `adopt_unverified` | A note correction whose `SMODILOG` rows carry no note number (`INT_NAME`): the note is not identified. |
 | R4 | `adopt_note` | A note correction with its note number in `SMODILOG`. |
 | R5 | `adjust` | A manual modification with an SAP-authored base: the delta can be rebuilt. |
-| R6 | `review` | A manual modification without that evidence (no SAP base, version read failed, no version list for the object type). |
+| R6 | `review` | A manual modification without that evidence (no SAP base, version read failed, no version list for the object type), or a modification whose active source equals SAP although a customer version is newer than the SAP version (uncertain: ask a person). |
 
 An object with several changed sources takes the most cautious result (`conflict` > `review` >
 `adjust` > `adopt_unverified` > `adopt_note` > `reset_candidate`); parts without version evidence
 (no version list for the type, beyond the 20-source cap, `compareVersions: false`) count with the
 object-level rules and are reported as `unevaluatedParts`, so they never allow a reset. Evidence for
 a source shared by two objects is read once and classified per object. A failed read is reported
-(`error`) and classified without versions. When the row cap is reached the read is an arbitrary
+(`error`) and classified without versions. For R1 every customer version counts, also one whose
+version number cannot be read; only a known work state (`00000`/`99999`) is left out. When the row cap is reached the read is an arbitrary
 subset (no ordering), so every object is marked `incomplete` and none is a reset candidate. The agent reasons on top of this result and a person decides in SPAU, SE95 and
 SNOTE: the classification is evidence, not a decision.
 
@@ -219,4 +220,4 @@ the ECC release of the customer).
 | Program attributes of the wrapper: executable report, no logical database (an LDB program would run unscreened) | The fingerprint covers the source only; an attribute check through ADT metadata is a follow-up (FEAT-104). |
 | On S/4HANA Cloud Private Edition, who may create the objects in `$ZNOVA` (SAP ECS) | Ownership. |
 | `SMODILOG` fields: `SUB_NAME` padded to 30 for methods, the values of `OPERATION`, the note number in `INT_NAME` of `NOTE` rows; `TABLE_QUERY` keeps inner blanks | The inventory's split and note link rest on them. |
-| ADT version lists name SAP's delivered versions with author `SAP`; work states carry the numbers `00000`/`99999` (in the atom id or the content URI); method changes appear in the class `main` version list | R2 (reset) and R5 (adjust) rest on them. |
+| ADT version lists name SAP's delivered versions with author `SAP`, and no customer user is called `SAP` (the tool trusts the user name); work states carry the numbers `00000`/`99999` (in the atom id or the content URI); method changes appear in the class `main` version list | R2 (reset) and R5 (adjust) rest on them. |

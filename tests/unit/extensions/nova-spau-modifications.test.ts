@@ -784,3 +784,46 @@ describe('nova-spau review fixes — version numbers', () => {
     ).toBe(false);
   });
 });
+
+describe('nova-spau verification fixes — I1, I2 (PO decision), I3', () => {
+  const sap1 = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' };
+  const cust = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' };
+  const sap3 = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' };
+  const equal = { equal: true, currentSha256: 'a', sapSha256: 'a' };
+
+  it('I1: an unnumbered customer version still counts for R1', () => {
+    const unnumbered = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/vers/x' };
+    expect(classifyEntry({ isNote: false, revisions: [sap1, unnumbered, sap3], comparison: equal })).toMatchObject({
+      classification: 'conflict',
+      rule: 'R1',
+    });
+  });
+
+  it('I3: a modification with a customer version after the newest SAP version and active = SAP is R6', () => {
+    expect(classifyEntry({ isNote: false, revisions: [sap1, cust], comparison: equal })).toMatchObject({
+      classification: 'review',
+      rule: 'R6',
+    });
+  });
+
+  it('I3: a modification with no customer version after SAP and active = SAP stays a reset candidate', () => {
+    expect(classifyEntry({ isNote: false, revisions: [cust, sap3], comparison: equal }).classification).toBe(
+      'conflict',
+    );
+    expect(classifyEntry({ isNote: false, revisions: [sap1, sap3], comparison: equal }).classification).toBe(
+      'reset_candidate',
+    );
+  });
+
+  it('I2 (PO decision «reset, as SPAU»): a note-only object stays a reset candidate', () => {
+    expect(
+      classifyEntry({
+        isNote: true,
+        noteNumber: '7',
+        noteLinked: true,
+        revisions: [sap1, cust, sap3],
+        comparison: equal,
+      }).classification,
+    ).toBe('reset_candidate');
+  });
+});

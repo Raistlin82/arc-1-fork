@@ -115,10 +115,16 @@ Decision 36 of the product owner (option A, 2026-12-19) adds a third tool to the
   is reconstructable only against a version whose author is exactly `SAP`.
 - **Classification (R1–R6, first match wins).** R1 conflict first; R2 reset candidate only with the
   proof that the active source (read directly) equals the newest stored SAP-authored version, and never
-  with a capped inventory, an incomplete history or a failed read; R3 a note whose rows carry no
+  with a capped inventory, an incomplete history or a failed read (for a modification, a customer
+  version newer than that SAP version gives R6 instead; for R1 every customer version counts, also
+  one without a readable number); R3 a note whose rows carry no
   note number is "adopt, not verified"; R4 a note with its number is "adopt"; R5 a modification with an SAP base is
   "adjust"; R6 everything else is "review". An object takes its most cautious part. The result is
   evidence for the agent and the person; it never replaces their reasoning or decision.
+- **PO decision 2026-12-19 («reset, as SPAU»).** A note-only object whose active source equals the
+  newest SAP version stays a reset candidate even when a customer version lies between two SAP
+  versions, as SPAU treats an obsolete note. The adversarial verification flagged it as a risk (I2);
+  the product owner accepted it. It applies only to note-only objects.
 - **Origin.** The two ideas come from the 2026-12-17 MCP evaluation; the fork wrote its own rules
   and code and reused no text or code of the sources (one is GPL-3.0).
 

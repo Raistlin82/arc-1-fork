@@ -975,8 +975,10 @@ The modification inventory `Custom_NovaSpauModifications` (ADR-0013 amendment, n
 also unit-tested only. Unverified: the `SMODILOG` field semantics (`SUB_NAME` padding to 30 for
 `METH`, `OPERATION` values, the note number in `INT_NAME` of `NOTE` rows), that `TABLE_QUERY` keeps
 the inner blanks of `SUB_NAME`, that ADT version lists name SAP's delivered versions with author
-`SAP` and mark the work states `00000`/`99999`, and that method changes appear in the class `main`
-version list.
+`SAP` and mark the work states `00000`/`99999`, that no customer user is called `SAP` (the author check
+trusts the user name), and that method changes appear in the class `main` version list. Follow-up:
+revision timestamps fall back to text ordering when a date cannot be parsed; with mixed formats the
+order can be wrong (tested cases err toward conflict, not reset).
 
 **Resume with.** A disposable test system after a support package with a non-empty SPAU worklist,
 where Basis installs the samples in `$ZNOVA`, fills in the verified values, runs both tools, and
