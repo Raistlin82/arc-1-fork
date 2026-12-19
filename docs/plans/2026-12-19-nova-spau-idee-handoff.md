@@ -174,3 +174,28 @@ Checks on the final commit of this round:
 - **S4:** FEAT-104 now separates the two cases for a date that cannot be read:
   - for modifications, the tested cases err toward conflict;
   - for a note-only object, a customer version with such a date can be ordered before the newest SAP version and then gives R2. This has to be checked live.
+
+## Sixth round — FK6/FK7 check on `main` (`de16d14`), branch `feat/nova-spau-idee-sesto`
+
+**Ready for adversarial verification.** No code changed: this section is the only diff
+(`git diff de16d14...feat/nova-spau-idee-sesto`).
+
+- **FK6:** already on `main` (the first three rounds above). `origin/feat/nova-spau-idee` equals
+  `de16d14`, so it held no work outside `main`. Nothing was added.
+- **FK7:** run again on `de16d14`, in this order:
+
+| Check | Result |
+|---|---|
+| `npm ci` | exit 0 |
+| `npm run build` | exit 0 |
+| `npm run typecheck` | exit 0 |
+| `npm run lint` | exit 0 |
+| `check:sizes`, `validate:policy` | exit 0 |
+| `check:skill-refs`, `check:clean-core-skills` | exit 0 |
+| `npm test` (full) | 500 files, 13265 tests, all green, exit 0 |
+
+All tests are unit tests with simulated SAP responses. **No test was run on a real SAP system.**
+
+**Open point for the PO (via the coordinator):** the skill `sap-erp-clean-core-refactor` does not
+name `Custom_NovaSpauModifications`. That was the earlier round's choice (`check:skill-refs` covers
+only core tools). Whether to add it is still to decide.
