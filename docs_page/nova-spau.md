@@ -31,9 +31,10 @@ WOLF procedure ──► Nova ARC-1 (ARC1_PLUGINS=…/nova-spau)
 |---|---|---|---|
 | `Custom_NovaSpauWorklist` | `limit` (≤ 1000), `offset`, `objectType` | `write` | Worklist items with counts by category and status. Read only. |
 | `Custom_NovaSpauAutoAdjustCheck` | none | `write` | The list of `RSUPG_AUTO_ADJ_SPAU` in check mode, `not_available` when the report does not exist on the release, or `no_list` when it ran but no list was captured (not evidence of an empty result). |
+| `Custom_NovaSpauModifications` | `objectType`, `objectName`, `maxRows` (≤ 5000), `compareVersions` | `data` | Inventory of `SMODILOG` (manual modifications and note corrections) with a deterministic classification per object. Read only, no ABAP execution. See [Modification inventory](#modification-inventory-and-classification). |
 
 `ARC-1` requires the `write` scope for any `ctx.run` execution, even though both objects only read.
-Both tools are on-premise only: they are not listed when ARC-1 knows it is connected to SAP BTP ABAP
+The modifications tool runs nothing and needs only `data`. All three tools are on-premise only: they are not listed when ARC-1 knows it is connected to SAP BTP ABAP
 Environment or S/4HANA Cloud Public Edition.
 
 **Why a wrapper report.** `ctx.run.programRun` cannot pass selection parameters or a variant, so
@@ -68,6 +69,56 @@ characters.
 The class screen is a tripwire, not a proof that the code is harmless: code the class calls (another
 Z class, a function module) is not read. The local package, SAP authorizations and Basis ownership
 are the boundary, and **the Nova instance must not be able to write ABAP** (next section).
+
+## Modification inventory and classification
+
+`Custom_NovaSpauModifications` (decision 36 of the product owner, 2026-12-19; ADR-0013 amendment)
+reads data ARC-1 already reaches and installs nothing in SAP:
+
+1. `SMODILOG` through the core plugin data reader (the same path as `SAPQuery` `TABLE_QUERY`):
+   columns `OBJ_TYPE`, `OBJ_NAME`, `SUB_TYPE`, `SUB_NAME`, `INT_TYPE`, `INT_NAME`, `OPERATION`,
+   `MOD_USER`, `MOD_DATE`, optionally filtered by exact `objectType` / `objectName`;
+2. for each changed source (at most 20 per call), its ADT version list and, when a version authored
+   by `SAP` exists, the sources of that version and of the newest version.
+
+| Trap | How the tool handles it |
+|---|---|
+| `SUB_NAME` of a method is the class name padded with blanks to 30 characters, then the method | Split at character 30 before any trim; if the blanks were collapsed in transit the split uses the blank run and the entry says `subNamePaddingLost`. |
+| `OPERATION <> 'NOTE'` in SQL | Not used: the database drops rows whose `OPERATION` is NULL, and the note rows are needed. Notes are split off client-side and counted (`noteCorrections`); a blank operation counts as a modification. |
+| `includes/implementations` | Is the class-pool include `CCIMP` (local class implementations), not the global methods. `CCDEF` → `definitions`, `CCMAC` → `macros`, `CCAU` → `testclasses`, `CU/CO/CI/CP` and method includes `CMnnn` → `main`. |
+| Author `SAP` | The customer delta is reconstructable only against a version whose author is exactly `SAP` (not `DDIC`, not `SAPUSER`). Without one the object goes to review. |
+
+**Rules, first match wins** (`rule` in the output):
+
+| Rule | Classification | When |
+|---|---|---|
+| R1 | `conflict` | The object has both a manual modification and a note correction, or (modifications) a customer version is followed by a newer SAP version. Checked before everything else. |
+| R2 | `reset_candidate` | Only with proof: the newest source equals the newest SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). |
+| R3 | `adopt_unverified` | A note correction whose note number is not recorded for the object. |
+| R4 | `adopt_note` | A note correction recorded for the object. |
+| R5 | `adjust` | A manual modification with an SAP-authored base: the delta can be rebuilt. |
+| R6 | `review` | Everything else (no SAP base, version read failed, no version list for the object type). |
+
+An object with several changed sources takes the most cautious result (`conflict` > `review` >
+`adjust` > `adopt_unverified` > `adopt_note` > `reset_candidate`). A failed version read is reported
+and never becomes a reset; `compareVersions: false` skips the version reads, so no object can be a
+reset candidate. The agent reasons on top of this result and a person decides in SPAU, SE95 and
+SNOTE: the classification is evidence, not a decision.
+
+**Switches the administrator must set** for this tool (independent of the two execution tools):
+
+| Setting | Value |
+|---|---|
+| `ARC1_PLUGINS` | the built `nova-spau/index.js` (as above) |
+| `SAP_ALLOW_PLUGIN_DATA_READ` | `true` |
+| `SAP_ALLOW_DATA_PREVIEW` | `true` |
+| Scope of the caller | `data` (API key profile or XSUAA role with data) |
+| `SAP_BLOCKED_DATA_SOURCES` | must not list `SMODILOG` |
+| `SAP_DENY_ACTIONS` | must not deny `SAPRead.TABLE_QUERY`; add `Custom_NovaSpauModifications` to switch the tool off |
+
+It needs neither `SAP_ALLOW_PLUGIN_EXECUTE` nor `SAP_ALLOW_WRITES`: an instance that only wants the
+inventory can keep both off, and then the two execution tools refuse. The SAP user also needs display
+authorization for `SMODILOG` through ADT data preview and for the version lists.
 
 ## Enabling it in a Nova ARC-1 instance
 
@@ -161,3 +212,5 @@ the ECC release of the customer).
 | Least-privilege authorizations for display-only SPAU use | The SAP-side backstop. |
 | Program attributes of the wrapper: executable report, no logical database (an LDB program would run unscreened) | The fingerprint covers the source only; an attribute check through ADT metadata is a follow-up (FEAT-104). |
 | On S/4HANA Cloud Private Edition, who may create the objects in `$ZNOVA` (SAP ECS) | Ownership. |
+| `SMODILOG` fields: `SUB_NAME` padded to 30 for methods, the values of `OPERATION`, the note number in `INT_NAME` of `NOTE` rows; `TABLE_QUERY` keeps inner blanks | The inventory's split and note link rest on them. |
+| ADT version lists name SAP's delivered versions with author `SAP`, and the newest listed version is the active source | R2 (reset) and R5 (adjust) rest on them. |

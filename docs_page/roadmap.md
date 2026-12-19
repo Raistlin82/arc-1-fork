@@ -971,11 +971,17 @@ from an ADT `programrun`, `RS_REPORTSELECTIONS_INFO`, the `SPAU_PUBLIC` classes 
 classrun/programrun and `IF_OO_ADT_CLASSRUN` on ECC/7.50, console line format, and display-only
 authorizations. `ctx.run` has no parameters (FEAT-76), which is why the check value lives in the
 wrapper.
+The modification inventory `Custom_NovaSpauModifications` (ADR-0013 amendment, no `ctx.run`) is
+also unit-tested only. Unverified: the `SMODILOG` field semantics (`SUB_NAME` padding to 30 for
+`METH`, `OPERATION` values, the note number in `INT_NAME` of `NOTE` rows), that `TABLE_QUERY` keeps
+the inner blanks of `SUB_NAME`, that ADT version lists name SAP's delivered versions with author
+`SAP`, and that the newest listed version is the active source.
 
 **Resume with.** A disposable test system after a support package with a non-empty SPAU worklist,
 where Basis installs the samples in `$ZNOVA`, fills in the verified values, runs both tools, and
 records every check in [the operator guide](nova-spau.md#live-checks-before-first-use); then fix the
-samples and the contract in the same change. Hardening follow-ups from the independent review: check
+samples and the contract in the same change. For the inventory, compare its output for a few known
+modifications and notes with SE95 and SPAU on the same system. Hardening follow-ups from the independent review: check
 the wrapper's program attributes (executable, no logical database) through ADT metadata; confirm the
 `RSEL_INFO` radio-button flag the wrapper now uses to refuse a radio-button check parameter; refuse a
 class include that is absent instead of reading SAP's placeholder text; replace the class screen with

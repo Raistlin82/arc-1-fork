@@ -1,6 +1,6 @@
 # ADR 0013 — Read-only SPAU support through extension class and report execution
 
-**Status:** Accepted for the fork, pending live qualification (2026-12-16)
+**Status:** Accepted for the fork, pending live qualification (2026-12-16; amended 2026-12-19: modification inventory)
 **Related:** [ADR-0009](0009-abap-execution-and-rfc-belong-in-extensions.md),
 [ADR-0012](0012-sap-note-download-through-a-local-extension-service.md) (sibling extension `nova-sap-notes`, same local-package model),
 [extension guide](../../docs_page/extensions.md), [operator guide](../../docs_page/nova-spau.md),
@@ -97,6 +97,32 @@ ownership remain the real boundary. Every call is audited by ARC-1 as a plugin t
 - Live behavior is unproven. The open points (check-mode parameter name and semantics per release,
   list output, `SPAU_PUBLIC` reader, availability of ADT classrun/programrun on ECC, authorizations)
   are listed in the operator guide and FEAT-104 and must be verified on a test system before use.
+
+## Amendment 2026-12-19 — modification inventory and deterministic classification
+
+Decision 36 of the product owner (option A, 2026-12-19) adds a third tool to the same extension,
+`Custom_NovaSpauModifications`. It does not change the boundaries above: it executes no ABAP, has no
+`ctx.run`, and writes nothing.
+
+- **Data.** It reads `SMODILOG` through `ctx.data.tableQuery` (core `TABLE_QUERY`, ADR-0016 plugin
+  data reads: `SAP_ALLOW_PLUGIN_DATA_READ`, `SAP_ALLOW_DATA_PREVIEW`, the tool's `data` scope, its
+  declared table list `[SMODILOG]`, `SAP_BLOCKED_DATA_SOURCES` and the data-result limits all apply)
+  and the object's versions through ADT (`getRevisions`, `getRevisionSource`). No new SAP object is
+  installed.
+- **Inventory.** The composite `SUB_NAME` is split at 30 characters (owner padded, then the
+  component); `OPERATION = 'NOTE'` rows are separated client-side and kept, never filtered in SQL; the
+  class include `CCIMP` maps to the ADT include `implementations` (local classes); the customer delta
+  is reconstructable only against a version whose author is exactly `SAP`.
+- **Classification (R1–R6, first match wins).** R1 conflict first; R2 reset candidate only with the
+  proof that the current source equals the newest SAP-authored version; R3 a note without a proven
+  link is "adopt, not verified"; R4 a linked note is "adopt"; R5 a modification with an SAP base is
+  "adjust"; R6 everything else is "review". An object takes its most cautious part. The result is
+  evidence for the agent and the person; it never replaces their reasoning or decision.
+- **Origin.** The two ideas come from the 2026-12-17 MCP evaluation; the fork wrote its own rules
+  and code and reused no text or code of the sources (one is GPL-3.0).
+
+Live behavior is unproven (field semantics of `SMODILOG`, the note number in `INT_NAME`, the author
+`SAP` in ADT version lists, whether the newest version is the active source); FEAT-104 tracks it.
 
 ## Alternatives rejected
 
