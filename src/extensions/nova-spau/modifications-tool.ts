@@ -10,6 +10,7 @@ import { defineTool, OperationType, type PluginToolDefinition, type ToolContext 
 import {
   buildInventory,
   type Classification,
+  type ClassifyInput,
   type ClassifyResult,
   classifyEntry,
   compareSources,
@@ -38,12 +39,19 @@ const CAUTION: readonly Classification[] = [
   'reset_candidate',
 ];
 
-export interface TargetEvidence {
+/** What was read for one source, shared by every object that maps to it (classified per object). */
+export interface TargetRead {
   target: VersionTarget;
-  versions?: number;
-  deltaReconstructable?: boolean;
+  revisions: RevisionRef[];
+  historyComplete: boolean;
   comparison?: SourceComparison;
+  /** Why no comparison was made, when there is none. */
+  note?: string;
   error?: string;
+}
+
+interface Evidence {
+  read: TargetRead;
   result: ClassifyResult;
 }
 
@@ -51,45 +59,77 @@ function targetKey(t: VersionTarget): string {
   return [t.type, t.name, t.include ?? '', t.group ?? ''].join('|');
 }
 
-async function readTarget(
-  ctx: ToolContext,
-  target: VersionTarget,
-): Promise<{ revisions: RevisionRef[]; comparison?: SourceComparison }> {
-  const list = await ctx.client.getRevisions(target.type, target.name, {
-    ...(target.include ? { include: target.include } : {}),
-    ...(target.group ? { group: target.group } : {}),
-  });
-  const revisions = list.revisions.map((r) => ({ author: r.author, timestamp: r.timestamp, uri: r.uri }));
+const short = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
+
+/** The ACTIVE source, read directly: never taken from the version list (its newest entry can be a
+ *  released snapshot newer than the active timestamp, or the inactive draft). */
+async function readActiveSource(ctx: ToolContext, target: VersionTarget): Promise<string> {
+  const active = { version: 'active' as const };
+  switch (target.type) {
+    case 'PROG':
+      return (await ctx.client.getProgram(target.name, active)).source;
+    case 'INCL':
+      return (await ctx.client.getInclude(target.name, active)).source;
+    case 'CLAS':
+      return target.include && target.include !== 'main'
+        ? (await ctx.client.getClassInclude(target.name, target.include, active)).source
+        : (await ctx.client.getClass(target.name, undefined, active)).source;
+    case 'FUNC':
+      return (await ctx.client.getFunction(target.group ?? '', target.name, active)).source;
+  }
+}
+
+async function readTarget(ctx: ToolContext, target: VersionTarget): Promise<TargetRead> {
+  let list: Awaited<ReturnType<ToolContext['client']['getRevisions']>>;
+  try {
+    list = await ctx.client.getRevisions(target.type, target.name, {
+      ...(target.include ? { include: target.include } : {}),
+      ...(target.group ? { group: target.group } : {}),
+    });
+  } catch (error) {
+    return { target, revisions: [], historyComplete: false, error: short(error) };
+  }
+  const revisions = list.revisions.map((r) => ({ id: r.id, author: r.author, timestamp: r.timestamp, uri: r.uri }));
+  const historyComplete = list.historyComplete !== false;
+  const read: TargetRead = { target, revisions, historyComplete };
+  if (!historyComplete) return { ...read, note: 'the version history is incomplete (more pages): no comparison' };
   const base = deltaBase(revisions);
-  if (!base.reconstructable) return { revisions };
-  // The newest version is taken as the current source (live check: docs_page/nova-spau.md).
-  const newest = [...revisions]
-    .sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.uri.localeCompare(b.uri))
-    .pop();
-  if (!newest) return { revisions };
-  const sapSource = await ctx.client.getRevisionSource(base.baseUri);
-  const current = newest.uri === base.baseUri ? sapSource : await ctx.client.getRevisionSource(newest.uri);
-  return { revisions, comparison: compareSources(current, sapSource) };
+  if (!base.reconstructable) return read;
+  try {
+    const [sapSource, activeSource] = await Promise.all([
+      ctx.client.getRevisionSource(base.baseUri),
+      readActiveSource(ctx, target),
+    ]);
+    return { ...read, comparison: compareSources(activeSource, sapSource) };
+  } catch (error) {
+    return { ...read, error: short(error) };
+  }
 }
 
-function classifyObject(
-  object: InventoryObject,
-  evidence: TargetEvidence[],
-): { classification: Classification; rule: ClassifyResult['rule']; reasons: string[] } {
-  const results = evidence.length > 0 ? evidence.map((e) => e.result) : [classifyEntry(objectInput(object))];
-  const worst = [...results].sort((a, b) => CAUTION.indexOf(a.classification) - CAUTION.indexOf(b.classification))[0];
-  if (!worst) throw new Error('nova-spau: no classification');
-  return { classification: worst.classification, rule: worst.rule, reasons: worst.reasons };
-}
-
-function objectInput(object: InventoryObject) {
-  const isNote = !object.origins.includes('modification');
+function objectInput(object: InventoryObject): ClassifyInput {
   return {
-    isNote,
-    ...(object.notes[0] ? { noteNumber: object.notes[0] } : {}),
+    isNote: !object.origins.includes('modification'),
+    ...(object.notes.length > 0 ? { noteNumber: object.notes.join(', ') } : {}),
     noteLinked: object.notes.length > 0,
     overlapsOtherOrigin: object.origins.length > 1,
   };
+}
+
+/** Classify one source for one object; an incomplete inventory or history never allows a reset. */
+function classifyRead(object: InventoryObject, read: TargetRead, allowReset: boolean): ClassifyResult {
+  const input = objectInput(object);
+  if (read.error || !read.historyComplete) return classifyEntry(input);
+  return classifyEntry({
+    ...input,
+    revisions: read.revisions,
+    ...(read.comparison && allowReset ? { comparison: read.comparison } : {}),
+  });
+}
+
+function mostCautious(results: ClassifyResult[]): ClassifyResult {
+  const worst = [...results].sort((a, b) => CAUTION.indexOf(a.classification) - CAUTION.indexOf(b.classification))[0];
+  if (!worst) throw new Error('nova-spau: no classification');
+  return worst;
 }
 
 export function createModificationsTool(): PluginToolDefinition {
@@ -98,7 +138,7 @@ export function createModificationsTool(): PluginToolDefinition {
     description:
       'Inventory of the modifications of SAP objects recorded in SMODILOG (manual modifications and note corrections), ' +
       'with a deterministic SPAU classification per object (rules R1-R6: conflict, reset candidate only with proof that ' +
-      'the source equals the SAP version, adopt note, adopt not verified, adjust, review). Read only: never adjusts, ' +
+      'the ACTIVE source equals the SAP version, adopt note, adopt not verified, adjust, review). Read only: never adjusts, ' +
       'resets or decides anything; SPAU decisions stay with a person.',
     schema: z
       .object({
@@ -155,61 +195,52 @@ export function createModificationsTool(): PluginToolDefinition {
       });
       const inventory = buildInventory(table.rows);
 
-      const evidenceByObject = new Map<InventoryObject, TargetEvidence[]>();
-      const seen = new Map<string, TargetEvidence>();
-      let skippedTargets = 0;
-      for (const object of inventory.objects) {
-        const list: TargetEvidence[] = [];
-        const base = objectInput(object);
-        for (const entry of object.entries) {
-          const target = versionTargetOf(entry);
-          if (!target || !compareVersions) continue;
-          const key = targetKey(target);
-          const known = seen.get(key);
-          if (known) {
-            if (!list.includes(known)) list.push(known);
-            continue;
-          }
-          if (seen.size >= MAX_VERSION_TARGETS) {
-            skippedTargets++;
-            continue;
-          }
-          let evidence: TargetEvidence;
-          try {
-            const read = await readTarget(ctx, target);
-            evidence = {
-              target,
-              versions: read.revisions.length,
-              deltaReconstructable: deltaBase(read.revisions).reconstructable,
-              ...(read.comparison ? { comparison: read.comparison } : {}),
-              result: classifyEntry({
-                ...base,
-                revisions: read.revisions,
-                ...(read.comparison ? { comparison: read.comparison } : {}),
-              }),
-            };
-          } catch (error) {
-            // Missing evidence never becomes a reset: classify without versions.
-            evidence = {
-              target,
-              error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
-              result: classifyEntry(base),
-            };
-          }
-          seen.set(key, evidence);
-          list.push(evidence);
-        }
-        evidenceByObject.set(object, list);
-      }
+      const rowsCapped = table.rows.length >= maxRows;
+      // A capped read is an arbitrary subset (TABLE_QUERY has no order): an object may have lost rows,
+      // so no reset is allowed and every object is marked incomplete.
+      const allowReset = !rowsCapped;
 
-      const objects = inventory.objects.map((object) => {
-        const evidence = evidenceByObject.get(object) ?? [];
-        return {
+      const reads = new Map<string, TargetRead>();
+      let skippedTargets = 0;
+      const objects = [];
+      for (const object of inventory.objects) {
+        const evidence: Evidence[] = [];
+        let unevaluatedParts = 0;
+        for (const entry of object.entries) {
+          const target = compareVersions ? versionTargetOf(entry) : undefined;
+          if (!target) {
+            unevaluatedParts++;
+            continue;
+          }
+          const key = targetKey(target);
+          let read = reads.get(key);
+          if (!read) {
+            if (reads.size >= MAX_VERSION_TARGETS) {
+              skippedTargets++;
+              unevaluatedParts++;
+              continue;
+            }
+            read = await readTarget(ctx, target);
+            reads.set(key, read);
+          }
+          if (!evidence.some((e) => e.read === read)) {
+            evidence.push({ read, result: classifyRead(object, read, allowReset) });
+          }
+        }
+        const results = evidence.map((e) => e.result);
+        // A part that was not evaluated counts with the object-level rules (never a reset).
+        if (unevaluatedParts > 0 || results.length === 0) results.push(classifyEntry(objectInput(object)));
+        const decided = mostCautious(results);
+        objects.push({
           objType: object.objType,
           objName: object.objName,
           origins: object.origins,
           ...(object.notes.length > 0 ? { notes: object.notes } : {}),
-          ...classifyObject(object, evidence),
+          classification: decided.classification,
+          rule: decided.rule,
+          reasons: decided.reasons,
+          ...(unevaluatedParts > 0 ? { unevaluatedParts } : {}),
+          ...(rowsCapped ? { incomplete: true } : {}),
           entries: object.entries.map((e) => ({
             subType: e.subType,
             subName: e.subName,
@@ -222,21 +253,22 @@ export function createModificationsTool(): PluginToolDefinition {
           })),
           ...(evidence.length > 0
             ? {
-                versions: evidence.map((e) => ({
-                  ...e.target,
-                  ...(e.versions !== undefined ? { versions: e.versions } : {}),
-                  ...(e.deltaReconstructable !== undefined ? { deltaReconstructable: e.deltaReconstructable } : {}),
-                  ...(e.comparison ? { sourceEqualsSap: e.comparison.equal } : {}),
-                  ...(e.error ? { error: e.error } : {}),
-                  rule: e.result.rule,
+                versions: evidence.map(({ read, result }) => ({
+                  ...read.target,
+                  versions: read.revisions.length,
+                  deltaReconstructable: deltaBase(read.revisions).reconstructable,
+                  ...(read.historyComplete ? {} : { historyIncomplete: true }),
+                  ...(read.comparison ? { activeEqualsSap: read.comparison.equal } : {}),
+                  ...(read.note ? { note: read.note } : {}),
+                  ...(read.error ? { error: read.error } : {}),
+                  rule: result.rule,
                 })),
               }
             : {}),
-        };
-      });
+        });
+      }
       const byClassification: Record<string, number> = {};
       for (const o of objects) byClassification[o.classification] = (byClassification[o.classification] ?? 0) + 1;
-      const rowsCapped = table.rows.length >= maxRows;
       ctx.logger.info('nova-spau modifications', { rows: table.rows.length, objects: objects.length });
 
       return {
@@ -252,7 +284,10 @@ export function createModificationsTool(): PluginToolDefinition {
                 modifications: inventory.modifications.length,
                 noteCorrections: inventory.noteCorrections.length,
                 ...(rowsCapped
-                  ? { truncated: true, warning: `The row cap ${maxRows} was reached: the inventory may be incomplete.` }
+                  ? {
+                      truncated: true,
+                      warning: `The row cap ${maxRows} was reached: the inventory may be incomplete, so no object is a reset candidate. Narrow with objectName.`,
+                    }
                   : {}),
                 versionsCompared: compareVersions,
                 ...(skippedTargets > 0
@@ -265,9 +300,11 @@ export function createModificationsTool(): PluginToolDefinition {
                 objects,
                 rules:
                   'R1 conflict (modification and note on one object, or a customer version followed by a newer SAP version) ' +
-                  'comes first; R2 reset candidate only when the current source equals the newest version authored by SAP; ' +
-                  'R3 note without proven link = adopt, not verified; R4 note with link = adopt; R5 modification with an SAP ' +
-                  'base = adjust; R6 otherwise review. The most cautious part decides an object.',
+                  'comes first; R2 reset candidate only when the active source equals the newest stored version authored by SAP ' +
+                  '(never with a capped inventory, an incomplete history or a failed read); ' +
+                  'R3 note rows without a note number = adopt, not verified; R4 note with number = adopt; R5 modification with an SAP ' +
+                  'base = adjust; R6 otherwise review. The most cautious part decides an object; parts without version evidence count ' +
+                  'with the object-level rules.',
                 decisions:
                   'Evidence, not a decision: SPAU adjustments, resets (SE95) and note handling (SNOTE) stay with a person.',
               },

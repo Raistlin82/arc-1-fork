@@ -114,15 +114,16 @@ Decision 36 of the product owner (option A, 2026-12-19) adds a third tool to the
   class include `CCIMP` maps to the ADT include `implementations` (local classes); the customer delta
   is reconstructable only against a version whose author is exactly `SAP`.
 - **Classification (R1–R6, first match wins).** R1 conflict first; R2 reset candidate only with the
-  proof that the current source equals the newest SAP-authored version; R3 a note without a proven
-  link is "adopt, not verified"; R4 a linked note is "adopt"; R5 a modification with an SAP base is
+  proof that the active source (read directly) equals the newest stored SAP-authored version, and never
+  with a capped inventory, an incomplete history or a failed read; R3 a note whose rows carry no
+  note number is "adopt, not verified"; R4 a note with its number is "adopt"; R5 a modification with an SAP base is
   "adjust"; R6 everything else is "review". An object takes its most cautious part. The result is
   evidence for the agent and the person; it never replaces their reasoning or decision.
 - **Origin.** The two ideas come from the 2026-12-17 MCP evaluation; the fork wrote its own rules
   and code and reused no text or code of the sources (one is GPL-3.0).
 
 Live behavior is unproven (field semantics of `SMODILOG`, the note number in `INT_NAME`, the author
-`SAP` in ADT version lists, whether the newest version is the active source); FEAT-104 tracks it.
+`SAP` and the work-state numbers in ADT version lists); FEAT-104 tracks it.
 
 ## Alternatives rejected
 

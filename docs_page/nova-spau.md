@@ -78,12 +78,15 @@ reads data ARC-1 already reaches and installs nothing in SAP:
 1. `SMODILOG` through the core plugin data reader (the same path as `SAPQuery` `TABLE_QUERY`):
    columns `OBJ_TYPE`, `OBJ_NAME`, `SUB_TYPE`, `SUB_NAME`, `INT_TYPE`, `INT_NAME`, `OPERATION`,
    `MOD_USER`, `MOD_DATE`, optionally filtered by exact `objectType` / `objectName`;
-2. for each changed source (at most 20 per call), its ADT version list and, when a version authored
-   by `SAP` exists, the sources of that version and of the newest version.
+2. for each changed source (at most 20 per call), its ADT version list and, when a stored version
+   authored by `SAP` exists, the source of that version and the **active** source, read directly
+   (never taken from the version list: its newest entry can be a released snapshot newer than the
+   active timestamp, and the work states `00000` active and `99999` inactive draft are not stored
+   versions).
 
 | Trap | How the tool handles it |
 |---|---|
-| `SUB_NAME` of a method is the class name padded with blanks to 30 characters, then the method | Split at character 30 before any trim; if the blanks were collapsed in transit the split uses the blank run and the entry says `subNamePaddingLost`. |
+| `SUB_NAME` of a method (`SUB_TYPE = METH`) is the class name padded with blanks to 30 characters, then the method | Split at character 30 before any trim; if the blanks were collapsed in transit (fully or partly) the split uses the blank run and the entry says `subNamePaddingLost`. Other `SUB_NAME`s stay whole. |
 | `OPERATION <> 'NOTE'` in SQL | Not used: the database drops rows whose `OPERATION` is NULL, and the note rows are needed. Notes are split off client-side and counted (`noteCorrections`); a blank operation counts as a modification. |
 | `includes/implementations` | Is the class-pool include `CCIMP` (local class implementations), not the global methods. `CCDEF` → `definitions`, `CCMAC` → `macros`, `CCAU` → `testclasses`, `CU/CO/CI/CP` and method includes `CMnnn` → `main`. |
 | Author `SAP` | The customer delta is reconstructable only against a version whose author is exactly `SAP` (not `DDIC`, not `SAPUSER`). Without one the object goes to review. |
@@ -93,16 +96,19 @@ reads data ARC-1 already reaches and installs nothing in SAP:
 | Rule | Classification | When |
 |---|---|---|
 | R1 | `conflict` | The object has both a manual modification and a note correction, or (modifications) a customer version is followed by a newer SAP version. Checked before everything else. |
-| R2 | `reset_candidate` | Only with proof: the newest source equals the newest SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). |
-| R3 | `adopt_unverified` | A note correction whose note number is not recorded for the object. |
-| R4 | `adopt_note` | A note correction recorded for the object. |
+| R2 | `reset_candidate` | Only with proof: the active source equals the newest stored SAP-authored version (line endings and trailing blanks aside; both sha256 are compared). Never with a capped inventory, an incomplete version history or a failed read. |
+| R3 | `adopt_unverified` | A note correction whose `SMODILOG` rows carry no note number (`INT_NAME`): the note is not identified. |
+| R4 | `adopt_note` | A note correction with its note number in `SMODILOG`. |
 | R5 | `adjust` | A manual modification with an SAP-authored base: the delta can be rebuilt. |
-| R6 | `review` | Everything else (no SAP base, version read failed, no version list for the object type). |
+| R6 | `review` | A manual modification without that evidence (no SAP base, version read failed, no version list for the object type). |
 
 An object with several changed sources takes the most cautious result (`conflict` > `review` >
-`adjust` > `adopt_unverified` > `adopt_note` > `reset_candidate`). A failed version read is reported
-and never becomes a reset; `compareVersions: false` skips the version reads, so no object can be a
-reset candidate. The agent reasons on top of this result and a person decides in SPAU, SE95 and
+`adjust` > `adopt_unverified` > `adopt_note` > `reset_candidate`); parts without version evidence
+(no version list for the type, beyond the 20-source cap, `compareVersions: false`) count with the
+object-level rules and are reported as `unevaluatedParts`, so they never allow a reset. Evidence for
+a source shared by two objects is read once and classified per object. A failed read is reported
+(`error`) and classified without versions. When the row cap is reached the read is an arbitrary
+subset (no ordering), so every object is marked `incomplete` and none is a reset candidate. The agent reasons on top of this result and a person decides in SPAU, SE95 and
 SNOTE: the classification is evidence, not a decision.
 
 **Switches the administrator must set** for this tool (independent of the two execution tools):
@@ -213,4 +219,4 @@ the ECC release of the customer).
 | Program attributes of the wrapper: executable report, no logical database (an LDB program would run unscreened) | The fingerprint covers the source only; an attribute check through ADT metadata is a follow-up (FEAT-104). |
 | On S/4HANA Cloud Private Edition, who may create the objects in `$ZNOVA` (SAP ECS) | Ownership. |
 | `SMODILOG` fields: `SUB_NAME` padded to 30 for methods, the values of `OPERATION`, the note number in `INT_NAME` of `NOTE` rows; `TABLE_QUERY` keeps inner blanks | The inventory's split and note link rest on them. |
-| ADT version lists name SAP's delivered versions with author `SAP`, and the newest listed version is the active source | R2 (reset) and R5 (adjust) rest on them. |
+| ADT version lists name SAP's delivered versions with author `SAP`; work states carry the numbers `00000`/`99999` (in the atom id or the content URI); method changes appear in the class `main` version list | R2 (reset) and R5 (adjust) rest on them. |

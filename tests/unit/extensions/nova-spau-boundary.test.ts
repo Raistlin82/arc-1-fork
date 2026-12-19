@@ -65,7 +65,10 @@ describe('nova-spau boundary (ADR-0013)', () => {
   });
 
   it('the modifications tool needs data scope, not write, and refuses without SAP_ALLOW_PLUGIN_DATA_READ', async () => {
-    // Registered by the previous test (the registry is process-wide).
+    // The registry is process-wide: register only what an earlier test did not.
+    for (const def of createNovaSpauTools(DEFAULT_CONFIG)) {
+      if (!getToolRegistry().has(def.name)) registerPluginTool(getToolRegistry(), 'nova-spau', def);
+    }
     const client = {
       http: {},
       safety: unrestrictedSafetyConfig(),

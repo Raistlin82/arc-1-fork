@@ -324,6 +324,22 @@ describe('nova-spau modifications — inventory grouping', () => {
 // The tool, with a fake host (the real host gates are covered in nova-spau-boundary.test.ts).
 // ---------------------------------------------------------------------------------------------
 
+/** Fake ADT reads of the ACTIVE source, keyed `PROG|name`, `INCL|name`, `CLAS|name|include`, `FUNC|group|name`. */
+function activeReaders(lookup: (key: string) => string | undefined) {
+  const read = async (key: string) => {
+    const source = lookup(key);
+    if (source === undefined) throw new Error(`no active source for ${key}`);
+    return { source, notModified: false, statusCode: 200 };
+  };
+  return {
+    getProgram: (name: string) => read(`PROG|${name}`),
+    getInclude: (name: string) => read(`INCL|${name}`),
+    getClassInclude: (name: string, include: string) => read(`CLAS|${name}|${include}`),
+    getClass: (name: string) => read(`CLAS|${name}|main`),
+    getFunction: (group: string, name: string) => read(`FUNC|${group}|${name}`),
+  };
+}
+
 type TableQueryCall = { table: string; query: PluginTableQuery };
 
 function toolHarness(opts: {
@@ -332,6 +348,7 @@ function toolHarness(opts: {
   sources?: Record<string, string>;
   revisionError?: Error;
   noData?: boolean;
+  active?: Record<string, string>;
 }) {
   const tableCalls: TableQueryCall[] = [];
   const revisionCalls: string[] = [];
@@ -356,6 +373,7 @@ function toolHarness(opts: {
       sourceCalls.push(uri);
       return opts.sources?.[uri] ?? '';
     },
+    ...activeReaders((key) => opts.active?.[key]),
   };
   const ctx = createMockToolContext({ client, ...(opts.noData ? {} : { data }), scopes: ['data'] });
   return { ctx, tableCalls, revisionCalls, sourceCalls };
@@ -414,6 +432,7 @@ describe('nova-spau: Custom_NovaSpauModifications', () => {
       rows: [row({ OPERATION: 'NOTE', INT_NAME: '0002345678' })],
       revisions: { 'INCL|MV45AFZZ||': [custMod, sapNew] },
       sources: { [sapNew.uri]: 'X = 1.' },
+      active: { 'INCL|MV45AFZZ': 'X = 1.' },
     });
     const out = await runTool(h);
     expect(out.readOnly).toBe(true);
@@ -427,6 +446,7 @@ describe('nova-spau: Custom_NovaSpauModifications', () => {
       rows: [row({})],
       revisions: { 'INCL|MV45AFZZ||': [sapOld, custMod, sapNew] },
       sources: { [sapNew.uri]: 'X = 1.' },
+      active: { 'INCL|MV45AFZZ': 'X = 1.' },
     });
     expect((await runTool(h)).objects[0].classification).toBe('conflict');
   });
@@ -436,11 +456,12 @@ describe('nova-spau: Custom_NovaSpauModifications', () => {
       rows: [row({ OBJ_TYPE: 'CLAS', OBJ_NAME: 'CL_X', SUB_NAME: `${'CL_X'.padEnd(30, '=')}CCIMP` })],
       revisions: { 'CLAS|CL_X|implementations|': [sapOld, custMod] },
       sources: { [sapOld.uri]: 'a', [custMod.uri]: 'b' },
+      active: { 'CLAS|CL_X|implementations': 'b' },
     });
     const out = await runTool(h);
     expect(h.revisionCalls).toEqual(['CLAS|CL_X|implementations|']);
     expect(out.objects[0].classification).toBe('adjust');
-    expect(out.objects[0].versions[0]).toMatchObject({ include: 'implementations', sourceEqualsSap: false });
+    expect(out.objects[0].versions[0]).toMatchObject({ include: 'implementations', activeEqualsSap: false });
   });
 
   it('a version-read failure never becomes a reset: it is reported and classified without versions', async () => {
@@ -469,6 +490,7 @@ describe('nova-spau: Custom_NovaSpauModifications', () => {
       ],
       revisions: { 'INCL|MV45AFZZ||': [sapNew], 'INCL|MV45AFZB||': [custMod] },
       sources: { [sapNew.uri]: 'X' },
+      active: { 'INCL|MV45AFZZ': 'X' },
     });
     const out = await runTool(h);
     expect(out.objects[0].versions.map((v: { rule: string }) => v.rule)).toEqual(['R2', 'R4']);
@@ -491,5 +513,242 @@ describe('nova-spau: Custom_NovaSpauModifications', () => {
       compareVersions: false,
     });
     expect(out.truncated).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Independent review findings (B1, M1-M4 and minors): each test failed before its fix.
+// ---------------------------------------------------------------------------------------------
+
+describe('nova-spau review fixes — pure functions', () => {
+  it('work-state pseudo-versions 00000/99999 are never an SAP base', () => {
+    expect(
+      deltaBase([
+        {
+          id: '00000',
+          author: 'SAP',
+          timestamp: '2026-01-01T00:00:00Z',
+          uri: '/sap/bc/adt/x/versions/1/00000/content',
+        },
+        {
+          id: '99999',
+          author: 'SAP',
+          timestamp: '2026-02-01T00:00:00Z',
+          uri: '/sap/bc/adt/x/versions/2/99999/content',
+        },
+      ]).reconstructable,
+    ).toBe(false);
+    // The number can also come from the URI.
+    expect(
+      deltaBase([
+        { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/x/versions/2026/00000/content' },
+      ]).reconstructable,
+    ).toBe(false);
+  });
+
+  it('orders revisions by time, not by string, when the formats differ', () => {
+    const base = deltaBase([
+      { author: 'SAP', timestamp: '2026-01-02T00:00:00+05:00', uri: '/v/a' }, // 2026-01-01T19:00Z
+      { author: 'SAP', timestamp: '2026-01-01T20:00:00Z', uri: '/v/b' },
+    ]);
+    expect(base).toMatchObject({ baseUri: '/v/b' });
+  });
+
+  it('a partly collapsed SUB_NAME longer than 30 is split on the blank run and flagged', () => {
+    const owner = 'CL_TWENTY_FIVE_CHARACTERS';
+    expect(owner).toHaveLength(25);
+    expect(splitPaddedSubName(`${owner} SOME_METHOD_NAME_20C`)).toEqual({
+      owner,
+      component: 'SOME_METHOD_NAME_20C',
+      paddingLost: true,
+    });
+  });
+
+  it('only METH rows are split: a long plain include name stays whole', () => {
+    const entry = parseSmodilogRow(row({ SUB_TYPE: 'REPS', SUB_NAME: '/NAMESPC/LONG_INCLUDE_NAME_OF_34C' }));
+    expect(entry.subOwner).toBe('/NAMESPC/LONG_INCLUDE_NAME_OF_34C');
+    expect(entry.subComponent).toBeUndefined();
+  });
+
+  it('a 32-character program include ending in CI is not a class include', () => {
+    const name = '/NAMESPC/A_PROGRAM_INCLUDE_NAMCI';
+    expect(name).toHaveLength(32);
+    expect(classIncludeOf(name)).toBeUndefined();
+  });
+
+  it('a note reason names every note of the object', () => {
+    const r = classifyEntry({ isNote: true, noteNumber: '1, 2', noteLinked: true });
+    expect(r.reasons.join(' ')).toMatch(/1, 2/);
+  });
+});
+
+describe('nova-spau review fixes — the tool', () => {
+  const sapOld = { author: 'SAP', timestamp: '2024-01-01T00:00:00Z', uri: '/sap/bc/adt/v/1/00001/content' };
+  const custMod = { author: 'DEV1', timestamp: '2025-01-01T00:00:00Z', uri: '/sap/bc/adt/v/2/00002/content' };
+  const sapNew = { author: 'SAP', timestamp: '2026-01-01T00:00:00Z', uri: '/sap/bc/adt/v/3/00003/content' };
+
+  function harness(opts: {
+    rows: Record<string, string>[];
+    revisions?: Record<string, { author: string; timestamp: string; uri: string }[]>;
+    sources?: Record<string, string>;
+    active?: Record<string, string>;
+    historyIncomplete?: boolean;
+  }) {
+    const revisionCalls: string[] = [];
+    const activeCalls: string[] = [];
+    const data: PluginDataReader = {
+      async tableQuery(_t, query) {
+        return { columns: [...query.columns], rows: opts.rows };
+      },
+    };
+    const active = (key: string) => {
+      activeCalls.push(key);
+      return opts.active?.[key];
+    };
+    const client = {
+      async getRevisions(type: string, name: string, o: { include?: string; group?: string } = {}) {
+        const key = [type, name, o.include ?? '', o.group ?? ''].join('|');
+        revisionCalls.push(key);
+        return {
+          object: { name, type },
+          revisions: (opts.revisions?.[key] ?? []).map((r, i) => ({ id: String(i + 1).padStart(5, '0'), ...r })),
+          ...(opts.historyIncomplete ? { historyComplete: false } : {}),
+        };
+      },
+      async getRevisionSource(uri: string) {
+        return opts.sources?.[uri] ?? '';
+      },
+      ...activeReaders(active),
+    };
+    const ctx = createMockToolContext({ client, data, scopes: ['data'] });
+    return { ctx, revisionCalls, activeCalls };
+  }
+
+  async function run(h: ReturnType<typeof harness>, args: Record<string, unknown> = {}) {
+    const tool = createModificationsTool();
+    const res = await tool.handler(tool.schema.parse(args), h.ctx);
+    return JSON.parse(res.content[0]?.text ?? '{}');
+  }
+
+  it('B1: compares the ACTIVE source, never the SAP version with itself', async () => {
+    // Unversioned customer modification: the list holds only SAP's version.
+    const h = harness({
+      rows: [row({})],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'SAP CODE.' },
+      active: { 'INCL|MV45AFZZ': 'SAP CODE.\nCUSTOMER LINE.' },
+    });
+    const out = await run(h);
+    expect(h.activeCalls).toEqual(['INCL|MV45AFZZ']);
+    expect(out.objects[0].classification).toBe('adjust');
+  });
+
+  it('B1: no reset when the active source cannot be read', async () => {
+    const h = harness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+    });
+    const out = await run(h);
+    expect(out.objects[0].classification).not.toBe('reset_candidate');
+  });
+
+  it('B1: reset when the active source really equals the SAP version', async () => {
+    const h = harness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })],
+      revisions: { 'INCL|MV45AFZZ||': [custMod, sapNew] },
+      sources: { [sapNew.uri]: 'X = 1.' },
+      active: { 'INCL|MV45AFZZ': 'X = 1.  ' },
+    });
+    expect((await run(h)).objects[0].classification).toBe('reset_candidate');
+  });
+
+  it('B1: the active source of a CCIMP comes from includes/implementations', async () => {
+    const h = harness({
+      rows: [
+        row({
+          OBJ_TYPE: 'CLAS',
+          OBJ_NAME: 'CL_X',
+          SUB_NAME: `${'CL_X'.padEnd(30, '=')}CCIMP`,
+          OPERATION: 'NOTE',
+          INT_NAME: '7',
+        }),
+      ],
+      revisions: { 'CLAS|CL_X|implementations|': [sapNew] },
+      sources: { [sapNew.uri]: 'A' },
+      active: { 'CLAS|CL_X|implementations': 'A' },
+    });
+    await run(h);
+    expect(h.activeCalls).toEqual(['CLAS|CL_X|implementations']);
+  });
+
+  it('M1: a part without a version target keeps the object from being a reset candidate', async () => {
+    const h = harness({
+      rows: [
+        row({ OPERATION: 'NOTE', INT_NAME: '7' }),
+        row({ OPERATION: 'NOTE', INT_NAME: '7', SUB_TYPE: 'DYNP', SUB_NAME: 'SAPMV45A 4001' }),
+      ],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+      active: { 'INCL|MV45AFZZ': 'X' },
+    });
+    const out = await run(h);
+    expect(out.objects[0].classification).toBe('adopt_note');
+    expect(out.objects[0].unevaluatedParts).toBe(1);
+  });
+
+  it('M2: a target shared by two objects is classified per object', async () => {
+    const h = harness({
+      rows: [
+        row({
+          OBJ_TYPE: 'CLAS',
+          OBJ_NAME: 'CL_X',
+          SUB_TYPE: 'METH',
+          SUB_NAME: `${pad30('CL_X')}RUN`,
+          OPERATION: 'NOTE',
+          INT_NAME: '7',
+        }),
+        row({
+          OBJ_TYPE: 'LIMU',
+          OBJ_NAME: 'CL_X',
+          SUB_TYPE: 'METH',
+          SUB_NAME: `${pad30('CL_X')}RUN`,
+          OPERATION: 'MOD',
+        }),
+      ],
+      revisions: { 'CLAS|CL_X|main|': [sapOld, custMod, sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+      active: { 'CLAS|CL_X|main': 'X' },
+    });
+    const out = await run(h);
+    expect(h.revisionCalls).toEqual(['CLAS|CL_X|main|']); // read once
+    const mod = out.objects.find((o: { objType: string }) => o.objType === 'LIMU');
+    expect(mod.classification).toBe('conflict');
+  });
+
+  it('M3: an incomplete version history never yields a reset', async () => {
+    const h = harness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+      active: { 'INCL|MV45AFZZ': 'X' },
+      historyIncomplete: true,
+    });
+    const out = await run(h);
+    expect(out.objects[0].classification).not.toBe('reset_candidate');
+    expect(out.objects[0].versions[0].historyIncomplete).toBe(true);
+  });
+
+  it('M4: a truncated SMODILOG read never yields a reset and marks objects incomplete', async () => {
+    const h = harness({
+      rows: [row({ OPERATION: 'NOTE', INT_NAME: '7' })],
+      revisions: { 'INCL|MV45AFZZ||': [sapNew] },
+      sources: { [sapNew.uri]: 'X' },
+      active: { 'INCL|MV45AFZZ': 'X' },
+    });
+    const out = await run(h, { maxRows: 1 });
+    expect(out.truncated).toBe(true);
+    expect(out.objects[0].classification).not.toBe('reset_candidate');
+    expect(out.objects[0].incomplete).toBe(true);
   });
 });

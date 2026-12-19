@@ -38,6 +38,13 @@ export interface SplitSubName {
  */
 export function splitPaddedSubName(raw: string): SplitSubName {
   const value = raw.replace(/\s+$/, '');
+  const head = value.slice(0, SUB_NAME_OWNER_WIDTH).trim();
+  if (value.length > SUB_NAME_OWNER_WIDTH && /\s/.test(head)) {
+    // Padding partly collapsed: the first 30 characters hold more than the owner.
+    const parts = /^(\S+)\s+(\S+)$/.exec(value.trim());
+    if (parts?.[1] && parts[2]) return { owner: parts[1], component: parts[2], paddingLost: true };
+    return { owner: value.trim(), paddingLost: true };
+  }
   if (value.length > SUB_NAME_OWNER_WIDTH) {
     const owner = value.slice(0, SUB_NAME_OWNER_WIDTH).trim();
     const component = value.slice(SUB_NAME_OWNER_WIDTH).trim();
@@ -76,7 +83,9 @@ export function classIncludeOf(includeName: string): ClassIncludeRef | undefined
   if (name.length <= SUB_NAME_OWNER_WIDTH) return undefined;
   const head = name.slice(0, SUB_NAME_OWNER_WIDTH);
   const suffix = name.slice(SUB_NAME_OWNER_WIDTH);
-  if (!head.includes('=') && !/^CC|^C[UOIP]$|^CM[0-9A-Z]{3}$/.test(suffix)) return undefined;
+  // Without `=` padding the class name fills all 30 characters; then only the CC*/CM* suffixes are
+  // accepted (a 30-character program include ending in CI or CP is not a class include).
+  if (!head.includes('=') && !/^CC|^CM[0-9A-Z]{3}$/.test(suffix)) return undefined;
   const className = head.replace(/=+$/, '');
   if (!className || className.includes('=')) return undefined;
   if (/^CM[0-9A-Z]{3}$/.test(suffix)) return { className, adtInclude: 'main', methodInclude: suffix };
@@ -113,7 +122,9 @@ export function parseSmodilogRow(row: Record<string, string | undefined>): Modif
   const objName = cell(row, 'OBJ_NAME').trim().toUpperCase();
   if (!objName) throw new Error('nova-spau: SMODILOG row without OBJ_NAME; inventory refused.');
   const rawSub = cell(row, 'SUB_NAME').toUpperCase();
-  const split = splitPaddedSubName(rawSub);
+  // Only a method's SUB_NAME is composite (class padded to 30, then the method); other names stay whole.
+  const subType = cell(row, 'SUB_TYPE').trim().toUpperCase();
+  const split: SplitSubName = subType === 'METH' ? splitPaddedSubName(rawSub) : { owner: rawSub.trim() };
   const operation = cell(row, 'OPERATION').trim().toUpperCase();
   const isNote = operation === 'NOTE';
   const intName = cell(row, 'INT_NAME').trim().toUpperCase();
@@ -121,7 +132,7 @@ export function parseSmodilogRow(row: Record<string, string | undefined>): Modif
   return {
     objType: cell(row, 'OBJ_TYPE').trim().toUpperCase(),
     objName,
-    subType: cell(row, 'SUB_TYPE').trim().toUpperCase(),
+    subType,
     subName: rawSub.replace(/\s+$/, ''),
     subOwner: split.owner,
     ...(split.component ? { subComponent: split.component } : {}),
@@ -213,14 +224,37 @@ export function versionTargetOf(entry: ModificationEntry): VersionTarget | undef
 }
 
 export interface RevisionRef {
+  id?: string;
   author: string;
   timestamp: string;
   uri: string;
 }
 
+/** The 5-digit version number, from the atom id or the content URI (`…/versions/<ts>/<nnnnn>/content`). */
+export function revisionNumberOf(r: RevisionRef): string | undefined {
+  if (r.id && /^[0-9]{5}$/.test(r.id.trim())) return r.id.trim();
+  return /\/([0-9]{5})(?:\/content)?\/?$/.exec(r.uri)?.[1];
+}
+
+/** `00000` (active) and `99999` (inactive draft) are work states, not stored versions. */
+export function isWorkState(r: RevisionRef): boolean {
+  const n = revisionNumberOf(r);
+  return n === '00000' || n === '99999';
+}
+
 const isSap = (r: RevisionRef) => r.author.trim().toUpperCase() === 'SAP';
-const byTime = (a: RevisionRef, b: RevisionRef) =>
-  a.timestamp.localeCompare(b.timestamp) || a.uri.localeCompare(b.uri) || a.author.localeCompare(b.author);
+const timeOf = (r: RevisionRef) => Date.parse(r.timestamp);
+const byTime = (a: RevisionRef, b: RevisionRef) => {
+  const ta = timeOf(a);
+  const tb = timeOf(b);
+  const byClock = Number.isNaN(ta) || Number.isNaN(tb) ? a.timestamp.localeCompare(b.timestamp) : ta - tb;
+  return byClock || a.uri.localeCompare(b.uri) || a.author.localeCompare(b.author);
+};
+
+/** Stored versions only (work states removed), oldest first. */
+export function storedVersions(revisions: readonly RevisionRef[]): RevisionRef[] {
+  return revisions.filter((r) => !isWorkState(r)).sort(byTime);
+}
 
 export type DeltaBase =
   | { reconstructable: true; baseUri: string; baseTimestamp: string }
@@ -231,7 +265,7 @@ export type DeltaBase =
  * (SAP's delivered version). Other users (also DDIC or SAP*) are not SAP's delivery.
  */
 export function deltaBase(revisions: readonly RevisionRef[]): DeltaBase {
-  const sap = revisions.filter(isSap).sort(byTime);
+  const sap = storedVersions(revisions).filter(isSap);
   const newest = sap[sap.length - 1];
   if (!newest) return { reconstructable: false, reason: 'no version with author "SAP" in the version list' };
   return { reconstructable: true, baseUri: newest.uri, baseTimestamp: newest.timestamp };
@@ -269,7 +303,7 @@ export interface ClassifyInput {
   /** The same object also has an entry of the other origin (modification and note). */
   overlapsOtherOrigin?: boolean;
   revisions?: readonly RevisionRef[];
-  /** Current source compared with the newest SAP-authored version. */
+  /** ACTIVE source (read directly, not from the version list) compared with the newest SAP-authored version. */
   comparison?: SourceComparison;
 }
 
@@ -291,15 +325,16 @@ const result = (classification: Classification, rule: ClassifyResult['rule'], re
  * Deterministic classification, rules in order (the first that applies wins):
  *  R1 conflict — a manual modification and a note on the same object, or (for a modification) a
  *     customer version followed by a newer SAP version: both sides changed. Checked before anything.
- *  R2 reset_candidate — ONLY with proof: the current source equals the newest SAP-authored version.
- *  R3 adopt_unverified — a note whose link to this object is not proven by SMODILOG.
+ *  R2 reset_candidate — ONLY with proof: the active source equals the newest SAP-authored version.
+ *  R3 adopt_unverified — a note correction whose SMODILOG rows carry no note number (INT_NAME), so
+ *     which note it belongs to is not proven.
  *  R4 adopt_note — a note with a proven link.
  *  R5 adjust — a modification whose delta can be reconstructed (an SAP-authored base exists).
  *  R6 review — everything else (no SAP base, missing evidence).
  * The agent reasons on top of this result; it never replaces it, and a person decides.
  */
 export function classifyEntry(input: ClassifyInput): ClassifyResult {
-  const revisions = [...(input.revisions ?? [])].sort(byTime);
+  const revisions = storedVersions(input.revisions ?? []);
   const base = deltaBase(revisions);
 
   if (input.overlapsOtherOrigin) {
@@ -313,23 +348,23 @@ export function classifyEntry(input: ClassifyInput): ClassifyResult {
   }
   if (base.reconstructable && input.comparison?.equal === true) {
     return result('reset_candidate', 'R2', [
-      `the current source equals the SAP version of ${base.baseTimestamp} (sha256 ${input.comparison.sapSha256})`,
+      `the active source equals the SAP version of ${base.baseTimestamp} (sha256 ${input.comparison.sapSha256})`,
     ]);
   }
   const noReset = !base.reconstructable
     ? base.reason
     : input.comparison
-      ? 'the current source differs from the newest SAP version'
+      ? 'the active source differs from the newest SAP version'
       : 'the sources were not compared';
   if (input.isNote) {
     if (!input.noteLinked) {
       return result('adopt_unverified', 'R3', [
-        `note ${input.noteNumber ?? '(no number)'}: no SMODILOG note row ties it to this object`,
+        'the SMODILOG note rows of this object carry no note number: the note is not identified',
         `no reset: ${noReset}`,
       ]);
     }
     return result('adopt_note', 'R4', [
-      `note ${input.noteNumber ?? ''} is recorded for this object`,
+      `note ${input.noteNumber ?? ''} is recorded in SMODILOG for this object`,
       `no reset: ${noReset}`,
     ]);
   }
