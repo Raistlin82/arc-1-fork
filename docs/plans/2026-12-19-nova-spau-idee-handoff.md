@@ -199,3 +199,32 @@ All tests are unit tests with simulated SAP responses. **No test was run on a re
 **Open point for the PO (via the coordinator):** the skill `sap-erp-clean-core-refactor` does not
 name `Custom_NovaSpauModifications`. That was the earlier round's choice (`check:skill-refs` covers
 only core tools). Whether to add it is still to decide.
+
+### Sixth round, second step — skill reference (PO decision, 2026-12-19 ~18:55 UTC)
+
+**Ready for adversarial verification.** Exact commit: the one that adds this section (head of
+`feat/nova-spau-idee-sesto`). Review `git diff de16d14...feat/nova-spau-idee-sesto`.
+
+- **PO decision, reported by the coordinator:** the skill `sap-erp-clean-core-refactor` names
+  `Custom_NovaSpauModifications` where it works on SPAU, and says it is used only when the
+  `nova-spau` extension is loaded. This closes the open point above.
+- Commit `4265bef` (docs only, no code):
+  - `SKILL.md`: a new SPAU point in the upgrade mode;
+  - `WORKFLOW.md`: in the release-upgrade sequence, before SUM and after SUM (while SPAU is still open);
+  - `PATTERNS.md` §16: the source of the `business_modification` driver.
+  Each mention says that a person still decides in SPAU/SE95/SNOTE, and what to do without the extension.
+- No new test: the change is skill text only. The guards are `check:skill-refs` and
+  `check:clean-core-skills` (a test on the wording would be a test on the text).
+
+FK7 run again on `4265bef`:
+
+| Check | Result |
+|---|---|
+| `npm ci`, `npm run build`, `npm run typecheck`, `npm run lint` | exit 0 |
+| `check:sizes`, `validate:policy` | exit 0 |
+| `check:skill-refs` (13 tools, 30 skills, 535 calls), `check:clean-core-skills` | exit 0 |
+| `npm test` (full) | 500 files, 13265 tests, all green, exit 0 |
+
+Unit tests with simulated SAP responses only; **no real SAP system**.
+
+Open points: none from this round. The FEAT-104 live checks remain as recorded above.
