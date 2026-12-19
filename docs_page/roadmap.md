@@ -978,7 +978,9 @@ the inner blanks of `SUB_NAME`, that ADT version lists name SAP's delivered vers
 `SAP` and mark the work states `00000`/`99999`, that no customer user is called `SAP` (the author check
 trusts the user name), and that method changes appear in the class `main` version list. Follow-up:
 revision timestamps fall back to text ordering when a date cannot be parsed; with mixed formats the
-order can be wrong (tested cases err toward conflict, not reset).
+order can be wrong. For modifications the tested cases err toward conflict, not reset; for a
+note-only object a customer version with an unreadable date can be ordered before the newest SAP
+version and then gives R2 (reset candidate) — to be checked live.
 
 **Resume with.** A disposable test system after a support package with a non-empty SPAU worklist,
 where Basis installs the samples in `$ZNOVA`, fills in the verified values, runs both tools, and

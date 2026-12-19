@@ -150,8 +150,8 @@ The report is in branch `verifica/nova-spau-idee-2026-12-19`, commit `1bf9352c`.
 | Item | Action | Proof |
 |---|---|---|
 | **I1** — a customer version without a readable number was ignored by R1 | Fixed. For R1 every entry counts unless it is a known work state, also one without a readable number. | 2 verification tests: red before, green after; plus a pure-rule test. |
-| **I2** — note-only object, customer version between two SAP versions, active = SAP | **PO decision (19/12, «Reset, come SPAU»):** it stays `reset_candidate`, as SPAU does with an obsolete note. The verification test was adapted to check the decided behaviour and is marked as a PO decision. Also written in `docs_page/nova-spau.md` (R2 row) and in the ADR-0013 amendment. | Verification test (adapted), plus a pure-rule test. |
-| **I3** — modification, customer version after the newest SAP version, active = SAP | Fixed: R6 «ask a person». The check covers both modifications and notes. The PO decision covers only a customer version *between* two SAP versions of a note-only object. | Verification test: red before, green after; plus pure-rule tests. |
+| **I2** — note-only object, customer version before the newest SAP version (between two SAP versions, or before the only one), active = SAP | **PO decision (19/12, «Reset, come SPAU»):** it stays `reset_candidate`, as SPAU does with an obsolete note. The verification test was adapted to check the decided behaviour and is marked as a PO decision. Also written in `docs_page/nova-spau.md` (R2 row) and in the ADR-0013 amendment. | Verification test (adapted), plus a pure-rule test. |
+| **I3** — modification, customer version after the newest SAP version, active = SAP | Fixed: R6 «ask a person». The check covers both modifications and notes. The PO decision covers only a customer version *before the newest* SAP version of a note-only object. | Verification test: red before, green after; plus pure-rule tests. |
 | **S1** — dates sorted as text when one cannot be parsed | Recorded as a follow-up in FEAT-104. | Test: an unparseable date never gives a reset. |
 | **S2** — a customer user named `SAP` | Recorded as a follow-up and as a live check in FEAT-104, and added to the live-checks table of the guide. | — |
 
@@ -167,3 +167,10 @@ Checks on the final commit of this round:
 - `build`, `typecheck`, `lint`, `check:sizes`, `validate:policy`, `check:skill-refs`, `check:clean-core-skills`: all exit 0.
 - `npm test`: 500 files, 13265 tests, all green (run on `c57499c`).
 - `tests/unit/extensions/`: 417 green.
+
+## Third round — documentation follow-ups after verification 2 (`612ee313`: ready for main)
+
+- **S3:** the ADR-0013 amendment, the guide's R2 row and this file now say that the PO decision I2 applies to a customer version *before the newest SAP version*: between two SAP versions, or before the only one. Two code comments in `modifications.ts` were reworded the same way. Nothing else changed in the code.
+- **S4:** FEAT-104 now separates the two cases for a date that cannot be read:
+  - for modifications, the tested cases err toward conflict;
+  - for a note-only object, a customer version with such a date can be ordered before the newest SAP version and then gives R2. This has to be checked live.

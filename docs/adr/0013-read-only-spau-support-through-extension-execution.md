@@ -122,10 +122,10 @@ Decision 36 of the product owner (option A, 2026-12-19) adds a third tool to the
   "adjust"; R6 everything else is "review". An object takes its most cautious part. The result is
   evidence for the agent and the person; it never replaces their reasoning or decision.
 - **PO decision 2026-12-19 («reset, as SPAU»).** A note-only object whose active source equals the
-  newest SAP version stays a reset candidate even when a customer version lies between two SAP
-  versions, as SPAU treats an obsolete note. The adversarial verification flagged it as a risk (I2);
+  newest SAP version stays a reset candidate even when a customer version lies before the newest SAP
+  version (between two SAP versions, or before the only one), as SPAU treats an obsolete note. The adversarial verification flagged it as a risk (I2);
   the product owner accepted it. It applies only to note-only objects and only to a customer version
-  between two SAP versions; a customer version after the newest SAP version stays R6.
+  before the newest SAP version; a customer version after the newest SAP version stays R6.
 - **Origin.** The two ideas come from the 2026-12-17 MCP evaluation; the fork wrote its own rules
   and code and reused no text or code of the sources (one is GPL-3.0).
 

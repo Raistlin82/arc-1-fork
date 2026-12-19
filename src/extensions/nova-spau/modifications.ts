@@ -335,7 +335,7 @@ const result = (classification: Classification, rule: ClassifyResult['rule'], re
  *     customer version followed by a newer SAP version: both sides changed. Checked before anything.
  *  R2 reset_candidate — ONLY with proof: the active source equals the newest SAP-authored version. A
  *     customer version newer than that SAP version, or a customer inactive draft, makes it R6 instead
- *     (I3, both origins). A note-only object stays R2 with a customer version BETWEEN two SAP versions
+ *     (I3, both origins). A note-only object stays R2 with a customer version BEFORE the newest SAP version
  *     (PO decision 2026-12-19, «reset, as SPAU»: an obsolete note).
  *  R3 adopt_unverified — a note correction whose SMODILOG rows carry no note number (INT_NAME), so
  *     which note it belongs to is not proven.
@@ -363,7 +363,7 @@ export function classifyEntry(input: ClassifyInput): ClassifyResult {
   // I3 (both origins): a customer version newer than the newest SAP version, or a customer inactive
   // draft, while the active source equals SAP is uncertain (the customer change may be lost or
   // pending): a person decides, never a reset. The PO decision «reset, as SPAU» covers only a customer
-  // version BETWEEN two SAP versions of a note-only object.
+  // version BEFORE the newest SAP version of a note-only object.
   if (base.reconstructable && input.comparison?.equal === true) {
     const baseIndex = history.findIndex((r) => r.uri === base.baseUri);
     const customerAfterBase = history.slice(baseIndex + 1).some((r) => !isSap(r));
