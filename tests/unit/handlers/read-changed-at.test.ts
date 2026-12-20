@@ -75,4 +75,49 @@ describe('SAPRead type=CHANGED_AT', () => {
       ),
     ).toEqual({ name: 'ZREP', type: 'PROG/P', changedAt: '2026-12-17T07:00:00Z', changedBy: '', version: '' });
   });
+
+  it('gives the latest changedAt of a class and its parts: a change of a local part alone moves the date', () => {
+    expect(
+      parseObjectChangeInfo(
+        '<?xml version="1.0" encoding="utf-8"?><class:abapClass xmlns:class="http://www.sap.com/adt/oo/classes" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZCL_X" adtcore:type="CLAS/OC" adtcore:changedAt="2026-12-19T10:15:00Z" adtcore:version="active">' +
+          '<class:include adtcore:name="CLAS/OC" adtcore:type="CLAS/I" adtcore:changedAt="2026-12-19T10:15:00Z" class:includeType="main"/>' +
+          '<class:include adtcore:name="CLAS/OC" adtcore:type="CLAS/I" adtcore:changedAt="2026-12-20T09:30:00Z" class:includeType="implementations"/>' +
+          '<class:include adtcore:name="CLAS/OC" adtcore:type="CLAS/I" class:includeType="macros"/>' +
+          '</class:abapClass>',
+      ).changedAt,
+    ).toBe('2026-12-20T09:30:00Z');
+  });
+
+  it('reads CHANGED_AT for a structure: the table URL answers 404, the structure URL once', async () => {
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValueOnce(mockResponse(404, 'not found'));
+    mockFetch.mockResolvedValueOnce(
+      mockResponse(
+        200,
+        `<?xml version="1.0" encoding="utf-8"?><blue:blueSource xmlns:blue="http://www.sap.com/wbobj/blue" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZSTRUCT" adtcore:type="TABL/DS" adtcore:changedAt="2026-12-18T08:00:00Z" adtcore:version="active"/>`,
+      ),
+    );
+    const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+      type: 'CHANGED_AT',
+      name: 'ZSTRUCT',
+      objectType: 'TABL',
+    });
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text).changedAt).toBe('2026-12-18T08:00:00Z');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(String(mockFetch.mock.calls[1]?.[0] ?? '')).toContain('/sap/bc/adt/ddic/structures/ZSTRUCT');
+  });
+
+  it('a name that is neither a table nor a structure: not found, after the two URLs', async () => {
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue(mockResponse(404, 'not found'));
+    const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+      type: 'CHANGED_AT',
+      name: 'ZNONE',
+      objectType: 'TABL',
+    });
+    expect(result.isError).toBe(true);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    mockFetch.mockReset();
+  });
 });

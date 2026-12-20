@@ -1314,8 +1314,8 @@ and keep trace activation separate from result reading.
 
 **Remaining gap.** `SAPRead type=CHANGED_AT` returns `adtcore:changedAt`/`changedBy` of an object's ADT
 document with one GET and no source; Nova WOLF uses it to skip re-checking an unchanged object. It is
-verified only with mocks. Unconfirmed: whether a class's `changedAt` moves when only a local include
-(definitions, implementations, macros) changes, whether a program's or function group's moves when
+verified only with mocks. For a class it gives the latest date of the class document and of its
+`class:include` parts. Unconfirmed: whether SAP sends a time (not only a date) on those dates, whether a program's or function group's moves when
 only an include changes, and which representation a plain GET of a DDIC table (TABL) returns on 750,
 758 and 816 (`blueSource` vs. the older table document). FUNC is not covered (its URL needs the group).
 

@@ -984,7 +984,6 @@ export interface ClassRootEntityRef {
   uri: string;
 }
 
-/** Class metadata from /sap/bc/adt/oo/classes/{name} (object endpoint, no /source/main) */
 /**
  * When an object was last changed, from the adtcore attributes of its ADT object document
  * (SAPRead type=CHANGED_AT). Empty strings when SAP does not send the attribute.

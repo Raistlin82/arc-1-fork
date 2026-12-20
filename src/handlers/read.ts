@@ -975,7 +975,18 @@ async function handleSAPReadBase(
         return errorResult(`CHANGED_AT supports ${[...CHANGED_AT_TYPES].join(', ')}; not ${objectType}.`);
       }
       try {
-        const info = await readObjectChangeInfo(client.http, client.safety, objectUrlForType(objectType, name));
+        let info: Awaited<ReturnType<typeof readObjectChangeInfo>>;
+        try {
+          info = await readObjectChangeInfo(client.http, client.safety, objectUrlForType(objectType, name));
+        } catch (err) {
+          // a structure is a TABL under /ddic/structures/: the table URL answers 404, the structure URL is tried once
+          if (objectType !== 'TABL' || !isNotFoundError(err)) throw err;
+          info = await readObjectChangeInfo(
+            client.http,
+            client.safety,
+            `/sap/bc/adt/ddic/structures/${encodeURIComponent(name)}`,
+          );
+        }
         return textResult(toolJson({ ...info, objectType, name }));
       } catch (err) {
         if (isNotFoundError(err)) return errorResult(`${objectType} "${name}" was not found on this SAP system.`);
