@@ -974,6 +974,12 @@ async function handleSAPReadBase(
       if (!CHANGED_AT_TYPES.has(objectType)) {
         return errorResult(`CHANGED_AT supports ${[...CHANGED_AT_TYPES].join(', ')}; not ${objectType}.`);
       }
+      // a type denied for SAPRead stays denied here too: the date and the author of its last change are not read
+      if (isActionDenied('SAPRead', objectType, client.safety.denyActions ?? [])) {
+        return errorResult(
+          `CHANGED_AT of a ${objectType} is denied: SAP_DENY_ACTIONS denies SAPRead.${objectType} on this server.`,
+        );
+      }
       try {
         let info: Awaited<ReturnType<typeof readObjectChangeInfo>>;
         try {

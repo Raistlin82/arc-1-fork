@@ -88,6 +88,60 @@ describe('SAPRead type=CHANGED_AT', () => {
     ).toBe('2026-12-20T09:30:00Z');
   });
 
+  it('V2-S1 (SEGUITO): a class with a part saved and not activated is not given as active', () => {
+    // the date of the inactive part is the latest date, while the version stays "active": Nova WOLF saves a print
+    // that may equal the one read after the activation, if SAP keeps the date of the save (B19, not proved live)
+    const info = parseObjectChangeInfo(
+      '<?xml version="1.0" encoding="utf-8"?><class:abapClass xmlns:class="http://www.sap.com/adt/oo/classes" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZCL_MARIO" adtcore:type="CLAS/OC" adtcore:changedAt="2026-12-19T10:15:00Z" adtcore:version="active">' +
+        '<class:include adtcore:name="CLAS/OC" adtcore:type="CLAS/I" adtcore:changedAt="2026-12-19T10:15:00Z" adtcore:version="active" class:includeType="main"/>' +
+        '<class:include adtcore:name="CLAS/OC" adtcore:type="CLAS/I" adtcore:changedAt="2026-12-20T09:30:00Z" adtcore:version="inactive" class:includeType="implementations"/>' +
+        '</class:abapClass>',
+    );
+    expect(info.changedAt).toBe('2026-12-20T09:30:00Z');
+    expect(info.version).toBe('inactive');
+  });
+
+  it('V2-S5 (SEGUITO): SAP_DENY_ACTIONS SAPRead.<type> stops CHANGED_AT for that type, not for the others', async () => {
+    mockFetch.mockReset();
+    const client = createClient();
+    const denied = client.withSafety({ ...client.safety, denyActions: ['SAPRead.INCL'] });
+    const result = await handleToolCall(denied, DEFAULT_CONFIG, 'SAPRead', {
+      type: 'CHANGED_AT',
+      name: 'ZREP_F01',
+      objectType: 'INCL',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('SAP_DENY_ACTIONS');
+    expect(mockFetch).not.toHaveBeenCalled();
+    mockFetch.mockResolvedValueOnce(
+      mockResponse(
+        200,
+        `<?xml version="1.0" encoding="utf-8"?><program:abapProgram xmlns:program="http://www.sap.com/adt/programs/programs" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZREP" adtcore:type="PROG/P" adtcore:changedAt="2026-12-17T07:00:00Z" adtcore:version="active"/>`,
+      ),
+    );
+    const other = await handleToolCall(denied, DEFAULT_CONFIG, 'SAPRead', {
+      type: 'CHANGED_AT',
+      name: 'ZREP',
+      objectType: 'PROG',
+    });
+    expect(other.isError).toBeUndefined();
+  });
+
+  for (const status of [401, 403, 500]) {
+    it(`V2-S6 (SEGUITO): an answer ${status} of SAP is an error, not a "not found"`, async () => {
+      mockFetch.mockReset();
+      mockFetch.mockResolvedValue(mockResponse(status, 'error'));
+      const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+        type: 'CHANGED_AT',
+        name: 'ZCL_ARC1_TEST',
+        objectType: 'CLAS',
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).not.toContain('was not found');
+      mockFetch.mockReset();
+    });
+  }
+
   it('reads CHANGED_AT for a structure: the table URL answers 404, the structure URL once', async () => {
     mockFetch.mockReset();
     mockFetch.mockResolvedValueOnce(mockResponse(404, 'not found'));

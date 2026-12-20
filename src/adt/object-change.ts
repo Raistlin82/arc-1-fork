@@ -40,7 +40,8 @@ function latest(a: string, b: string): string {
 /**
  * The adtcore change attributes of an ADT object document, whatever its root element. A class lists its parts
  * (class:include: main, definitions, implementations, macros, testclasses) with their own changedAt: the latest of the
- * root and of its parts is given, so that a change of a local part alone moves the date.
+ * root and of its parts is given, so that a change of a local part alone moves the date; a part that is inactive makes
+ * the version "inactive".
  */
 export function parseObjectChangeInfo(xml: string): ObjectChangeInfo {
   const parsed = parseXml(xml);
@@ -51,16 +52,20 @@ export function parseObjectChangeInfo(xml: string): ObjectChangeInfo {
   const str = (attr: string): string => (root[attr] == null ? '' : String(root[attr]));
   const includes = root.include == null ? [] : Array.isArray(root.include) ? root.include : [root.include];
   let changedAt = str('@_changedAt');
+  let version = str('@_version');
   for (const include of includes) {
-    const at = include && typeof include === 'object' ? (include as Record<string, unknown>)['@_changedAt'] : undefined;
-    if (at != null) changedAt = latest(changedAt, String(at));
+    if (!include || typeof include !== 'object') continue;
+    const part = include as Record<string, unknown>;
+    if (part['@_changedAt'] != null) changedAt = latest(changedAt, String(part['@_changedAt']));
+    // a part saved and not activated: the class is not given as active (its date may be the one of the save)
+    if (String(part['@_version'] ?? '') === 'inactive') version = 'inactive';
   }
   return {
     name: str('@_name'),
     type: str('@_type'),
     changedAt,
     changedBy: str('@_changedBy'),
-    version: str('@_version'),
+    version,
   };
 }
 
