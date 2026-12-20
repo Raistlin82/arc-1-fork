@@ -67,7 +67,6 @@ import type {
   FunctionModuleProperties,
   InactiveObject,
   MessageClassInfo,
-  ObjectChangeInfo,
   RevisionListResult,
   SourceSearchResult,
   StructuredClassResponse,
@@ -90,7 +89,6 @@ import {
   parseInactiveObjects,
   parseInstalledComponents,
   parseMessageClass,
-  parseObjectChangeInfo,
   parseRevisionFeed,
   parseSearchResults,
   parseServerDrivenMetadata,
@@ -942,19 +940,6 @@ export class AdtClient {
     const url = this.revisionsUrlFor(type, name, opts);
     const resp = await this.http.get(url, { Accept: 'application/atom+xml;type=feed' }, request);
     return parseRevisionFeed(resp.body);
-  }
-
-  /**
-   * When an object was last changed (adtcore:changedAt/changedBy of its ADT object document), read-only.
-   * `objectUrl` is the host-relative ADT object URL (objectUrlForType); no source is read.
-   */
-  async getObjectChangeInfo(objectUrl: string, request?: AdtRequestOptions): Promise<ObjectChangeInfo> {
-    checkOperation(this.safety, OperationType.Read, 'GetObjectChangeInfo');
-    if (!objectUrl.startsWith('/sap/bc/adt/') || objectUrl.includes('..') || /[?#]/.test(objectUrl)) {
-      throw new Error('CHANGED_AT needs a host-relative ADT object URL under /sap/bc/adt/.');
-    }
-    const resp = await this.http.get(objectUrl, undefined, request);
-    return parseObjectChangeInfo(resp.body);
   }
 
   /** Read source content for a specific revision URI from the revisions feed. */

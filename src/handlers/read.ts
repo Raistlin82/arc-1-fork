@@ -19,6 +19,7 @@ import { mapSapReleaseToAbaplintVersion } from '../adt/features.js';
 import { type FmParameter, type FmParameterKind, parseFmSignature } from '../adt/fm-signature.js';
 import { internalOperationDenial, internalOperationWarning } from '../adt/internal-data-operations.js';
 import { getLockObject } from '../adt/lock-object.js';
+import { CHANGED_AT_TYPES, readObjectChangeInfo } from '../adt/object-change.js';
 import { describePackageListing } from '../adt/package-contents.js';
 import { RevisionHistoryError } from '../adt/revision-feed.js';
 import { isOperationAllowed, OperationType } from '../adt/safety.js';
@@ -68,23 +69,6 @@ const BTP_HINTS: Record<string, string> = {
   SOBJ: 'BOR business objects (SOBJ) are not available on BTP ABAP Environment. Use RAP behavior definitions (BDEF) instead.',
   TRAN: 'Transaction codes (TRAN) are not available on BTP ABAP Environment. Use SAPSearch to find apps and services instead.',
 };
-
-/** The types SAPRead type=CHANGED_AT reads (an ADT object document with adtcore:changedAt). */
-const CHANGED_AT_TYPES = new Set([
-  'CLAS',
-  'INTF',
-  'PROG',
-  'INCL',
-  'FUGR',
-  'DDLS',
-  'DCLS',
-  'DDLX',
-  'BDEF',
-  'SRVD',
-  'TABL',
-  'DTEL',
-  'DOMA',
-]);
 export type SourceVersion = 'active' | 'inactive';
 type RequestedSourceVersion = SourceVersion | 'auto';
 
@@ -991,7 +975,7 @@ async function handleSAPReadBase(
         return errorResult(`CHANGED_AT supports ${[...CHANGED_AT_TYPES].join(', ')}; not ${objectType}.`);
       }
       try {
-        const info = await client.getObjectChangeInfo(objectUrlForType(objectType, name));
+        const info = await readObjectChangeInfo(client.http, client.safety, objectUrlForType(objectType, name));
         return textResult(toolJson({ ...info, objectType, name }));
       } catch (err) {
         if (isNotFoundError(err)) return errorResult(`${objectType} "${name}" was not found on this SAP system.`);
