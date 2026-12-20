@@ -1547,6 +1547,63 @@ describe('SAPRead handler', () => {
       expect(calledUrl).toContain('/programs/programs/ZARC1_TEST_REPORT/source/main/versions');
     });
 
+    it('reads CHANGED_AT for a class: one GET of the object document, no source', async () => {
+      mockFetch.mockReset();
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(
+          200,
+          `<?xml version="1.0" encoding="utf-8"?><class:abapClass xmlns:class="http://www.sap.com/adt/oo/classes" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZCL_ARC1_TEST" adtcore:type="CLAS/OC" adtcore:changedAt="2026-12-19T10:15:00Z" adtcore:changedBy="DEVELOPER" adtcore:version="active"/>`,
+        ),
+      );
+      const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+        type: 'CHANGED_AT',
+        name: 'ZCL_ARC1_TEST',
+        objectType: 'CLAS',
+      });
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(result.content[0]!.text)).toEqual({
+        name: 'ZCL_ARC1_TEST',
+        type: 'CLAS/OC',
+        changedAt: '2026-12-19T10:15:00Z',
+        changedBy: 'DEVELOPER',
+        version: 'active',
+        objectType: 'CLAS',
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const calledUrl = String(mockFetch.mock.calls[0]?.[0] ?? '');
+      expect(calledUrl).toContain('/sap/bc/adt/oo/classes/ZCL_ARC1_TEST');
+      expect(calledUrl).not.toContain('/source/');
+    });
+
+    it('reads CHANGED_AT for a DDIC table from its blueSource document', async () => {
+      mockFetch.mockReset();
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(
+          200,
+          `<?xml version="1.0" encoding="utf-8"?><blue:blueSource xmlns:blue="http://www.sap.com/wbobj/blue" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZTAB" adtcore:type="TABL/DT" adtcore:changedAt="2026-12-18T08:00:00Z" adtcore:changedBy="DEVELOPER" adtcore:version="active"/>`,
+        ),
+      );
+      const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+        type: 'CHANGED_AT',
+        name: 'ZTAB',
+        objectType: 'TABL',
+      });
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(result.content[0]!.text).changedAt).toBe('2026-12-18T08:00:00Z');
+      expect(String(mockFetch.mock.calls[0]?.[0] ?? '')).toContain('/sap/bc/adt/ddic/tables/ZTAB');
+    });
+
+    it('refuses CHANGED_AT for a type it does not cover (FUNC needs its group)', async () => {
+      mockFetch.mockReset();
+      const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+        type: 'CHANGED_AT',
+        name: 'Z_FM',
+        objectType: 'FUNC',
+      });
+      expect(result.isError).toBe(true);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     it('passes CLAS include through for VERSIONS', async () => {
       mockFetch.mockReset();
       mockFetch.mockResolvedValueOnce(

@@ -200,7 +200,7 @@
         },
         "objectType": {
           "type": "string",
-          "description": "DEVC direct: exact folder (CLAS/OC, TABL/DS). SYNTAX: required type (CLAS, PROG, DDLS). API_STATE: inferred. VERSIONS: endpoint type; inferred from CL_/IF_/CX_, else PROG."
+          "description": "DEVC direct: exact folder (CLAS/OC, TABL/DS). SYNTAX: required type (CLAS, PROG, DDLS). API_STATE: inferred. VERSIONS/CHANGED_AT: endpoint type; inferred from CL_/IF_/CX_, else PROG."
         },
         "source": {
           "type": "string",

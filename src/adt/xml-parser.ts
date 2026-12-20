@@ -34,6 +34,7 @@ import type {
   LineRange,
   MessageClassInfo,
   MethodStructure,
+  ObjectChangeInfo,
   ServerDrivenObjectMetadata,
   TransactionInfo,
 } from './types.js';
@@ -1533,5 +1534,25 @@ export function parseClassStructure(xml: string, className?: string): ClassStruc
     ...(classImpl ? { classImplementationBlock: classImpl } : {}),
     methods,
     attributes,
+  };
+}
+
+/**
+ * The adtcore change attributes of an ADT object document, whatever its root element
+ * (abapClass, abapProgram, group, blueSource, …): SAPRead type=CHANGED_AT.
+ */
+export function parseObjectChangeInfo(xml: string): ObjectChangeInfo {
+  const parsed = parseXml(xml);
+  const rootKey = Object.keys(parsed).find(
+    (key) => !key.startsWith('?') && parsed[key] && typeof parsed[key] === 'object',
+  );
+  const root = (rootKey ? parsed[rootKey] : {}) as Record<string, unknown>;
+  const str = (attr: string): string => (root[attr] == null ? '' : String(root[attr]));
+  return {
+    name: str('@_name'),
+    type: str('@_type'),
+    changedAt: str('@_changedAt'),
+    changedBy: str('@_changedBy'),
+    version: str('@_version'),
   };
 }

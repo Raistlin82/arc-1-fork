@@ -69,6 +69,22 @@ const BTP_HINTS: Record<string, string> = {
   TRAN: 'Transaction codes (TRAN) are not available on BTP ABAP Environment. Use SAPSearch to find apps and services instead.',
 };
 
+/** The types SAPRead type=CHANGED_AT reads (an ADT object document with adtcore:changedAt). */
+const CHANGED_AT_TYPES = new Set([
+  'CLAS',
+  'INTF',
+  'PROG',
+  'INCL',
+  'FUGR',
+  'DDLS',
+  'DCLS',
+  'DDLX',
+  'BDEF',
+  'SRVD',
+  'TABL',
+  'DTEL',
+  'DOMA',
+]);
 export type SourceVersion = 'active' | 'inactive';
 type RequestedSourceVersion = SourceVersion | 'auto';
 
@@ -964,6 +980,21 @@ async function handleSAPReadBase(
               `This usually means the object does not exist, or the ADT versions endpoint is not supported for ${objectType} on this backend release.`,
           );
         }
+        throw err;
+      }
+    }
+    case 'CHANGED_AT': {
+      // When the object was last changed, from its ADT object document: one read, no source (Nova WOLF: the print of
+      // the code of an object checked by the ATC). FUNC needs its group in the URL: not covered.
+      const objectType = normalizeObjectType(String(args.objectType ?? '')) || inferObjectType(name) || 'PROG';
+      if (!CHANGED_AT_TYPES.has(objectType)) {
+        return errorResult(`CHANGED_AT supports ${[...CHANGED_AT_TYPES].join(', ')}; not ${objectType}.`);
+      }
+      try {
+        const info = await client.getObjectChangeInfo(objectUrlForType(objectType, name));
+        return textResult(toolJson({ ...info, objectType, name }));
+      } catch (err) {
+        if (isNotFoundError(err)) return errorResult(`${objectType} "${name}" was not found on this SAP system.`);
         throw err;
       }
     }

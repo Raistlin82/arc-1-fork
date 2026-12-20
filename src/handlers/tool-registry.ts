@@ -111,6 +111,7 @@ const SAPREAD_TYPE_TABLE = [
   { type: 'ENHO', btp: true },
   { type: 'VERSIONS', btp: false },
   { type: 'VERSION_SOURCE', btp: false },
+  { type: 'CHANGED_AT', btp: false },
   // Server-driven objects (ABAP Platform 2025 / SAP_BASIS 8.16+) — generic AFF read path,
   // discovery-gated (src/adt/server-driven.ts). Rows DERIVE from SDO_TYPES, so registering a type
   // there is the only step: btp is true by construction (SDO types are 8.16+; runtime availability

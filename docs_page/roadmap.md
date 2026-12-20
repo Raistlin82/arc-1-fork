@@ -125,6 +125,7 @@ sequence.
 | [FEAT-74](#feat-74) | Qualify dump-filter matching | P2 | S | Needs research | Diagnostics |
 | [FEAT-94](#feat-94) | Verify the dump feed window on more releases | P3 | S | Needs environment | Diagnostics |
 | [FEAT-98](#feat-98) | Live-qualify persisted ATC results and developer-scenario ATC | P1 | S | Needs research | Diagnostics |
+| [FEAT-111](#feat-111) | Live-qualify `SAPRead type=CHANGED_AT` as a change fingerprint | P2 | S | Needs research | Diagnostics |
 | [FEAT-99](#feat-99) | Start a central ATC run series through ADT | P3 | M | Blocked | Diagnostics |
 | [FEAT-50](#feat-50) | ADT type-probe fixture coverage | P3 | XS each | Contributor-driven | Diagnostics |
 | [FEAT-32](#feat-32) | Stable data-preview pagination | P3 | M | Needs research | Data access |
@@ -1304,6 +1305,23 @@ volume limits are not implemented.
 
 **Resume with.** Capture a bounded real trace result, define redaction and response-size behavior,
 and keep trace activation separate from result reading.
+
+<a id="feat-111"></a>
+### FEAT-111 — Live-qualify `SAPRead type=CHANGED_AT` as a change fingerprint
+
+- **Priority / effort / status:** P2 / S / Needs research
+- **Category:** Diagnostics
+
+**Remaining gap.** `SAPRead type=CHANGED_AT` returns `adtcore:changedAt`/`changedBy` of an object's ADT
+document with one GET and no source; Nova WOLF uses it to skip re-checking an unchanged object. It is
+verified only with mocks. Unconfirmed: whether a class's `changedAt` moves when only a local include
+(definitions, implementations, macros) changes, whether a program's or function group's moves when
+only an include changes, and which representation a plain GET of a DDIC table (TABL) returns on 750,
+758 and 816 (`blueSource` vs. the older table document). FUNC is not covered (its URL needs the group).
+
+**Resume with.** On a live system: change only a local include of a class and only an include of a
+program, activate, and compare `changedAt` before and after; read a TABL, DTEL and DOMA. Narrow the
+supported types or add the include documents if a change does not move the object's date.
 
 <a id="feat-98"></a>
 ### FEAT-98 — Live-qualify persisted ATC results and developer-scenario ATC
