@@ -93,7 +93,7 @@ describe('SAP Continuous Integration and Delivery job', () => {
 
     beforeEach(() => {
       copy = mkdtempSync(join(tmpdir(), 'arc1-sap-cid-'));
-      for (const path of ['src', 'tests', 'bin', 'scripts', 'biome.json']) {
+      for (const path of ['src', 'tests', 'bin', 'scripts', 'biome.json', 'AGENTS.md']) {
         cpSync(join(ROOT, path), join(copy, path), { recursive: true });
       }
     });
