@@ -157,8 +157,13 @@ export function encodeObjectNameSegment(name: string): string {
 /** Refuse path segments that URL parsing would resolve before the HTTP request is sent. */
 export function assertNoUrlDotSegments(path: string): string {
   const pathname = path.split(/[?#]/, 1)[0] ?? '';
-  if (pathname.includes('\\') || pathname.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))) {
-    throw new Error('Request path must not contain dot segments or backslashes.');
+  // URL parsing also deletes tab/CR/LF, so `.<tab>.` would become `..` after this check.
+  if (
+    hasControlCharacter(pathname) ||
+    pathname.includes('\\') ||
+    pathname.split('/').some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment))
+  ) {
+    throw new Error('Request path must not contain dot segments, backslashes or control characters.');
   }
   return path;
 }

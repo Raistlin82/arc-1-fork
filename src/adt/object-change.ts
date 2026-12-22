@@ -4,6 +4,7 @@
  */
 import type { AdtHttpClient } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
+import { canonicalAdtObjectUri } from './path-safety.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import type { ObjectChangeInfo } from './types.js';
 import { parseXml } from './xml-parser.js';
@@ -77,9 +78,10 @@ export async function readObjectChangeInfo(
   request?: AdtRequestOptions,
 ): Promise<ObjectChangeInfo> {
   checkOperation(safety, OperationType.Read, 'GetObjectChangeInfo');
-  if (!objectUrl.startsWith('/sap/bc/adt/') || objectUrl.includes('..') || /[?#]/.test(objectUrl)) {
+  const canonicalUrl = canonicalAdtObjectUri(objectUrl);
+  if (!canonicalUrl || canonicalUrl.includes('?')) {
     throw new Error('CHANGED_AT needs a host-relative ADT object URL under /sap/bc/adt/.');
   }
-  const resp = await http.get(objectUrl, undefined, request);
+  const resp = await http.get(canonicalUrl, undefined, request);
   return parseObjectChangeInfo(resp.body);
 }
