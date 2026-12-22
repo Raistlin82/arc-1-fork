@@ -1,29 +1,90 @@
 name: Mirror verso Account Aziendale
 
+# Keeps the company copy (grendina-key2/nova-arc-1) aligned with main of this repository and with the tags contained in
+# main. Only forward: no mirror option, no force, no deletions. If main of the copy has commits of its own, the push is
+# rejected and the job fails: look at it, do not rewrite it. A moved tag is rejected the same way.
+# Credential: an SSH deploy key with write access to the copy only, a separate key for this repository (secret
+# MIRROR_DEPLOY_KEY). If a ruleset protects main of the copy, "Deploy keys" must be in its bypass list.
+#
+# The file path (main.yml) and the workflow name are kept on purpose: GitHub has this workflow disabled, and it stays
+# disabled until the owner enables it by hand. A new path would start active on merge.
+# Before enabling it, delete the secret MIRROR_TOKEN and revoke that token: a push to a branch that still holds the old
+# main.yml runs the old file (push with the mirror option), not this one.
+
 on:
   push:
     branches:
-      - "**"
+      - main
     tags:
       - "**"
-  delete:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
 
 jobs:
   mirror:
+    # only in the original: in a copy of this repository (the company copy included) the job does not run
+    if: github.repository == 'Raistlin82/arc-1-fork'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-      - name: Scarica codice
-        uses: actions/checkout@v4
+      # with fetch-depth 0 the checkout brings main as a local branch, the whole history and the tags; no credential stays
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Mirror verso grendina-key2
+      - name: Push main and its tags to grendina-key2/nova-arc-1
         env:
-          TOKEN: ${{ secrets.MIRROR_TOKEN }}
+          MIRROR_DEPLOY_KEY: ${{ secrets.MIRROR_DEPLOY_KEY }}
         run: |
-          AUTH=$(printf "grendina-key2:%s" "${TOKEN}" | base64 -w0)
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${AUTH}" \
-            push --mirror \
-            "https://github.com/grendina-key2/nova-arc-1.git"
+          set -euo pipefail
+          if [ -z "${MIRROR_DEPLOY_KEY:-}" ]; then
+            echo '::error::The secret MIRROR_DEPLOY_KEY is missing (or empty): nothing was pushed.'
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/mirror_key"
+          hosts="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$MIRROR_DEPLOY_KEY" > "$key"
+          # the host key of github.com published by GitHub (docs.github.com, "GitHub's SSH key fingerprints")
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+          copy=git@github.com:grendina-key2/nova-arc-1.git
+
+          # main first, then check that exactly this commit arrived in the copy
+          git push "$copy" "refs/heads/main:refs/heads/main"
+          sha="$(git rev-parse refs/heads/main)"
+          there="$(git ls-remote "$copy" refs/heads/main)"
+          there="${there%%$'\t'*}"
+          if [ "$there" != "$sha" ]; then
+            echo "::error::main of the copy is '$there', here it is '$sha': the copy is not aligned."
+            exit 1
+          fi
+          echo "main of the copy: \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+          # then only the tags contained in main; the copy rejects a moved tag and keeps its own
+          list="$(git tag --merged refs/heads/main --format='%(refname)')"
+          tags=()
+          while IFS= read -r ref; do
+            if [ -n "$ref" ]; then tags+=("$ref:$ref"); fi
+          done <<< "$list"
+          if [ "${#tags[@]}" -gt 0 ] && ! git push "$copy" "${tags[@]}"; then
+            echo "::error::main reached the copy ($sha), but at least one tag did not: see the 'rejected' lines above. A moved tag is not rewritten."
+            echo "tags contained in main: ${#tags[@]}, **at least one did not arrive**" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "tags contained in main, present in the copy: ${#tags[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      # the key is removed even when a push fails
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/mirror_key" "$RUNNER_TEMP/known_hosts"
