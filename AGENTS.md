@@ -213,10 +213,10 @@ src/authz/                 # policy.ts — ACTION_POLICY scopes
 src/context/               # deps, CDS deps, compressor, method/unit surgery, grep
 src/cache/                 # memory/sqlite cache, ETag layer, inactive-list cache
 src/aff/ src/probe/ src/lint/   # AFF schema validation / ADT type probe / abaplint
-├── extensions/                 # fork in-tree extensions (nova-sap-notes, nova-spau, nova-retrofit, nova-object-writer) — inert unless in ARC1_PLUGINS; core never imports them
-skills/                         # 30 agent skills (SKILL.md) shipped in the npm package + Claude Code plugin; sap-erp-clean-core-refactor = orchestration chain (chain.json + runtime/)
-scripts/ci/                     # check-file-sizes (ratchet), check-skill-tool-refs, check-clean-core-skills, coverage/reliability reporting
-tests/                          # helpers/ unit/ integration/ e2e/ evals/ fixtures/ (tool-definitions = LLM-surface snapshots)
+src/extensions/            # fork: nova-* extensions, inert unless in ARC1_PLUGINS; core never imports them
+skills/                    # 30 agent skills shipped in the npm package + Claude Code plugin; clean-core chain (chain.json + runtime/)
+scripts/ci/                # size ratchet, skill-ref and clean-core guards, coverage/reliability reporting
+tests/                     # helpers/ unit/ integration/ e2e/ evals/ fixtures/ (tool-definitions = LLM-surface snapshots)
 ```
 
 File-level map: `docs/dev-guide.md` (Codebase structure — file level).
@@ -274,13 +274,6 @@ More traps: [Deployment traps](docs/dev-guide.md#deployment-traps).
 
 ## Engineering Playbook
 
-Single-context — root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
-### Domain docs
-Five canonical roles, each label string equal to its name (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-### Triage labels
-Issues tracked as GitHub issues on the fork `Raistlin82/arc-1-fork` (via the `gh` CLI; pass `--repo Raistlin82/arc-1-fork` or `gh repo set-default` it — two remotes). See `docs/agents/issue-tracker.md`.
-### Issue tracker
-## Agent skills
 - **Freeze the observable surface first.** The LLM-visible tool definitions are snapshotted in
   `tests/fixtures/tool-definitions/`; changing them takes `vitest -u` plus a reviewed fixture diff.
 - **Security values ride REQUIRED parameters** (e.g. `cacheSecurity`), so a forgotten call site is a
@@ -288,3 +281,17 @@ Issues tracked as GitHub issues on the fork `Raistlin82/arc-1-fork` (via the `gh
 - **Derive parallel lists from one table** (`tool-registry.ts`), and lower a size budget in the commit
   that shrinks the file. Before a sizeable refactor or codemod read all seven:
   [Engineering playbook](docs/dev-guide.md#engineering-playbook-full).
+
+## Agent skills
+
+### Issue tracker
+
+Issues tracked as GitHub issues on the fork `Raistlin82/arc-1-fork` (via the `gh` CLI; pass `--repo Raistlin82/arc-1-fork` or `gh repo set-default` it — two remotes). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical roles, each label string equal to its name (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context — root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
