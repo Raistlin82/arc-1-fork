@@ -46,11 +46,14 @@ is a write on the source system.
      validated against the CTS shape before any SQL is built; values are quoted by the shared builder.
 3. **Never write to the system being read.** No search configuration, no lock, no POST other than the
    data-preview query the TABLE_QUERY route already uses.
-4. **Customizing request creation** extends `SAPTransport(action="create")` with `requestType="W"`:
-   same `tm:root/newrequest` resource as explicit-target Workbench creation, explicit `target`
-   required, description ≤60 characters (refused, never truncated), same gates
-   (`SAP_ALLOW_WRITES` + `SAP_ALLOW_TRANSPORT_WRITES` + `transports` scope), discovery-gated refusal
-   on SAP_BASIS 7.50/7.51, and a read-back that fails loudly if SAP did not create type `W`.
+4. **Customizing request creation** uses `SAPTransport(action="create")` with `requestType="W"`. Since the
+   merge of upstream v1.13.0 (2026-12-22) this is upstream's implementation
+   ([#1268](https://github.com/arc-mcp/arc-1/pull/1268), verified by upstream on 7.50, 7.58 and 8.16), not
+   the fork's own: same `tm:root/newrequest` resource, gates, discovery-gated refusal on 7.50/7.51 and
+   refusal of `package`/`transportLayer`. Three differences from the fork's first version: `target` may be
+   omitted (SAP then creates a local request), a description over 60 characters is left to SAP instead of
+   refused, and a read-back that fails is an error naming the created request instead of a success with a
+   warning. Callers that need a target must pass it (Nova does).
 5. **Multi-target** routes do not admit `released_list` or the new parameters (deny-by-default
    allowlist unchanged).
 
@@ -64,4 +67,4 @@ is a write on the source system.
   page details are bounded; callers narrow the window or lower `maxResults`.
 - Live qualification on the customer's ECC release (ADT availability of the organizer resource,
   `tm:lastchanged_timestamp` in the list tree, freestyle availability for TABLE_QUERY, E071K shapes)
-  and of `tm:type="W"` creation on S/4HANA is open — FEAT-105.
+  and of `tm:type="W"` creation with a `SYS.CLIENT` target is open — FEAT-105.

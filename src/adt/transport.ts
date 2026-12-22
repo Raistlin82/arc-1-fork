@@ -9,6 +9,7 @@ import { postCreate } from './create-request.js';
 import { AdtApiError, AdtNetworkError, AdtSafetyError } from './errors.js';
 import type { AdtHttpClient, AdtRequestOptions } from './http.js';
 import { checkOperation, checkTransport, OperationType, type SafetyConfig } from './safety.js';
+import { getSystemInformationUser } from './system-information.js';
 import { parseTransportLocks } from './transport-locks.js';
 import type {
   InactiveObject,
@@ -50,9 +51,6 @@ export const CTS_CONTENT_TYPE_ORGANIZER = 'application/vnd.sap.adt.transportorga
 
 /** XML namespace for CTS ADT transport manager payloads */
 export const CTS_NAMESPACE_TM = 'http://www.sap.com/cts/adt/tm';
-
-/** CTS request categories ARC-1 can create: Workbench (K) or Customizing (W). */
-export type TransportRequestCategory = 'K' | 'W';
 
 export const DEFAULT_RELEASE_TIMEOUT_MS = 300_000;
 const DEFAULT_RELEASE_INITIAL_DELAY_MS = 250;
@@ -180,7 +178,7 @@ export async function getTransport(
   const url = `/sap/bc/adt/cts/transportrequests/${encodeURIComponent(transportId)}`;
   const resp = await http.get(url, { Accept: CTS_CONTENT_TYPE_ORGANIZER }, options);
 
-  const transports = parseTransportList(resp.body, url);
+  const transports = parseTransportList(resp.body, url, 'detail');
   // NW 7.50 returns HTTP 200 with the caller's full transport list when the
   // requested ID doesn't exist, instead of 404. Verify the parsed id matches.
   const match = transports.find((t) => t.id === transportId);
@@ -266,9 +264,8 @@ export async function createTransport(
 }
 
 /**
- * Create a transport request with an explicit transport target (Transportziel /
- * `TR_TARGET` / SAP GUI field `KO013-TARSYSTEM`) — a target system (`C11`),
- * system.client (`C11.021`), or target group (`/TRG/`).
+ * Create a Workbench or Customizing request. TR_TARGET accepts a system (`C11`),
+ * system.client (`C11.021`), target group (`/TRG/`), or an empty string for Customizing.
  *
  * Unlike `createTransport` (the `CreateCorrectionRequest` endpoint, which can only let
  * SAP infer a target from the package route and silently ignores any target field),
@@ -282,10 +279,7 @@ export async function createTransport(
  * endpoint was rejected on NW 7.50 (npl) — older releases may not support it.
  *
  * @param target  the transport target (`TR_TARGET`); e.g. `C11`, `C11.021`, `/TRG/`, `LOCAL`
- * @param owner   task owner; defaults to the connected user when omitted
- * @param requestType `K` (Workbench, default) or `W` (Customizing). `W` through `tm:type` is the
- *        same resource Eclipse's organizer uses; it is NOT live-verified yet (see
- *        docs/research/2026-12-17-released-transport-read.md).
+ * @param requestType Workbench (K) or Customizing (W). W accepts an empty target.
  */
 export async function createTransportWithTarget(
   http: AdtHttpClient,
@@ -293,17 +287,15 @@ export async function createTransportWithTarget(
   description: string,
   target: string,
   owner?: string,
-  requestType: TransportRequestCategory = 'K',
+  requestType: 'K' | 'W' = 'K',
 ): Promise<string> {
   checkTransport(safety, '', 'CreateTransport', true);
-  if (requestType !== 'K' && requestType !== 'W') {
-    throw new Error(`Unsupported transport request type "${String(requestType)}" (expected K or W).`);
-  }
 
-  const ownerAttr = owner ? ` tm:owner="${escapeXmlAttr(owner)}"` : '';
+  const taskOwner = owner || (await getSystemInformationUser(http, safety));
+  const ownerAttr = taskOwner ? ` tm:owner="${escapeXmlAttr(taskOwner)}"` : '';
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <tm:root xmlns:tm="${CTS_NAMESPACE_TM}" tm:useraction="newrequest">
-  <tm:request tm:desc="${escapeXmlAttr(description)}" tm:type="${requestType}" tm:target="${escapeXmlAttr(target)}" tm:cts_project="">
+  <tm:request tm:desc="${escapeXmlAttr(description)}" tm:type="${escapeXmlAttr(requestType)}" tm:target="${escapeXmlAttr(target)}" tm:cts_project="">
     <tm:task${ownerAttr}/>
   </tm:request>
 </tm:root>`;
@@ -1418,7 +1410,25 @@ function lastChangedTimestamp(value: unknown): string | undefined {
   return /^\d{14}$/.test(digits) && digits !== '00000000000000' ? digits : undefined;
 }
 
-export function parseTransportList(xml: string, path: string): TransportRequest[] {
+function directChildren(value: unknown): Record<string, unknown>[] {
+  return (Array.isArray(value) ? value : [value]).filter(
+    (node): node is Record<string, unknown> => !!node && typeof node === 'object',
+  );
+}
+
+function transportObject(o: Record<string, unknown>): TransportObject {
+  return {
+    pgmid: String(o['@_pgmid'] ?? ''),
+    type: String(o['@_type'] ?? ''),
+    name: String(o['@_name'] ?? ''),
+    wbtype: String(o['@_wbtype'] ?? ''),
+    description: String(o['@_obj_desc'] ?? o['@_obj_info'] ?? ''),
+    locked: String(o['@_lock_status'] ?? '') === 'X',
+    position: String(o['@_position'] ?? '000000'),
+  };
+}
+
+export function parseTransportList(xml: string, path: string, view: 'list' | 'detail' = 'list'): TransportRequest[] {
   const parsed = parseXml(xml);
   if (!Object.hasOwn(parsed, 'root')) {
     const explanation =
@@ -1431,50 +1441,26 @@ export function parseTransportList(xml: string, path: string): TransportRequest[
   const requests = findDeepNodes(parsed, 'request');
 
   return requests.map((req) => {
-    const tasks: TransportTask[] = findDeepNodes(req, 'task').map((t) => {
-      // Objects are collected per <task>. Entries directly under <request> (e.g. a transport of
-      // copies, type T, which has no tasks) are read separately into `requestObjects`; note that
-      // `removeLockedObjects` in deleteTransport still iterates tasks only.
-      // `tm:lock_status` is "X" when locked; absent on NW 7.5x.
-      const objects: TransportObject[] = findDeepNodes(t, 'abap_object').map((o) => ({
-        pgmid: String(o['@_pgmid'] ?? ''),
-        type: String(o['@_type'] ?? ''),
-        name: String(o['@_name'] ?? ''),
-        wbtype: String(o['@_wbtype'] ?? ''),
-        description: String(o['@_obj_desc'] ?? o['@_obj_info'] ?? ''),
-        locked: String(o['@_lock_status'] ?? '') === 'X',
-        position: String(o['@_position'] ?? '000000'),
-      }));
+    const tasks: TransportTask[] = findDeepNodes(req, 'task').map((t) => ({
+      id: String(t['@_number'] ?? ''),
+      description: String(t['@_desc'] ?? ''),
+      owner: String(t['@_owner'] ?? ''),
+      status: String(t['@_status'] ?? ''),
+      objects: findDeepNodes(t, 'abap_object').map(transportObject),
+    }));
 
-      return {
-        id: String(t['@_number'] ?? ''),
-        description: String(t['@_desc'] ?? ''),
-        owner: String(t['@_owner'] ?? ''),
-        status: String(t['@_status'] ?? ''),
-        objects,
-      };
-    });
-
-    // Request-level <tm:abap_object> children, read STRUCTURALLY.
-    //
-    // findDeepNodes must not be used here: it only stops early when the key is a DIRECT
-    // property, and on the common shape (objects only under tasks) it recurses into <tm:task>
-    // and returns the first task's objects — which would duplicate them onto the request and
-    // stamp them with the request id instead of their task's.
-    const directObjects = req.abap_object;
-    const requestObjects: TransportObject[] = (
-      Array.isArray(directObjects) ? directObjects : directObjects ? [directObjects] : []
-    )
-      .filter((o): o is Record<string, unknown> => !!o && typeof o === 'object')
-      .map((o) => ({
-        pgmid: String(o['@_pgmid'] ?? ''),
-        type: String(o['@_type'] ?? ''),
-        name: String(o['@_name'] ?? ''),
-        wbtype: String(o['@_wbtype'] ?? ''),
-        description: String(o['@_obj_desc'] ?? o['@_obj_info'] ?? ''),
-        locked: String(o['@_lock_status'] ?? '') === 'X',
-        position: String(o['@_position'] ?? '000000'),
-      }));
+    // A recursive search would promote a task's objects or attributes onto its parent request.
+    const requestObjects = directChildren(req.abap_object).map(transportObject);
+    const attributes =
+      view === 'detail'
+        ? directChildren(req.attributes)
+            .filter((a) => a['@_attribute'])
+            .map((a) => ({
+              attribute: String(a['@_attribute']),
+              value: String(a['@_value'] ?? ''),
+              ...(a['@_position'] != null ? { position: String(a['@_position']) } : {}),
+            }))
+        : [];
 
     return {
       id: String(req['@_number'] ?? ''),
@@ -1490,6 +1476,7 @@ export function parseTransportList(xml: string, path: string): TransportRequest[
         ? { lastChanged: lastChangedTimestamp(req['@_lastchanged_timestamp']) }
         : {}),
       tasks,
+      ...(attributes.length ? { attributes } : {}),
       ...(requestObjects.length ? { requestObjects } : {}),
     };
   });

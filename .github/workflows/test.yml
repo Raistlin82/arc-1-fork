@@ -54,6 +54,12 @@ jobs:
       - name: Validate MTA descriptors and effective target-authorization extension chain
         run: npm run btp:validate
 
+      - name: Test release archive inspection
+        run: python3 tests/unit/workflows/check_mtar_test.py
+
+      - name: Build and verify the base MTA archive
+        run: bash scripts/ci/build-mtar.sh "$(node -p 'require("./package.json").version')"
+
   # Gates only the SAP-hitting jobs below based on PR title (conventional
   # commit prefix). Cheap checks in the `test` job always run. SAP jobs skip on
   # `docs:` and `chore:` PRs to save SAP work processes; auto-run for everything
@@ -192,26 +198,8 @@ jobs:
        needs.test.result == 'success')
     outputs:
       current: ${{ steps.current.outputs.current }}
-      configured: ${{ steps.configured.outputs.configured }}
+      credentials-eligible: ${{ steps.credentials.outputs.eligible }}
     steps:
-      # A repository without the SAP test system (a fork) has none of the TEST_SAP_* secrets: the SAP jobs are
-      # skipped with a notice instead of failing their preflight. Only presence is checked, never a value.
-      - name: Check the SAP test system secrets
-        id: configured
-        shell: bash
-        env:
-          HAS_URL: ${{ secrets.TEST_SAP_URL != '' }}
-          HAS_USER: ${{ secrets.TEST_SAP_USER != '' }}
-          HAS_PASSWORD: ${{ secrets.TEST_SAP_PASSWORD != '' }}
-          HAS_CLIENT: ${{ secrets.TEST_SAP_CLIENT != '' }}
-        run: |
-          if [ "${HAS_URL}" = "true" ] && [ "${HAS_USER}" = "true" ] && [ "${HAS_PASSWORD}" = "true" ] && [ "${HAS_CLIENT}" = "true" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=SAP jobs skipped::The ${SAP_CI_TARGET_LABEL} secrets (TEST_SAP_URL, TEST_SAP_USER, TEST_SAP_PASSWORD, TEST_SAP_CLIENT) are not configured in this repository: integration and e2e are skipped."
-          fi
-
       - &check-sap-pr-head
         name: Check PR head freshness
         id: current
@@ -231,6 +219,24 @@ jobs:
             if (!current) core.notice('SAP tests skipped: PR is closed or its head changed. This is not a passed SAP suite.');
             core.setOutput('current', String(current));
 
+      - name: Check SAP test secret presence
+        id: credentials
+        if: steps.current.outputs.current == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SAP_SECRETS_PRESENT: >-
+            ${{ secrets.TEST_SAP_URL != '' && secrets.TEST_SAP_USER != '' &&
+            secrets.TEST_SAP_PASSWORD != '' && secrets.TEST_SAP_CLIENT != '' }}
+        with:
+          script: |
+            // Upstream always reaches the existing preflights, which fail on missing secrets.
+            const upstream = context.repo.owner === 'arc-mcp' && context.repo.repo === 'arc-1';
+            const eligible = upstream || process.env.SAP_SECRETS_PRESENT === 'true';
+            core.setOutput('eligible', String(eligible));
+            if (!eligible) {
+              core.notice('Configure TEST_SAP_URL, TEST_SAP_USER, TEST_SAP_PASSWORD, and TEST_SAP_CLIENT to run integration and e2e in this repository.', { title: 'SAP jobs skipped' });
+            }
+
   # Run on internal PRs and manual dispatch; skip external fork PRs (no secrets)
   integration:
     runs-on: ubuntu-latest
@@ -239,13 +245,13 @@ jobs:
       cancel-in-progress: false
       queue: max
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       needs.gate.result == 'success' &&
-       needs.test.result == 'success' &&
-       needs.sap-run-guard.outputs.current == 'true' &&
-       needs.sap-run-guard.outputs.configured == 'true')
+      needs.sap-run-guard.outputs.credentials-eligible == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        needs.gate.result == 'success' &&
+        needs.test.result == 'success' &&
+        needs.sap-run-guard.outputs.current == 'true'))
     needs: [test, gate, sap-run-guard]
 
     steps:
@@ -368,7 +374,7 @@ jobs:
       needs.gate.result == 'success' &&
       needs.test.result == 'success' &&
       needs.sap-run-guard.outputs.current == 'true' &&
-      needs.sap-run-guard.outputs.configured == 'true' &&
+      needs.sap-run-guard.outputs.credentials-eligible == 'true' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository))

@@ -195,6 +195,39 @@ describe('Transport Management', () => {
       expect(transport?.id).toBe('A4HK900100');
     });
 
+    it('reads repeated request attributes from a 758 detail response without expanding lists', async () => {
+      const http = mockHttp(loadFixture('transport-released-a4h-758.xml'));
+      const transport = await getTransport(http, enabledSafety, 'A4HK906291');
+      expect(transport?.attributes).toHaveLength(14);
+      expect(transport?.attributes?.[0]).toEqual({
+        attribute: 'SAPCOMPONENT',
+        value: 'DMIS,2020,0008',
+        position: '000001',
+      });
+      expect(transport?.attributes?.[13]?.position).toBe('000014');
+      const [listed] = await listTransports(http, enabledSafety);
+      expect(listed).not.toHaveProperty('attributes');
+    });
+
+    it('decodes an attribute once without inventing a missing position', async () => {
+      const xml = `<tm:root xmlns:tm="http://www.sap.com/cts/adt/tm">
+        <tm:request tm:number="A4HK900100"><tm:attributes tm:attribute="Z_REF" tm:value="A&amp;B&amp;lt;"/></tm:request>
+      </tm:root>`;
+      const transport = await getTransport(mockHttp(xml), enabledSafety, 'A4HK900100');
+      expect(transport?.attributes).toStrictEqual([{ attribute: 'Z_REF', value: 'A&B&lt;' }]);
+    });
+
+    it('keeps empty attribute values and ignores attributes nested under tasks', async () => {
+      const xml = `<tm:root xmlns:tm="http://www.sap.com/cts/adt/tm">
+        <tm:request tm:number="A4HK900100"><tm:attributes tm:attribute="Z_EMPTY" tm:value="" tm:position="000002"/></tm:request>
+        <tm:request tm:number="A4HK900101"><tm:task><tm:attributes tm:attribute="Z_TASK" tm:value="x"/></tm:task></tm:request>
+      </tm:root>`;
+      expect((await getTransport(mockHttp(xml), enabledSafety, 'A4HK900100'))?.attributes).toEqual([
+        { attribute: 'Z_EMPTY', value: '', position: '000002' },
+      ]);
+      expect(await getTransport(mockHttp(xml), enabledSafety, 'A4HK900101')).not.toHaveProperty('attributes');
+    });
+
     it('does not copy task objects onto the request', async () => {
       // parseTransportList must read the request's DIRECT abap_object children. A recursive
       // search descends into <tm:task> whenever the request has none of its own, which would
@@ -385,6 +418,14 @@ describe('Transport Management', () => {
       const body = (http.post as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as string;
       expect(body).toContain('<tm:task/>');
       expect(body).not.toContain('tm:owner');
+    });
+
+    it('uses the logged-on ADT user when the task owner is omitted', async () => {
+      const http = mockHttp(okXml);
+      vi.mocked(http.get).mockResolvedValueOnce({ statusCode: 200, headers: {}, body: '{"userName":" CTSUSER "}' });
+      await createTransportWithTarget(http, enabledSafety, 'd', 'C11');
+
+      expect(vi.mocked(http.post).mock.calls[0]?.[1]).toContain('tm:owner="CTSUSER"');
     });
 
     it('escapes special characters in description and target', async () => {

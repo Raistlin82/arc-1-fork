@@ -6,7 +6,7 @@
  */
 
 import { encodeObjectNameSegment } from '../adt/path-safety.js';
-import { SDO_REGISTRY, serverDrivenObjectUrl } from '../adt/server-driven.js';
+import { isServerDrivenObjectType, SDO_REGISTRY, serverDrivenObjectUrl } from '../adt/server-driven.js';
 
 // ─── Object URL Mapping ──────────────────────────────────────────────
 
@@ -63,8 +63,11 @@ export const SLASH_TYPE_MAP: Record<string, string> = {
   'VIEW/DV': 'VIEW', // docs/research/abap-types/types/view.md
   'SKTD/TYP': 'SKTD', // docs/research/abap-types/types/sktd.md
   'SMBC/TYP': 'SMBC', // docs/research/abap-types/types/smbc.md
+  'UIPG/TYP': 'UIPG', // docs/research/abap-types/types/uipg.md
+  'UIST/TOP': 'UIST', // docs/research/abap-types/types/uist.md
   'TTYP/DA': 'TTYP', // docs/research/abap-types/types/ttyp.md — live a4h 758 + 816 return adtcore:type="TTYP/DA"
   'ENQU/DL': 'ENQU', // docs/research/abap-types/types/enqu.md — live 758 + 816 return adtcore:type="ENQU/DL"
+  'SFPF/5F': 'SFPF', // docs/research/abap-types/types/sfpf.md — live 816 returns adtcore:type="SFPF/5F"
 };
 
 /**
@@ -99,8 +102,11 @@ export const SLASH_TYPE_EVIDENCE: Record<string, string> = {
   'VIEW/DV': 'docs/research/abap-types/types/view.md',
   'SKTD/TYP': 'docs/research/abap-types/types/sktd.md',
   'SMBC/TYP': 'docs/research/abap-types/types/smbc.md',
+  'UIPG/TYP': 'docs/research/abap-types/types/uipg.md',
+  'UIST/TOP': 'docs/research/abap-types/types/uist.md',
   'TTYP/DA': 'docs/research/abap-types/types/ttyp.md',
   'ENQU/DL': 'docs/research/abap-types/types/enqu.md',
+  'SFPF/5F': 'docs/research/abap-types/types/sfpf.md',
 };
 
 const FRIENDLY_TYPE_ALIAS_MAP: Record<string, string> = {
@@ -141,9 +147,21 @@ export const KNOWN_BASE_TYPES = new Set([
   'VIEW',
   'SKTD',
   'SMBC',
+  'UIPG',
+  'UIST',
+  'SFPF',
+  'SOD1',
+  'SOD2',
   'TTYP',
   'ENQU',
   'ENHO',
+]);
+
+const READ_TYPE_ALIASES = new Map<string, string>([
+  ['PCFN/PCF', 'PCFN'],
+  ['SRVC/SVM', 'SRVC'],
+  ['TYPE/DG', 'TYPE'],
+  ['XSLT/VT', 'XSLT'],
 ]);
 
 /** Normalize ADT type codes and aliases to ARC-1 canonical short types. */
@@ -151,6 +169,15 @@ export function normalizeObjectType(type: string): string {
   const normalized = String(type).trim().toUpperCase();
   if (!normalized) return '';
   return FRIENDLY_TYPE_ALIAS_MAP[normalized] ?? SLASH_TYPE_MAP[normalized] ?? normalized;
+}
+
+export function pcfnReadInputIssue(type: string, name: string | undefined) {
+  if (
+    type !== 'PCFN' ||
+    (name && name === name.trim() && name.length <= 30 && /^(?:\/[A-Z0-9_]+\/)?[A-Z0-9_]+$/i.test(name))
+  )
+    return;
+  return { key: 'name', message: 'PCFN requires an exact ABAP object name (1–30 characters).' };
 }
 
 /** Object search accepts SAP slash subtypes; only friendly aliases may collapse. */
@@ -276,17 +303,19 @@ export function normalizeTypeArgsForValidation(
 ): Record<string, unknown> {
   const cleaned = stripLlmEmptyValues(args);
   switch (toolName) {
-    case 'SAPRead':
+    case 'SAPRead': {
+      const type = normalizeObjectType(String(cleaned.type ?? ''));
       return {
         ...cleaned,
-        type: normalizeObjectType(String(cleaned.type ?? '')),
+        type: READ_TYPE_ALIASES.get(type) ?? type,
         objectType:
           cleaned.objectType === undefined
             ? undefined
-            : normalizeObjectType(String(cleaned.type ?? '')) === 'DEVC' && cleaned.packageScope === 'direct'
+            : type === 'DEVC' && cleaned.packageScope === 'direct'
               ? String(cleaned.objectType).trim().toUpperCase()
               : normalizeObjectType(String(cleaned.objectType)),
       };
+    }
     case 'SAPManage':
       // Strict-schema clients populate optional fields on unrelated actions and revoke.
       // Only a release consumes this selection; keep [] meaningful there.
@@ -309,8 +338,11 @@ export function normalizeTypeArgsForValidation(
       // which validateSapWriteInput would otherwise hard-reject even though the requested
       // intent is valid. A garbage include VALUE on a real CLAS include path is still
       // rejected by the z.enum check downstream (issue #360).
+      // SFPF include=layout (XDP upload) is the one non-CLAS include.
       const includeApplies =
-        normType === 'CLAS' && (action === 'update' || action === 'edit_method' || action === 'edit_class_definition');
+        (normType === 'CLAS' &&
+          (action === 'update' || action === 'edit_method' || action === 'edit_class_definition')) ||
+        (normType === 'SFPF' && action === 'update' && String(cleaned.include ?? '').toLowerCase() === 'layout');
       if (!includeApplies) delete cleaned.include;
       dropInapplicableFunctionProcessing(cleaned, normType === 'FUNC' && action === 'create');
       return {
@@ -527,6 +559,12 @@ export function objectBasePath(type: string): string {
       return '/sap/bc/adt/vit/wb/object_type/viewdv/object_name/';
     case 'SKTD':
       return '/sap/bc/adt/documentation/ktd/documents/';
+    case 'SOD1':
+      // API packages; Eclipse ADT 3.60 on 8.16. docs/research/abap-types/types/sod1.md.
+      return '/sap/bc/adt/aps/com/sod1/';
+    case 'SOD2':
+      // API package assignments; Eclipse ADT 3.60 on 8.16. docs/research/abap-types/types/sod2.md.
+      return '/sap/bc/adt/aps/com/sod2/';
     default:
       // Exhaustiveness guard: canonical types in KNOWN_BASE_TYPES MUST have a
       // switch case — that catches the silent-fallthrough bug class (VIEW pre-PR).
@@ -564,9 +602,9 @@ export function objectBasePath(type: string): string {
 
 /** Map object type + name to the ADT object URL used by CRUD/DevTools/etc. Name is URI-encoded. */
 export function objectUrlForType(type: string, name: string): string {
-  if (type === 'TABL/DTI') return serverDrivenObjectUrl(type, name);
-  // KTD and SMBC use lowercase names in their verified ADT paths.
-  const effectiveName = type === 'SKTD' || type === 'SMBC' ? name.toLowerCase() : name;
+  if (isServerDrivenObjectType(type)) return serverDrivenObjectUrl(type, name);
+  // KTD and API catalog objects use lowercase names in their verified ADT paths.
+  const effectiveName = ['SKTD', 'SOD1', 'SOD2'].includes(type) ? name.toLowerCase() : name;
   return `${objectBasePath(type)}${encodeObjectNameSegment(effectiveName)}`;
 }
 
@@ -591,6 +629,23 @@ export const CLASS_WRITE_INCLUDES: readonly ClassWriteInclude[] = [
   'macros',
   'testclasses',
 ];
+
+/** SAPWrite include values: the CLAS local includes plus `layout` (SFPF XDP layout, action=update). */
+export const SAPWRITE_INCLUDES = [...CLASS_WRITE_INCLUDES, 'layout'] as const;
+
+/** SAPRead types whose include accepts a fixed value set (DDLS is handled in schemas.ts). */
+export const SAPREAD_TYPE_INCLUDES: Readonly<Record<string, readonly string[]>> = {
+  SRVB: ['service_info'],
+  SFPF: ['layout', 'schema'],
+};
+
+/** Why a SAPWrite include does not fit type/action: include=layout is the SFPF XDP upload, all others are CLAS includes. */
+export function sapWriteIncludeError(type: string | undefined, action: string, include: string): string | undefined {
+  const fits = include === 'layout' ? type === 'SFPF' && action === 'update' : type === 'CLAS';
+  return fits
+    ? undefined
+    : 'SAPWrite include is only supported for type="CLAS", or include="layout" with type="SFPF" and action="update".';
+}
 
 /** Get a CLAS include URL (definitions/implementations/macros/testclasses) */
 export function classIncludeUrl(name: string, include: ClassWriteInclude): string {

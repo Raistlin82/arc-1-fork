@@ -138,19 +138,20 @@ describe('Tool Definitions', () => {
     const sapTransport = tools.find((t) => t.name === 'SAPTransport')!;
     const actionEnum = (sapTransport.inputSchema as Record<string, any>).properties.action.enum as string[];
     // import_status is advertised only with SAP_ALLOW_TRANSPORT_HISTORY_READ + data preview (off here).
-    expect(actionEnum).toEqual(['list', 'get', 'released_list', 'diff', 'check', 'history', 'layers', 'targets']);
+    expect(actionEnum).toEqual(['list', 'get', 'diff', 'check', 'history', 'layers', 'targets', 'released_list']);
   });
 
-  it('SAPTransport exposes create/modify checks and documents Workbench-only request creation', () => {
+  it('SAPTransport exposes create/modify checks and documents both request categories', () => {
     const tools = getToolDefinitions({ ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: true });
     const sapTransport = tools.find((tool) => tool.name === 'SAPTransport')!;
     const schema = sapTransport.inputSchema as Record<string, any>;
 
     expect(schema.properties.operation.enum).toEqual(['create', 'modify']);
     expect(schema.properties.operation.description).toContain('default');
-    expect(schema.properties.package.description).toContain('Workbench type K');
-    expect(schema.properties.type.description).toContain('Workbench (K)');
-    expect(sapTransport.description).toContain('always a Workbench (K) request');
+    expect(schema.properties.requestType.enum).toEqual(['K', 'W']);
+    expect(schema.properties.type.description).toContain('use requestType');
+    expect(schema.properties.requestType.description).toContain('Workbench (default)');
+    expect(sapTransport.description).toContain('Customizing W');
   });
 
   it('SAPTransport documents history as current assignment status, not complete history', () => {
@@ -366,7 +367,9 @@ describe('Tool Definitions', () => {
     const schema = sapRead.inputSchema as Record<string, any>;
     expect(schema.properties.version.enum).toEqual(['active', 'inactive', 'auto']);
     expect(schema.properties.force_refresh.type).toBe('boolean');
-    expect(schema.properties.version.description).toContain('Server-driven types return an error');
+    expect(schema.properties.version.description).toContain(
+      'TYPE, XSLT and server-driven types reject unconfirmed explicit versions',
+    );
   });
 
   it('SAPRead schema exposes includeSignature flag for FUNC (issue #252)', () => {
@@ -426,9 +429,10 @@ describe('Tool Definitions', () => {
     const onPremTypeDescription: string = onPremSchema.properties.type.description;
 
     // As on BTP, the enum is the complete type list; property help no longer repeats it.
-    for (const type of ['DCLS', 'SRVB', 'SKTD', 'TABL/DT', 'TABL/DS', 'MSAG', 'RONT', 'NONT']) {
+    for (const type of ['DCLS', 'SRVB', 'SKTD', 'TABL/DT', 'TABL/DS', 'MSAG', 'RONT', 'NONT', 'SOD1', 'SOD2']) {
       expect(onPremTypeEnum).toContain(type);
     }
+    expect(onPremTypeDescription).toContain('KTD aliases SKTD');
     expect(onPremDescription).toContain('DCLS');
     expect(onPremTypeDescription).toContain('change_method_visibility');
     // include is CLAS-ONLY and is dropped (not rejected) for the surgery actions, which
@@ -585,6 +589,8 @@ describe('Tool Definitions', () => {
     const sapWrite = tools.find((t) => t.name === 'SAPWrite')!;
     const schema = sapWrite.inputSchema as Record<string, any>;
     const includeDesc: string = schema.properties.include.description;
+    expect(includeDesc).toContain('SFPF update');
+    expect(includeDesc).not.toMatch(/Do NOT send unless type=CLAS/i);
     expect(includeDesc).toMatch(/CLAS-ONLY/);
     expect(includeDesc).toMatch(/Do NOT send/i);
     expect(includeDesc).toMatch(/OMIT it entirely/i);
@@ -1248,7 +1254,8 @@ describe('Tool Definitions', () => {
         const include = schema.properties.include;
         expect(include).toBeDefined();
         expect(include.type).toContain('string');
-        expect(include.enum).toEqual(['definitions', 'implementations', 'macros', 'testclasses']);
+        // `layout` is the SFPF XDP upload (type=SFPF, action=update only; enforced in schemas.ts).
+        expect(include.enum).toEqual(['definitions', 'implementations', 'macros', 'testclasses', 'layout']);
         // PR-D + issue #303: include= valid for update, edit_method, and the
         // four class-section surgery actions on CLAS.
         expect(include.description).toMatch(/edit_class_definition|edit_method/);

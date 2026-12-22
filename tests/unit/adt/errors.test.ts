@@ -569,7 +569,7 @@ describe('AdtApiError', () => {
   <type id="ExceptionResourceLockedByAnotherUser"/>
   <exc:localizedMessage lang="EN">Object is locked by user DEVELOPER in task E19K900001</exc:localizedMessage>
 </exc:exception>`;
-      const classification = classifySapDomainError(409, xml);
+      const classification = classifySapDomainError(409, xml, undefined, undefined, 'onprem');
       expect(classification?.category).toBe('lock-conflict');
       expect(classification?.hint).toContain('DEVELOPER');
       expect(classification?.hint).toContain('E19K900001');
@@ -609,11 +609,27 @@ describe('AdtApiError', () => {
       expect(classifySapDomainError(400, xml)?.category).not.toBe('package-create-invalid');
     });
 
+    it.each(['trace-statements-aggregated-758.xml', 'trace-statements-aggregated-750.xml'])(
+      'classifies statements of an aggregated trace by its subtype (%s)',
+      (fixture) => {
+        const c = classifySapDomainError(400, loadXmlFixture(fixture));
+        expect(c?.category).toBe('trace-aggregated');
+        expect(c?.hint).toContain('analysis="hitlist"');
+        expect(c?.hint).not.toContain('trace_start');
+      },
+    );
+
+    it('does not treat a size-violation trace error (same type and T100 key, no subtype) as aggregated', () => {
+      // Live 7.58: dbAccesses of a trace that exceeded maxSizeForTraceFile.
+      const xml = `<?xml version="1.0" encoding="utf-8"?><exc:exception xmlns:exc="http://www.sap.com/abapxml/types/communicationframework"><namespace id="com.sap.adt"/><type id="ExceptionInvalidData"/><message lang="EN">Data is invalid and could not be converted</message><localizedMessage lang="EN">Data is invalid and could not be converted</localizedMessage><properties><entry key="T100KEY-ID">SADT_REST</entry><entry key="T100KEY-NO">006</entry></properties></exc:exception>`;
+      expect(classifySapDomainError(400, xml)).toBeUndefined();
+    });
+
     it('classifies lock conflicts from 403 with "currently editing" (SAP A4H pattern)', () => {
       const xml = `<exc:exception xmlns:exc="http://www.sap.com/abapxml/types/communicationframework">
   <exc:localizedMessage lang="EN">User MARIAN is currently editing ZARC1_TEST_REPORT</exc:localizedMessage>
 </exc:exception>`;
-      const classification = classifySapDomainError(403, xml);
+      const classification = classifySapDomainError(403, xml, undefined, undefined, 'onprem');
       expect(classification?.category).toBe('lock-conflict');
       expect(classification?.hint).toContain('MARIAN');
       expect(classification?.hint).toContain('SM12');

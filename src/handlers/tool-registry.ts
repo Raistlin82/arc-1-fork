@@ -28,7 +28,8 @@
  */
 
 import { ATC_BATCH_TYPES } from '../adt/atc-batch.js';
-import { SDO_TYPES } from '../adt/server-driven.js';
+import { isLocalIamCreateType, LOCAL_IAM_CREATE_TYPES } from '../adt/iam-definition-type.js';
+import { isServerDrivenObjectType, SDO_TYPES } from '../adt/server-driven.js';
 import type { ResolvedFeatures } from '../adt/types.js';
 import type { ServerConfig } from '../server/types.js';
 
@@ -71,17 +72,27 @@ const SAPREAD_TYPE_TABLE = [
   { type: 'BDEF', btp: true },
   { type: 'SRVD', btp: true },
   { type: 'SRVB', btp: true },
-  { type: 'SMBC', btp: true },
+  { type: 'SRVC', btp: true },
+  { type: 'XSLT', btp: true },
+  // API package (SOD1) and API package assignment (SOD2, with ORD document and resource definitions). Discovery-gated.
+  { type: 'SOD1', btp: true },
+  { type: 'SOD2', btp: true },
   { type: 'SKTD', btp: true },
   // Friendly alias for Knowledge Transfer Documents; normalized to canonical SKTD at dispatch.
   { type: 'KTD', btp: true },
   { type: 'TABL', btp: true },
   { type: 'TABL/DTT', btp: true },
+  { type: 'DTIX/DF', btp: true },
   { type: 'VIEW', btp: false },
   { type: 'DOMA', btp: true },
   { type: 'DTEL', btp: true },
   { type: 'SHLP', btp: false },
-  { type: 'TRAN', btp: false },
+  { type: 'SIA1', btp: true },
+  { type: 'SIA6', btp: true },
+  { type: 'SIA7', btp: true },
+  { type: 'ENHS', btp: true },
+  { type: 'TRAN', btp: true }, // BTP admits only the explicit native definition selector.
+  { type: 'TYPE', btp: true },
   { type: 'TTYP', btp: true },
   // DDIC lock objects: one XML metadata document, returned as JSON. Live-verified on-prem 8.16 + BTP trial.
   { type: 'ENQU', btp: true },
@@ -112,6 +123,7 @@ const SAPREAD_TYPE_TABLE = [
   { type: 'VERSIONS', btp: false },
   { type: 'VERSION_SOURCE', btp: false },
   { type: 'CHANGED_AT', btp: false },
+  { type: 'PCFN', btp: true }, // Read-only, with capability checked by ADT discovery.
   // Server-driven objects (ABAP Platform 2025 / SAP_BASIS 8.16+) — generic AFF read path,
   // discovery-gated (src/adt/server-driven.ts). Rows DERIVE from SDO_TYPES, so registering a type
   // there is the only step: btp is true by construction (SDO types are 8.16+; runtime availability
@@ -133,6 +145,7 @@ export const ATC_BATCH_TYPES_BTP = ATC_BATCH_TYPES.filter((type) =>
 // ─── SAPWrite ───────────────────────────────────────────────────────
 
 const SAPWRITE_TYPE_TABLE = [
+  ...LOCAL_IAM_CREATE_TYPES.map((type) => ({ type, btp: true })),
   { type: 'PROG', btp: false },
   { type: 'CLAS', btp: true },
   { type: 'INTF', btp: true },
@@ -160,6 +173,9 @@ const SAPWRITE_TYPE_TABLE = [
   { type: 'ENQU', btp: true },
   // BAdI implementations (ENHO/XHB) only; on BTP only for BAdIs released for cloud development (C1).
   { type: 'ENHO', btp: true },
+  // API packages and API package assignments: metadata JSON, saved active (src/adt/api-packages.ts).
+  { type: 'SOD1', btp: false },
+  { type: 'SOD2', btp: false },
   // Server-driven objects (8.16+) — write via the generic blue:blueSource + AFF JSON engine.
   // Rows derive from SDO_TYPES exactly like the SAPRead table above.
   ...SDO_TYPES.map((t) => ({ type: t, btp: true }) as const),
@@ -169,6 +185,12 @@ const sapWriteTypes = deriveTypeArrays(SAPWRITE_TYPE_TABLE);
 export const SAPWRITE_TYPES_ONPREM = sapWriteTypes.onprem;
 /** SAPWrite types available on BTP ABAP Environment (the `btp: true` rows). */
 export const SAPWRITE_TYPES_BTP = sapWriteTypes.btp;
+export const SAPWRITE_BATCH_TYPES = deriveTypeArrays(
+  SAPWRITE_TYPE_TABLE.filter(
+    ({ type }) =>
+      !['TABL/DTT', 'SOD1', 'SOD2'].includes(type) && !isLocalIamCreateType(type) && !isServerDrivenObjectType(type),
+  ),
+);
 
 // ─── SAPContext ─────────────────────────────────────────────────────
 

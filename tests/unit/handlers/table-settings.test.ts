@@ -56,6 +56,59 @@ const write = (extra = {}) =>
   call('SAPWrite', { action: 'update', type: 'TABL/DTT', name: 'ZTEST', source: '{"dataClass":"APPL1"}', ...extra });
 
 describe('TABL/DTT public routing and safety', () => {
+  it('writes page-loadable settings through the locked draft and forwards the CTS request', async () => {
+    xml = fixture.replace('<ts:storageType/>', '<ts:storageType>C</ts:storageType>');
+    const r = await write({ source: '{"loadUnit":"P"}', transport: 'DEVK900099' });
+    expect(r.isError).toBeUndefined();
+    const [, put, unlock] = mutations();
+    expect(put?.[0]).toContain('corrNr=DEVK900099');
+    expect(put?.[1]?.body).toBe(xml.replace('<ts:loadUnit/>', '<ts:loadUnit>P</ts:loadUnit>'));
+    expect(unlock?.[0]).toContain('_action=UNLOCK');
+  });
+
+  it('states that checkBeforeWrite=true did not run a syntax check on table settings', async () => {
+    xml = fixture.replace('<ts:storageType/>', '<ts:storageType>C</ts:storageType>');
+    const r = await write({ source: '{"loadUnit":"P"}', checkBeforeWrite: true });
+    expect(r.isError, JSON.stringify(r)).toBeUndefined();
+    expect(r.content.at(-1)?.text).toContain(
+      'Server syntax check not run (checkBeforeWrite=true) for this update call.',
+    );
+    expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/checkruns'))).toBe(false);
+  });
+
+  it('unlocks without a PUT when the pending settings do not confirm column storage', async () => {
+    const r = await write({ source: '{"loadUnit":"P"}' });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toContain('activated column-store table');
+    expect(mutations().map(([url]) => url.includes('_action=UNLOCK'))).toEqual([false, true]);
+  });
+
+  it.each(['inactive', 'active'])(
+    'unlocks an already-page-loadable %s version without saving it again',
+    async (version) => {
+      xml = fixture
+        .replace('version="inactive"', `version="${version}"`)
+        .replace('<ts:storageType/>', '<ts:storageType>C</ts:storageType>')
+        .replace('<ts:loadUnit/>', '<ts:loadUnit>P</ts:loadUnit>');
+      const r = await write({ source: '{"loadUnit":"P"}' });
+      expect(r.isError).toBeUndefined();
+      expect(r.content[0]?.text).toContain('already match');
+      expect(r.content[0]?.text?.includes('Activate with')).toBe(version === 'inactive');
+      expect(mutations().map(([url]) => url.includes('_action=UNLOCK'))).toEqual([false, true]);
+    },
+  );
+
+  it('updates another pending field when the load unit already matches', async () => {
+    xml = fixture
+      .replace('<ts:storageType/>', '<ts:storageType>C</ts:storageType>')
+      .replace('<ts:loadUnit/>', '<ts:loadUnit>P</ts:loadUnit>');
+    const r = await write({ source: '{"loadUnit":"P","sizeCategory":2}' });
+    expect(r.isError).toBeUndefined();
+    expect(mutations().find(([, init]) => init?.method === 'PUT')?.[1]?.body).toBe(
+      xml.replace('<ts:sizeCategory>0', '<ts:sizeCategory>2'),
+    );
+  });
+
   it.each([true, false])(
     'saves loggingEnabled=%s through the existing locked update, without activation',
     async (loggingEnabled) => {
@@ -196,6 +249,26 @@ describe('TABL/DTT public routing and safety', () => {
     expect(r.isError).toBe(true);
     expect(r.content[0]?.text).toContain('unavailable');
     expect(mutations()).toEqual([]);
+  });
+  // SAP 758/816 answer a user without create authorization with `<app:accept/>` (live: /sap/bc/adt/atc/items).
+  it.each([
+    ['startup discovery', new Map([[collection, [] as string[]]])],
+    ['cold discovery', new Map<string, string[]>()],
+  ])('reads when %s lists the service without media types', async (_label, map) => {
+    client.http.setDiscoveryMap(map);
+    const xmlFor = mockFetch.getMockImplementation()!;
+    mockFetch.mockImplementation((url: string, init?: RequestInit) =>
+      new URL(url).pathname === '/sap/bc/adt/discovery'
+        ? Promise.resolve(
+            mockResponse(
+              200,
+              `<app:service xmlns:app="http://www.w3.org/2007/app"><app:workspace><app:collection href="${collection}"><app:accept/></app:collection></app:workspace></app:service>`,
+            ),
+          )
+        : xmlFor(url, init),
+    );
+    const r = await call('SAPRead', { type: 'TABL/DTT', name: 'ZTEST' });
+    expect(r.isError, r.content[0]?.text).toBeUndefined();
   });
   it('unlocks when a locked working document is invalid', async () => {
     xml = '';

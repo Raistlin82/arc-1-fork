@@ -5,7 +5,8 @@
  * structured XML payloads on create/update.
  */
 
-import { escapeXmlAttr, parseXml } from './xml-parser.js';
+import type { MessageClassMessage } from './types.js';
+import { escapeXmlAttr, getNestedArray, parseXml } from './xml-parser.js';
 
 export interface DomainFixedValue {
   low: string;
@@ -391,6 +392,14 @@ export function buildTableTypeXml(params: TableTypeCreateParams): string {
 </ttyp:tableType>`;
 }
 
+export interface TableTypeSecondaryKey {
+  name: string;
+  access: string;
+  definition: string;
+  description?: string;
+  components: string[];
+}
+
 export interface TableTypeInfo {
   name: string;
   description: string;
@@ -401,6 +410,11 @@ export interface TableTypeInfo {
   rowTypeDecimals: string;
   accessType: string;
   keyKind: string;
+  keyDefinition: string;
+  keyAlias: string;
+  keyComponents: string[];
+  secondaryKeysAllowed: string;
+  secondaryKeys: TableTypeSecondaryKey[];
   /** Standard table, non-unique standard key, no secondary keys: all that buildTableTypeXml writes. */
   plainStandardTable: boolean;
   package: string;
@@ -412,7 +426,13 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** Parse the key fields of a table-type read response (`<ttyp:tableType>`). */
+function tableTypeKeyComponents(key: Record<string, unknown>): string[] {
+  return getNestedArray(key, 'components', 'component')
+    .map((component) => String(component['@_name'] ?? ''))
+    .filter(Boolean);
+}
+
+/** Parse the row type and keys of a table-type read response (`<ttyp:tableType>`). */
 export function parseTableType(xml: string): TableTypeInfo {
   const parsed = parseXml(xml);
   const tt = asRecord(parsed.tableType);
@@ -446,7 +466,10 @@ export function parseTableType(xml: string): TableTypeInfo {
   }
   const accessType = String(tt.accessType ?? '');
   const keyKind = String(pk.kind ?? '');
+  const keyDefinition = String(pk.definition ?? '');
+  const keyAlias = String(pk.alias ?? '');
   const secondaryKeys = asRecord(tt.secondaryKeys) ?? {};
+  const secondaryKeysAllowed = String(secondaryKeys.allowed ?? '');
   return {
     name: String(tt['@_name'] ?? ''),
     description: String(tt['@_description'] ?? ''),
@@ -456,32 +479,43 @@ export function parseTableType(xml: string): TableTypeInfo {
     rowTypeDecimals: String(builtIn.decimals ?? ''),
     accessType,
     keyKind,
+    keyDefinition,
+    keyAlias,
+    keyComponents: tableTypeKeyComponents(pk),
+    secondaryKeysAllowed,
+    secondaryKeys: getNestedArray(tt, 'secondaryKeys', 'secondaryKey').map((key) => ({
+      name: String(key['@_identifier'] ?? ''),
+      access: String(key['@_access'] ?? ''),
+      definition: String(key['@_definition'] ?? ''),
+      ...(key['@_description'] ? { description: String(key['@_description']) } : {}),
+      components: tableTypeKeyComponents(key),
+    })),
     // Mirrors every value buildTableTypeXml hardcodes: an update resets whatever differs.
     plainStandardTable:
       Number(tt.initialRowCount ?? 0) === 0 &&
       accessType === 'standard' &&
-      String(pk.definition ?? '') === 'standard' &&
+      keyDefinition === 'standard' &&
       keyKind === 'nonUnique' &&
-      !String(pk.alias ?? '') &&
-      String(secondaryKeys.allowed ?? '') === 'notSpecified' &&
+      !keyAlias &&
+      secondaryKeysAllowed === 'notSpecified' &&
       secondaryKeys.secondaryKey === undefined,
     package: String(asRecord(tt.packageRef)?.['@_name'] ?? ''),
   };
 }
 
-export interface MessageClassMessage {
-  number: string;
-  shortText: string;
-}
+export type { MessageClassMessage };
 
 export interface MessageClassCreateParams {
   name: string;
   description: string;
   package: string;
   messages?: MessageClassMessage[];
-  /** Maintenance + master language (e.g. "EN", "DE"), emitted as BOTH
-   *  adtcore:language and adtcore:masterLanguage — matching the server's own
-   *  GET serialization. Live-verified on a4h (S/4HANA 2023, 7.58): the MSAG
+  deleteMessages?: string[];
+  /** When true (updates), omit undefined selfexplainatory/documented attributes instead of defaulting to true/false. */
+  omitUnknownFlags?: boolean;
+  /** On update preserve the class's original language, even for translations. */
+  masterLanguage?: string;
+  /** Live-verified on a4h (S/4HANA 2023, 7.58): the MSAG
    *  handler keys the T100 text rows by the BODY adtcore:language; without it
    *  every message is stored under a BLANK language key (SPRSL = space), so
    *  MESSAGE ... INTO never resolves the text at runtime and ATC/SLIN flags
@@ -491,27 +525,33 @@ export interface MessageClassCreateParams {
 }
 
 export function buildMessageClassXml(params: MessageClassCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
+  const language = normalizeAdtLanguage(params.language);
   const messages = params.messages ?? [];
   const messagesXml =
     messages.length === 0
       ? ''
       : '\n' +
         messages
-          .map(
-            (m) =>
-              `  <mc:messages mc:msgno="${escapeXmlAttr(m.number)}" mc:msgtext="${escapeXmlAttr(m.shortText)}" mc:selfexplainatory="true" mc:documented="false"/>`,
-          )
+          .map((m) => {
+            const selfExp = params.omitUnknownFlags ? m.selfExplanatory : (m.selfExplanatory ?? true);
+            const documented = params.omitUnknownFlags ? m.documented : (m.documented ?? false);
+            const selfExpAttr = selfExp !== undefined ? ` mc:selfexplainatory="${selfExp}"` : '';
+            const docAttr = documented !== undefined ? ` mc:documented="${documented}"` : '';
+            return `  <mc:messages mc:msgno="${escapeXmlAttr(m.number)}" mc:msgtext="${escapeXmlAttr(m.shortText)}"${selfExpAttr}${docAttr}/>`;
+          })
           .join('\n');
 
+  const deletedXml = (params.deleteMessages ?? [])
+    .map((number) => `\n  <mc:deletedmessages mc:msgno="${escapeXmlAttr(number)}"/>`)
+    .join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <mc:messageClass xmlns:mc="http://www.sap.com/adt/MessageClass"
                  xmlns:adtcore="http://www.sap.com/adt/core"
                  adtcore:description="${escapeXmlAttr(params.description)}"
                  adtcore:name="${escapeXmlAttr(params.name)}"
-                 adtcore:language="${masterLanguage}"
-                 adtcore:masterLanguage="${masterLanguage}">
-  <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>${messagesXml}
+                 adtcore:language="${escapeXmlAttr(language)}"
+                 adtcore:masterLanguage="${escapeXmlAttr(params.masterLanguage ?? language)}">
+  <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>${messagesXml}${deletedXml}
 </mc:messageClass>`;
 }
 

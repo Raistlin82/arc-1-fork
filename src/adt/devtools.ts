@@ -12,7 +12,8 @@ import { XMLValidator } from 'fast-xml-parser';
 import { getCurrentContext } from '../server/context.js';
 import { logger } from '../server/logger.js';
 import { type AunitRunResult, parseAunitRunResult, withAunitCoverage } from './aunit.js';
-import { AdtApiError, AdtNetworkError, AdtSafetyError } from './errors.js';
+import { DataResponseBudget } from './data-result-context.js';
+import { AdtApiError, AdtNetworkError, AdtResponseLimitError, AdtSafetyError } from './errors.js';
 import type { AdtHttpClient } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { canonicalHostRelativeAdtPath } from './path-safety.js';
@@ -41,6 +42,31 @@ export {
   runAtcCheck,
 } from './atc.js';
 
+/** `inactive` checks an empty source for a program or include without any user's draft, and always for a
+ *  function group: groups go version-less (own draft, else active), programs probe for a draft first. */
+export async function storedCheckVersionAttr(
+  http: AdtHttpClient,
+  uri: string,
+  version: 'active' | 'inactive',
+  requestOptions?: AdtRequestOptions,
+): Promise<string> {
+  if (version === 'inactive' && /^\/sap\/bc\/adt\/functions\/groups\/[^/]+$/.test(uri)) return '';
+  if (version === 'inactive' && /^\/sap\/bc\/adt\/programs\/(programs|includes)\/[^/?]+/.test(uri)) {
+    try {
+      const responseBudget = requestOptions?.responseBudget ?? new DataResponseBudget(512 * 1024, 'syntax-check', true);
+      const probe = `${uri.split('?')[0]}?version=inactive`;
+      const { body } = await http.get(probe, undefined, { ...requestOptions, responseBudget });
+      const doc = XMLValidator.validate(body) === true ? parseXml(body) : {};
+      const root = (doc.abapProgram ?? doc.abapInclude) as Record<string, unknown> | undefined;
+      if (root?.['@_version'] === 'active') version = 'active';
+    } catch (err) {
+      if (err instanceof AdtResponseLimitError) throw err;
+      // Fail closed: keep inactive, which reports an error rather than a false pass.
+    }
+  }
+  return ` chkrun:version="${version}"`;
+}
+
 /** Run syntax check on an ABAP object.
  *
  *  Two modes:
@@ -54,7 +80,15 @@ export async function syntaxCheck(
   http: AdtHttpClient,
   safety: SafetyConfig,
   objectUrl: string,
-  options?: { version?: 'active' | 'inactive'; content?: string; artifactContentType?: 'application/json' },
+  options?: {
+    version?: 'active' | 'inactive';
+    content?: string;
+    artifactContentType?: 'application/json' | 'application/vnd.sap.adt.blues.v1+xml; charset=utf-8';
+    /** Defaults to `<objectUrl>/source/main`; metadata-only objects (SOD1/SOD2) check the object URI itself. */
+    artifactUri?: string;
+    /** Require proof that SAP checked this object, as JSON candidate checks always do. */
+    expectObjectReport?: boolean;
+  },
   requestOptions?: AdtRequestOptions,
 ): Promise<SyntaxCheckResult> {
   checkOperation(safety, OperationType.Read, 'SyntaxCheck');
@@ -62,7 +96,7 @@ export async function syntaxCheck(
   const version = options?.version ?? 'active';
 
   if (options?.content !== undefined) {
-    const artifactUri = `${objectUrl}/source/main`;
+    const artifactUri = options.artifactUri ?? `${objectUrl}/source/main`;
     const encoded = Buffer.from(options.content, 'utf-8').toString('base64');
     const body = `<?xml version="1.0" encoding="UTF-8"?>
 <chkrun:checkObjectList xmlns:chkrun="http://www.sap.com/adt/checkrun" xmlns:adtcore="http://www.sap.com/adt/core">
@@ -83,15 +117,13 @@ export async function syntaxCheck(
       },
       requestOptions,
     );
-    return parseSyntaxCheckResult(
-      resp.body,
-      options.artifactContentType === 'application/json' ? objectUrl : undefined,
-    );
+    const json = options.artifactContentType === 'application/json';
+    return parseSyntaxCheckResult(resp.body, json || options.expectObjectReport ? { uri: objectUrl, json } : undefined);
   }
 
   const body = `<?xml version="1.0" encoding="UTF-8"?>
 <chkrun:checkObjectList xmlns:chkrun="http://www.sap.com/adt/checkrun" xmlns:adtcore="http://www.sap.com/adt/core">
-  <chkrun:checkObject adtcore:uri="${escapeXmlAttr(objectUrl)}" chkrun:version="${version}"/>
+  <chkrun:checkObject adtcore:uri="${escapeXmlAttr(objectUrl)}"${await storedCheckVersionAttr(http, objectUrl, version, requestOptions)}/>
 </chkrun:checkObjectList>`;
 
   const resp = await http.post(
@@ -1125,6 +1157,22 @@ export function extractShortText(m: Record<string, unknown>): string {
   return '';
 }
 
+/** Unlike findDeepNodes, retain matches from every sibling container. Shared by single and batch checks. */
+export function collectNodes(node: unknown, key: string, depth = 0): Record<string, unknown>[] {
+  if (depth > 32) throw new Error('Syntax report nesting exceeds the parser limit.');
+  if (!node || typeof node !== 'object') return [];
+  if (Array.isArray(node)) return node.flatMap((item) => collectNodes(item, key, depth + 1));
+  const matches: Record<string, unknown>[] = [];
+  for (const [name, value] of Object.entries(node)) {
+    if (name === key) {
+      for (const item of Array.isArray(value) ? value : [value])
+        matches.push(item && typeof item === 'object' ? item : { '#text': item });
+    }
+    matches.push(...collectNodes(value, key, depth + 1));
+  }
+  return matches;
+}
+
 /** Map one native syntax message; shared by single and batch checks. */
 export function parseSyntaxMessage(m: Record<string, unknown>): SyntaxMessage {
   const type = String(m['@_type'] ?? '');
@@ -1149,46 +1197,66 @@ export function parseSyntaxMessage(m: Record<string, unknown>): SyntaxMessage {
   };
 }
 
-function parseSyntaxCheckResult(xml: string, expectedJsonUri?: string): SyntaxCheckResult {
-  // JSON candidate checks must prove that SAP processed this object. Keep legacy ABAP responses
-  // compatible, but never interpret a login page, truncated XML, or missing report as a clean UIAD.
-  if (expectedJsonUri && (Buffer.byteLength(xml) > 256 * 1024 || XMLValidator.validate(xml) !== true)) {
-    return { hasErrors: false, messages: [], checked: false, statusText: 'Invalid or oversized JSON check response.' };
+function parseSyntaxCheckResult(xml: string, expected?: { uri: string; json: boolean }): SyntaxCheckResult {
+  // JSON candidate checks, and source checks that must report a pass, need proof that SAP processed this
+  // object. Keep legacy ABAP responses compatible, but never interpret a login page, truncated XML, or
+  // missing report as a clean check.
+  const kind = expected?.json ? 'JSON candidate check' : 'check report';
+  if (expected && (Buffer.byteLength(xml) > 256 * 1024 || XMLValidator.validate(xml) !== true)) {
+    const statusText = `Invalid or oversized ${expected.json ? 'JSON check' : 'check'} response.`;
+    return { hasErrors: false, messages: [], checked: false, statusText };
   }
   const parsed = parseXml(xml);
   // Two response shapes observed:
   //   - <msg type="E" shortText="..." line="..." col="..."/> (older / some variants)
   //   - <chkrun:checkMessage chkrun:type="E" chkrun:shortText="..." chkrun:uri="...#start=LINE,COL"/>
   //     (NW 7.50 /checkruns response — uri carries the position via #start=line,col)
-  const msgs = [...findDeepNodes(parsed, 'msg'), ...findDeepNodes(parsed, 'checkMessage')];
+  // Every message list counts: an error after an information message in another list is still an error.
+  const msgNodes = (node: unknown) => [...collectNodes(node, 'msg'), ...collectNodes(node, 'checkMessage')];
+  const allMsgs = msgNodes(parsed);
+  const msgs = allMsgs.filter(isElementNode);
   const messages = msgs.map(parseSyntaxMessage);
 
   // SAP reports refusal to check via <chkrun:checkReport chkrun:status="notProcessed"
   // chkrun:statusText="Resource CLASS ZCL_X does not exist."/> — with zero messages, which would
   // otherwise read as "clean". Legacy <msg> shapes carry no report → treat as checked.
-  const reports = findDeepNodes(parsed, 'checkReport');
+  const allReports = collectNodes(parsed, 'checkReport');
+  const reports = allReports.filter(isElementNode);
   // An empty native envelope is missing evidence, not the legacy message-only success shape.
   const emptyNativeReport = Object.hasOwn(parsed, 'checkRunReports') && reports.length === 0 && msgs.length === 0;
   const unprocessed = reports.find((r) => r['@_status'] && String(r['@_status']) !== 'processed');
-  const jsonReportValid =
-    !expectedJsonUri ||
-    (parsed.checkRunReports !== undefined &&
+  // The candidate owns only the messages of its single report: nothing nested, beside or outside it.
+  const reportValid =
+    !expected ||
+    (onlyReportRoot(parsed) &&
+      allReports.length === 1 &&
       reports.length === 1 &&
       reports[0]['@_status'] === 'processed' &&
       reports[0]['@_reporter'] === 'abapCheckRun' &&
-      String(reports[0]['@_triggeringUri'] ?? '').toLowerCase() === expectedJsonUri.toLowerCase() &&
+      String(reports[0]['@_triggeringUri'] ?? '').toLowerCase() === expected.uri.toLowerCase() &&
+      msgs.length === allMsgs.length &&
+      msgNodes(reports[0]).length === allMsgs.length &&
       msgs.every((m) => ['E', 'W', 'I'].includes(String(m['@_type'] ?? ''))));
 
   return {
     hasErrors: messages.some((m) => m.severity === 'error'),
     messages,
-    checked: !unprocessed && jsonReportValid && !emptyNativeReport,
+    checked: !unprocessed && reportValid && !emptyNativeReport,
     ...(emptyNativeReport ? { statusText: 'SAP returned no syntax-check report or messages.' } : {}),
     ...(unprocessed ? { statusText: String(unprocessed['@_statusText'] ?? '') } : {}),
-    ...(!jsonReportValid && !unprocessed
-      ? { statusText: 'SAP did not return a processed JSON candidate check for this object.' }
-      : {}),
+    ...(!reportValid && !unprocessed ? { statusText: `SAP did not return a processed ${kind} for this object.` } : {}),
   };
+}
+
+/** collectNodes wraps an element without attributes or children as `#text`; it carries no report or message. */
+function isElementNode(node: Record<string, unknown>): boolean {
+  return !(Object.keys(node).length === 1 && Object.hasOwn(node, '#text'));
+}
+
+/** XMLValidator accepts an extra empty root element; a strict reading requires the report as the only one. */
+function onlyReportRoot(parsed: Record<string, unknown>): boolean {
+  const roots = Object.keys(parsed).filter((key) => !key.startsWith('?'));
+  return roots.length === 1 && roots[0] === 'checkRunReports' && !Array.isArray(parsed.checkRunReports);
 }
 
 function toNodeRecord(value: unknown): Record<string, unknown> | undefined {

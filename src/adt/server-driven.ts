@@ -27,13 +27,15 @@
 import { logger } from '../server/logger.js';
 import { postCreate } from './create-request.js';
 import { lockObject, unlockObject } from './crud.js';
+import { DataResponseBudget } from './data-result-context.js';
 import { fetchDiscoveryDocument, resolveAcceptType } from './discovery.js';
 import { AdtApiError, AdtError } from './errors.js';
-import type { AdtHttpClient } from './http.js';
+import type { AdtHttpClient, AdtResponse } from './http.js';
+import { DIRECT_PACKAGE_NAME } from './package-contents.js';
 import { encodeObjectNameSegment } from './path-safety.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { parseTableIndexName, TABLE_INDEX_COLLECTION, tableIndexParentUrl } from './table-index.js';
-import type { ServerDrivenObjectResult } from './types.js';
+import type { DiscoveryMap, ServerDrivenObjectMetadata, ServerDrivenObjectResult } from './types.js';
 import { escapeXmlAttr, parseServerDrivenMetadata, parseXml } from './xml-parser.js';
 
 /** Registry entry for a curated server-driven object type. */
@@ -71,12 +73,23 @@ export interface SdoRegistryEntry {
    * for the blue family, `dtdc` for DTDC. Version-agnostic (matches v1/v2).
    */
   discoveryMarker: string;
+  /** Require positive evidence for the collection even when discovery cannot be loaded. */
+  requireDiscovery?: true;
   /**
    * Source flavor — drives BOTH the client-side validation and the PUT Content-Type. NOT uniform:
    * the AFF-JSON types 415 on text/plain, and the DDL-text types 415 on
    * application/json. Live-verified per type on 816.
    */
   sourceFormat: SdoSourceFormat;
+  /** Object URLs use the lower-case name (SAP's own clients address these types in lower case). */
+  lowercaseName?: true;
+  /** Required wizard field copied from generalInformation in the AFF source. */
+  creationProperty?: { field: string; maxLength?: number };
+  /**
+   * Full documents require SAP's published schema and its required fields.
+   * The original check validates supplied fields and permits a missing schema.
+   */
+  schemaCheck?: true | 'full';
 }
 
 /** AFF JSON body vs plain DDL text. Required per entry — a wrong guess is a hard 415 from SAP. */
@@ -97,6 +110,16 @@ const BLUE_METADATA = {
 const BLUES_V1 = 'application/vnd.sap.adt.blues.v1+xml';
 const BLUES_V2 = 'application/vnd.sap.adt.blues.v2+xml';
 
+// PCFN reads share the native blue format. Only entries in SDO_REGISTRY can reach mutation builders.
+const PCFN_READ = {
+  href: '/sap/bc/adt/predefinedfields/objects',
+  metadataRootLocalName: BLUE_METADATA.metadataRootLocalName,
+  discoveryMarker: BLUE_METADATA.discoveryMarker,
+  metadataContentType: BLUES_V1,
+  lowercaseName: true,
+} as const;
+const PCFN_MAX_BYTES = 2 * 1024 * 1024;
+
 /** Content-Type for the source PUT, derived from the type's declared source flavor. */
 export function serverDrivenSourceContentType(code: string): string {
   const format = sdoEntry(code).sourceFormat;
@@ -114,9 +137,18 @@ export function serverDrivenSourceContentType(code: string): string {
   }
 }
 
+/** Schema validation policy for creates and updates. */
+export function serverDrivenSchemaCheck(code: string): SdoRegistryEntry['schemaCheck'] {
+  return sdoEntry(code).schemaCheck;
+}
+
 /** Declared source flavor for a registered type (drives the client-side JSON parse gate). */
 export function serverDrivenSourceFormat(code: string): SdoSourceFormat {
   return sdoEntry(code).sourceFormat;
+}
+
+export function serverDrivenCreationProperty(code: string): SdoRegistryEntry['creationProperty'] {
+  return sdoEntry(code).creationProperty;
 }
 
 /**
@@ -135,6 +167,7 @@ export const SDO_TYPES = [
   'DSFD',
   'DTDC',
   'UIAD',
+  'UIST',
   'DRTY',
   'APLO',
   'SAJC',
@@ -142,6 +175,9 @@ export const SDO_TYPES = [
   'RONT',
   'NONT',
   'TABL/DTI',
+  'SMBC',
+  'UIPG',
+  'SFPF',
 ] as const;
 
 /** Curated registry of high-value server-driven object types — keys are exactly SDO_TYPES. */
@@ -227,6 +263,16 @@ export const SDO_REGISTRY = {
     ...BLUE_METADATA,
     sourceFormat: 'json',
   },
+  UIST: {
+    href: '/sap/bc/adt/fiori/uisttop',
+    label: 'Launchpad Space Template',
+    createType: 'UIST/TOP',
+    metadataContentType: BLUES_V2,
+    ...BLUE_METADATA,
+    sourceFormat: 'json',
+    lowercaseName: true,
+    creationProperty: { field: 'title', maxLength: 100 },
+  },
   // Plain blue sibling of DSFD. DRTY/STY covers scalar types AND enums, so create needs no subtype
   // routing. DDL-text source (JSON PUT = 415). Verified 758/816: docs/research/2026-09-18-drty-cds-type-adt-contract.md
   DRTY: {
@@ -245,6 +291,17 @@ export const SDO_REGISTRY = {
     metadataContentType: BLUES_V1,
     ...BLUE_METADATA,
     sourceFormat: 'json',
+    schemaCheck: true,
+  },
+  // Adobe form object (ADT form, data provider = service definition). The XDP layout is not part of
+  // the AFF JSON source; it travels via the server-driven actions in src/adt/sfpf.ts.
+  SFPF: {
+    href: '/sap/bc/adt/formobjects/sfpf5f',
+    label: 'Adobe Form',
+    createType: 'SFPF/5F',
+    metadataContentType: BLUES_V1,
+    ...BLUE_METADATA,
+    sourceFormat: 'json',
   },
   // Application Job Catalog Entry / Template: blues v2, and SAP reports the bare code (no subtype)
   // as adtcore:type. Verified 816: docs/research/2026-09-28-aplo-sajc-sajt-adt-contract.md
@@ -255,6 +312,7 @@ export const SDO_REGISTRY = {
     metadataContentType: BLUES_V2,
     ...BLUE_METADATA,
     sourceFormat: 'json',
+    creationProperty: { field: 'className' },
   },
   SAJT: {
     href: '/sap/bc/adt/applicationjob/templates',
@@ -263,6 +321,7 @@ export const SDO_REGISTRY = {
     metadataContentType: BLUES_V2,
     ...BLUE_METADATA,
     sourceFormat: 'json',
+    creationProperty: { field: 'catalogName' },
   },
   // SAP object type and its node types (RAP business object modeling): blues v2, AFF JSON source.
   RONT: {
@@ -288,6 +347,33 @@ export const SDO_REGISTRY = {
     metadataContentType: BLUES_V1,
     ...BLUE_METADATA,
     sourceFormat: 'json',
+    lowercaseName: true,
+  },
+  // Business Configuration Maintenance Object. Create, update and delete follow the blue pattern;
+  // discovery advertises no $new templates, but `$new/schema` answers. The smbc object generator
+  // remains the route when service and data model do not exist yet.
+  // Evidence: docs/research/abap-types/types/smbc.md
+  SMBC: {
+    href: '/sap/bc/adt/bct/smbctyp',
+    label: 'Business Configuration Maintenance Object',
+    createType: 'SMBC/TYP',
+    metadataContentType: BLUES_V1,
+    ...BLUE_METADATA,
+    sourceFormat: 'json',
+    lowercaseName: true,
+    schemaCheck: true,
+  },
+  UIPG: {
+    href: '/sap/bc/adt/fiori/uipgtyp',
+    label: 'Launchpad Page Template',
+    createType: 'UIPG/TYP',
+    metadataContentType: BLUES_V2,
+    ...BLUE_METADATA,
+    requireDiscovery: true,
+    sourceFormat: 'json',
+    lowercaseName: true,
+    creationProperty: { field: 'title', maxLength: 100 },
+    schemaCheck: 'full',
   },
 } satisfies Record<(typeof SDO_TYPES)[number], SdoRegistryEntry>;
 
@@ -300,6 +386,16 @@ export function isServerDrivenObjectType(code: string): boolean {
   return Object.hasOwn(SDO_REGISTRY, code);
 }
 
+export function isServerDrivenReadType(code: string): boolean {
+  return code === 'PCFN' || isServerDrivenObjectType(code);
+}
+
+function findReadEntry(
+  code: string,
+): Pick<SdoRegistryEntry, 'href' | 'metadataContentType' | 'discoveryMarker' | 'requireDiscovery'> | undefined {
+  return code === 'PCFN' ? PCFN_READ : REGISTRY_BY_CODE[code];
+}
+
 /** Registry lookup that throws a clean 400 for an unknown code (shared by every engine fn). */
 function sdoEntry(code: string): SdoRegistryEntry {
   const entry = REGISTRY_BY_CODE[code];
@@ -310,7 +406,17 @@ function sdoEntry(code: string): SdoRegistryEntry {
 /** ADT object URL for a server-driven object: collection href + url-encoded name. */
 export function serverDrivenObjectUrl(code: string, name: string): string {
   if (code === 'TABL/DTI') parseTableIndexName(name);
-  return `${sdoEntry(code).href}/${encodeObjectNameSegment(code === 'TABL/DTI' ? name.toLowerCase() : name)}`;
+  return objectUrlForEntry(sdoEntry(code), name);
+}
+
+function objectUrlForEntry(entry: Pick<SdoRegistryEntry, 'href' | 'lowercaseName'>, name: string): string {
+  return `${entry.href}/${encodeObjectNameSegment(entry.lowercaseName ? name.toLowerCase() : name)}`;
+}
+
+/** Full source schema on create. For UIPG, `$new/schema` only describes the wizard. */
+export function serverDrivenCreateSchemaUrl(code: string): string {
+  const entry = sdoEntry(code);
+  return `${entry.href}/${entry.schemaCheck === 'full' ? '$schema' : '$new/schema'}`;
 }
 
 /**
@@ -318,8 +424,13 @@ export function serverDrivenObjectUrl(code: string, name: string): string {
  * where the metadata root's packageRef only renders under this Accept) and the create POST
  * Content-Type. Per type (EVTO → blues v2, DTDC → its own dtdc type). Throws for an unknown code.
  */
-export function serverDrivenMetadataContentType(code: string): string {
-  return sdoEntry(code).metadataContentType;
+export async function serverDrivenMetadataContentType(
+  http: AdtHttpClient,
+  safety: SafetyConfig,
+  code: string,
+): Promise<string> {
+  const support = code === 'COTA' && (await ensureServerDrivenSupport(http, safety, code));
+  return support ? support.metadataContentType : sdoEntry(code).metadataContentType;
 }
 
 /**
@@ -330,19 +441,23 @@ export function serverDrivenMetadataContentType(code: string): string {
  * Version-agnostic: `discoveryMarker` is a substring, so it matches v1 and v2.
  */
 export function supportsServerDrivenObject(http: AdtHttpClient, code: string): boolean | undefined {
-  const entry = REGISTRY_BY_CODE[code];
+  const entry = findReadEntry(code);
   if (!entry) return false;
   if (!http.hasDiscoveryData()) return undefined;
-  return (http.discoveryAcceptFor(entry.href) ?? '').includes(entry.discoveryMarker);
+  if (entry.requireDiscovery && !http.hasDiscoveryCollection(entry.href)) return false;
+  const accept = http.discoveryAcceptFor(entry.href);
+  // SAP lists a collection without media types for a user who may not create the object type.
+  if (!accept && http.hasDiscoveryCollection(entry.href)) return undefined;
+  return (accept ?? '').includes(entry.discoveryMarker);
 }
 
 /**
- * Resolve SDO availability, fetching ADT discovery when it has not been loaded yet.
+ * Return the supported metadata media type, or false when the collection is unavailable.
  *
- * The sync check returns `undefined` on a cold discovery map — which the CLI always is
- * (`handleToolCall` runs without the startup probe). Callers that treated only an explicit `false`
- * as "unavailable" therefore fell through to the request and surfaced a raw 404 with a "verify the
- * name exists" hint, when in truth the object type does not exist on that release.
+ * The sync check returns `undefined` on a cold discovery map. Direct CLI calls normally probe
+ * before dispatch, but the map may stay cold if the probe is skipped or fails to populate it.
+ * Callers that treated only an explicit `false` as "unavailable" fell through to the request and
+ * surfaced a raw 404 with a "verify the name exists" hint for a type absent on that release.
  *
  * `safety` is REQUIRED: fetchDiscoveryDocument issues an unguarded GET, and this runs inside a tool
  * call, so it must pass the safety ceiling. Read is always permitted at that layer today, so this is
@@ -351,26 +466,38 @@ export function supportsServerDrivenObject(http: AdtHttpClient, code: string): b
  * before every tool call, and writing to the shared client would leak one user's capability view
  * under the non-strict principal-propagation fallback.
  *
- * Still-unknown resolves to `true` (proceed): `hasDiscoveryData()` cannot tell "discovery
- * unreachable" from "discovery empty", and failing closed would break every SDO read on a system
- * where /sap/bc/adt/discovery is 403'd. This gate only improves the error message — the real
- * controls are checkOperation and the package allowlist.
+ * Older types keep their known-path fallback when discovery is unreachable. Types that require
+ * discovery need the exact collection. SAP permissions and the package allowlist apply in both cases.
+ *
+ * Re-check a cached negative with the caller's identity. Keep it if the caller supplies no evidence.
  */
 export async function ensureServerDrivenSupport(
   http: AdtHttpClient,
   safety: SafetyConfig,
   code: string,
-): Promise<boolean> {
-  const known = supportsServerDrivenObject(http, code);
-  if (known !== undefined) return known;
-  const entry = REGISTRY_BY_CODE[code];
+): Promise<{ metadataContentType: string; discovery?: DiscoveryMap } | false> {
+  const entry = findReadEntry(code);
   if (!entry) return false;
-  checkOperation(safety, OperationType.Read, 'FetchDiscovery');
-  const { map } = await fetchDiscoveryDocument(http); // never throws
-  // Empty map = discovery unreachable, NOT "collection absent" — those must not collapse together,
-  // or a 403'd discovery would block every SDO read. A populated map lacking the href IS unsupported.
-  if (map.size === 0) return true;
-  return (resolveAcceptType(map, entry.href) ?? '').includes(entry.discoveryMarker);
+  const cached = supportsServerDrivenObject(http, code);
+  let accept = http.discoveryAcceptFor(entry.href);
+  let discovery: DiscoveryMap | undefined;
+  if (cached !== true) {
+    checkOperation(safety, OperationType.Read, 'FetchDiscovery');
+    const { map } = await fetchDiscoveryDocument(http);
+    if (map.size === 0) {
+      return cached === false || entry.requireDiscovery
+        ? false
+        : { metadataContentType: entry.metadataContentType, discovery: map };
+    }
+    discovery = map;
+    if (entry.requireDiscovery && !map.has(entry.href)) return false;
+    accept = entry.requireDiscovery ? map.get(entry.href)?.[0] : resolveAcceptType(map, entry.href);
+    if (accept ? !accept.includes(entry.discoveryMarker) : !map.has(entry.href)) return false;
+  }
+  return {
+    metadataContentType: code === 'COTA' && accept === BLUES_V2 ? BLUES_V2 : entry.metadataContentType,
+    discovery,
+  };
 }
 
 /** Shared "this release does not have this type" message for the three SDO entry points. */
@@ -380,6 +507,185 @@ export function serverDrivenUnavailableMessage(tool: string, code: string): stri
     'These types are discovery-gated and depend on the SAP release / support package ' +
     '(e.g. DTSC/CSNM/EVTO ship on ABAP Platform 2025 / SAP_BASIS 8.16+, while DTDC/DSFD/EVTB and UIAD backports also ship on S/4HANA 2023 / 758).'
   );
+}
+
+function confirmServerDrivenVersion(
+  metadata: ServerDrivenObjectMetadata,
+  code: string,
+  name: string,
+  version?: string,
+) {
+  // SAP can substitute the other version when the requested one does not exist.
+  if (version && metadata.version !== version) {
+    throw new AdtError(
+      `Cannot confirm ${version} version of ${code} ${name}: SAP metadata reports ${metadata.version || 'no version'}. ` +
+        'No source returned. Use version="auto" for the available developer view.',
+    );
+  }
+}
+
+/**
+ * SAP 816 returns the available version when the requested form version does not exist.
+ * Only a successful metadata response identifying this form and version proves that fallback.
+ */
+export async function readFormVersion(
+  http: AdtHttpClient,
+  safety: SafetyConfig,
+  name: string,
+  requested: 'active' | 'inactive',
+): Promise<'active' | 'inactive'> {
+  checkOperation(safety, OperationType.Read, 'ReadFormVersion');
+  const entry = SDO_REGISTRY.SFPF;
+  const response = await http.get(`${serverDrivenObjectUrl('SFPF', name)}?version=${requested}`, {
+    Accept: entry.metadataContentType,
+    'Cache-Control': 'no-cache',
+  });
+  const metadata = parseServerDrivenMetadata(response.body, entry.metadataRootLocalName);
+  if (
+    metadata.name.toUpperCase() !== name.toUpperCase() ||
+    metadata.type !== entry.createType ||
+    (metadata.version !== 'active' && metadata.version !== 'inactive')
+  ) {
+    throw new AdtError(`SAP returned unexpected version metadata for form ${name}.`);
+  }
+  return metadata.version;
+}
+
+/**
+ * SFPF source save of an active form, as Eclipse ADT does it (816): PUT the AFF source, then PUT the
+ * active metadata back under the same lock. The metadata PUT gives the new inactive version the
+ * layout; without it activation fails with "Please upload layout". SAP takes the description only
+ * from `adtcore:description`, so the metadata carries `header.description` of the source.
+ * Returns undefined for a form without an active version (source PUT only). Refuses a pending draft.
+ */
+async function activeFormMetadataForSave(
+  session: AdtHttpClient,
+  safety: SafetyConfig,
+  name: string,
+  source: string,
+): Promise<string | undefined> {
+  // An explicit inactive lookup also sees drafts which the developer view can hide.
+  if ((await readFormVersion(session, safety, name, 'inactive')) === 'inactive') {
+    if ((await readFormVersion(session, safety, name, 'active')) === 'inactive') return undefined;
+    throw new AdtError(
+      `Cannot update the AFF source of form ${name}: it has an active version and a pending inactive version, ` +
+        'which may have lost its layout (SAP_BASIS 816). Review the draft first. If ready, use SAPActivate. If activation fails, resolve it in ADT.',
+    );
+  }
+  const entry = SDO_REGISTRY.SFPF;
+  const response = await session.get(`${serverDrivenObjectUrl('SFPF', name)}?version=active`, {
+    Accept: entry.metadataContentType,
+    'Cache-Control': 'no-cache',
+  });
+  const metadata = parseServerDrivenMetadata(response.body, entry.metadataRootLocalName);
+  if (
+    metadata.name.toUpperCase() !== name.toUpperCase() ||
+    metadata.type !== entry.createType ||
+    metadata.version !== 'active'
+  ) {
+    throw new AdtError(`SAP returned unexpected active metadata for form ${name}. Nothing was saved.`);
+  }
+  let description: unknown;
+  try {
+    description = (JSON.parse(source) as { header?: { description?: unknown } } | null)?.header?.description;
+  } catch {
+    // The source PUT reports invalid JSON; keep the stored description.
+  }
+  // SAP 816 accepts a blank AFF description but rejects a blank metadata description after saving the source.
+  return typeof description === 'string' && description.trim()
+    ? withRootDescription(response.body, entry.metadataRootQName, description)
+    : response.body;
+}
+
+/** Set `adtcore:description` on the metadata root element (replaced in place, or added). */
+function withRootDescription(xml: string, rootQName: string, description: string): string {
+  const root = new RegExp(`<${rootQName}\\b[^>]*>`).exec(xml);
+  if (!root) throw new AdtError(`SAP returned metadata without a ${rootQName} element.`);
+  const attribute = `adtcore:description="${escapeXmlAttr(description)}"`;
+  const existing = /(\s)adtcore:description="[^"]*"/;
+  const tag = existing.test(root[0])
+    ? root[0].replace(existing, (_, space: string) => `${space}${attribute}`)
+    : `<${rootQName} ${attribute}${root[0].slice(rootQName.length + 1)}`;
+  return xml.slice(0, root.index) + tag + xml.slice(root.index + root[0].length);
+}
+
+/** The AFF source of an active form was saved, but its metadata wasn't: the draft may have no layout. */
+export class SfpfMetadataSaveError extends AdtError {}
+
+async function putActiveFormMetadata(session: AdtHttpClient, url: string, name: string, xml: string): Promise<void> {
+  let failure: string;
+  try {
+    const { statusCode } = await session.put(url, xml, SDO_REGISTRY.SFPF.metadataContentType);
+    if (statusCode === 200 || statusCode === 204) return;
+    failure = `HTTP ${statusCode}`;
+  } catch (error) {
+    // Only the status: the error message carries the request URL with the lock handle.
+    failure = error instanceof AdtApiError ? `HTTP ${error.statusCode}` : 'request failed';
+  }
+  throw new SfpfMetadataSaveError(
+    `SFPF ${name}: the AFF source was saved, but the metadata save failed (${failure}). The pending inactive ` +
+      'version may have no layout and fail to activate. Check the form in ADT.',
+  );
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parsePcfnSource(response: AdtResponse): Record<string, unknown> {
+  const media = response.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+  if (media !== 'application/json') throw new AdtError('SAP returned an unexpected media type for the PCFN source.');
+  let source: unknown;
+  try {
+    source = JSON.parse(response.body);
+  } catch {
+    throw new AdtError('SAP returned invalid JSON source for the predefined field enabling.');
+  }
+  if (
+    !isJsonObject(source) ||
+    typeof source.formatVersion !== 'string' ||
+    !source.formatVersion ||
+    !isJsonObject(source.header) ||
+    !isJsonObject(source.persistence) ||
+    typeof source.persistence.databaseTable !== 'string' ||
+    typeof source.persistence.persistenceInclude !== 'string' ||
+    typeof source.persistence.fieldPrefix !== 'string' ||
+    !Array.isArray(source.predefinedFields) ||
+    !source.predefinedFields.every(isJsonObject) ||
+    !Array.isArray(source.relatedViewEntities) ||
+    !source.relatedViewEntities.every(isJsonObject)
+  ) {
+    throw new AdtError('SAP returned an unexpected JSON source structure for the predefined field enabling.');
+  }
+  return source;
+}
+
+async function readPcfn(
+  http: AdtHttpClient,
+  name: string,
+  version?: 'active' | 'inactive',
+): Promise<ServerDrivenObjectResult> {
+  const url = objectUrlForEntry(PCFN_READ, name);
+  const query = version ? `?version=${version}` : '';
+  const options = { responseBudget: new DataResponseBudget(PCFN_MAX_BYTES, 'pcfn-read', true) };
+  const meta = await http.get(`${url}${query}`, { Accept: PCFN_READ.metadataContentType }, options);
+  const metadata = parseServerDrivenMetadata(meta.body, PCFN_READ.metadataRootLocalName);
+  if (metadata.type !== 'PCFN/PCF' || metadata.name.toUpperCase() !== name.toUpperCase()) {
+    throw new AdtError('SAP returned unexpected metadata for the predefined field enabling name or type.');
+  }
+  if (
+    !metadata.package ||
+    metadata.package.trim() !== metadata.package ||
+    !DIRECT_PACKAGE_NAME.test(metadata.package)
+  ) {
+    throw new AdtError('SAP did not report a valid package for the predefined field enabling.');
+  }
+  if (metadata.version !== 'active' && metadata.version !== 'inactive') {
+    throw new AdtError('SAP did not report an active or inactive version for the predefined field enabling.');
+  }
+  confirmServerDrivenVersion(metadata, 'PCFN', name, version);
+  const source = await http.get(`${url}/source/main${query}`, { Accept: 'application/json' }, options);
+  return { ...metadata, source: parsePcfnSource(source) };
 }
 
 /**
@@ -394,23 +700,20 @@ export async function getServerDrivenObject(
   code: string,
   name: string,
   version?: 'active' | 'inactive',
+  metadataContentType?: string,
 ): Promise<ServerDrivenObjectResult> {
   checkOperation(safety, OperationType.Read, 'GetServerDrivenObject');
+  if (code === 'PCFN') return readPcfn(http, name, version);
   const entry = sdoEntry(code);
   const objUrl = serverDrivenObjectUrl(code, name);
 
   const selectedVersion = version ?? (code === 'TABL/DTI' ? 'inactive' : undefined);
   const query = selectedVersion ? `?version=${selectedVersion}` : '';
-  const metaResp = await http.get(`${objUrl}${query}`, { Accept: entry.metadataContentType });
+  const metaResp = await http.get(`${objUrl}${query}`, {
+    Accept: metadataContentType ?? (await serverDrivenMetadataContentType(http, safety, code)),
+  });
   const metadata = parseServerDrivenMetadata(metaResp.body, entry.metadataRootLocalName);
-
-  // SAP can substitute the other version when the requested one does not exist.
-  if (version && metadata.version !== version) {
-    throw new AdtError(
-      `Cannot confirm ${version} version of ${code} ${name}: SAP metadata reports ${metadata.version || 'no version'}. ` +
-        'No source returned. Use version="auto" for the available developer view.',
-    );
-  }
+  confirmServerDrivenVersion(metadata, code, name, version);
 
   const srcResp = await http.get(`${objUrl}/source/main${query}`, { Accept: 'application/json, */*' });
   let source: unknown = srcResp.body;
@@ -436,12 +739,29 @@ export async function getServerDrivenObject(
  */
 export type UiadLanguageVersion = 'standard' | 'keyUser' | 'cloudDevelopment';
 
+/**
+ * Types whose create body carries `adtcore:abapLanguageVersion`. SFPF: SAP takes the version only from
+ * the create body (the AFF header is not applied), and the released form reader CL_FP_FORM_READER
+ * refuses forms that are not ABAP for Cloud Development (live 816).
+ */
+const CREATE_LANGUAGE_VERSION_TYPES = new Set(['UIAD', 'SFPF']);
+const LANGUAGE_VERSIONS: readonly string[] = ['standard', 'keyUser', 'cloudDevelopment'];
+
+/** `header.abapLanguageVersion` of an AFF JSON source when it is a known value; otherwise undefined. */
+export function affHeaderLanguageVersion(json: unknown): UiadLanguageVersion | undefined {
+  const header = (json as { header?: { abapLanguageVersion?: unknown } } | null | undefined)?.header;
+  const version = header?.abapLanguageVersion;
+  return typeof version === 'string' && LANGUAGE_VERSIONS.includes(version)
+    ? (version as UiadLanguageVersion)
+    : undefined;
+}
+
 export function buildServerDrivenMetadataXml(
   code: string,
   name: string,
   pkg: string,
   description: string,
-  uiadLanguageVersion?: UiadLanguageVersion,
+  languageVersion?: UiadLanguageVersion,
   creationProperties?: Record<string, string>,
 ): string {
   const entry = sdoEntry(code);
@@ -451,7 +771,7 @@ export function buildServerDrivenMetadataXml(
       ? `  <adtcore:containerRef adtcore:name="${escapeXmlAttr(parseTableIndexName(name).table)}" adtcore:type="TABL/DT" adtcore:uri="${escapeXmlAttr(tableIndexParentUrl(name))}"/>\n`
       : '';
   return `<?xml version="1.0" encoding="UTF-8"?>
-<${entry.metadataRootQName} xmlns:${prefix}="${entry.metadataNamespace}" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:type="${escapeXmlAttr(entry.createType)}" adtcore:name="${escapeXmlAttr(name)}" adtcore:description="${escapeXmlAttr(description)}"${code === 'UIAD' && uiadLanguageVersion ? ` adtcore:abapLanguageVersion="${escapeXmlAttr(uiadLanguageVersion)}"` : ''}>
+<${entry.metadataRootQName} xmlns:${prefix}="${entry.metadataNamespace}" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:type="${escapeXmlAttr(entry.createType)}" adtcore:name="${escapeXmlAttr(name)}" adtcore:description="${escapeXmlAttr(description)}"${CREATE_LANGUAGE_VERSION_TYPES.has(code) && languageVersion ? ` adtcore:abapLanguageVersion="${escapeXmlAttr(languageVersion)}"` : ''}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(pkg)}"/>
 ${container}${creationProperties ? `  <blue:additionalCreationProperties><adtcore:content adtcore:type="application/vnd.sap.adt.objecttype.new.content.additional.v1+json">${escapeXmlAttr(JSON.stringify(creationProperties))}</adtcore:content></blue:additionalCreationProperties>\n` : ''}</${entry.metadataRootQName}>`;
 }
@@ -478,8 +798,9 @@ export async function createServerDrivenObject(
     package: string;
     description: string;
     transport?: string;
-    uiadLanguageVersion?: UiadLanguageVersion;
+    languageVersion?: UiadLanguageVersion;
     creationProperties?: Record<string, string>;
+    metadataContentType?: string;
   },
 ): Promise<string> {
   checkOperation(safety, OperationType.Create, 'CreateServerDrivenObject');
@@ -489,11 +810,16 @@ export async function createServerDrivenObject(
     name,
     opts.package,
     opts.description,
-    opts.uiadLanguageVersion,
+    opts.languageVersion,
     opts.creationProperties,
   );
   const url = opts.transport ? `${entry.href}?corrNr=${encodeURIComponent(opts.transport)}` : entry.href;
-  const resp = await postCreate(http, url, body, entry.metadataContentType);
+  const resp = await postCreate(
+    http,
+    url,
+    body,
+    opts.metadataContentType ?? (await serverDrivenMetadataContentType(http, safety, code)),
+  );
   return resp.body;
 }
 
@@ -517,12 +843,16 @@ export async function updateServerDrivenObjectSource(
   await http.withStatefulSession(async (session) => {
     const lock = await lockObject(session, safety, objUrl, 'MODIFY');
     const transport = opts.transport ?? (lock.corrNr || undefined);
+    let unconfirmedStatus: number | undefined;
     let unlockError: unknown;
+    let metadataError: SfpfMetadataSaveError | undefined;
     try {
+      // Read under the same modify lock as the PUTs.
+      const formMetadata = code === 'SFPF' ? await activeFormMetadataForSave(session, safety, name, source) : undefined;
       const params = [`lockHandle=${encodeURIComponent(lock.lockHandle)}`];
       if (transport) params.push(`corrNr=${encodeURIComponent(transport)}`);
       opts.onSourceWrite?.('attempted');
-      await session.put(
+      const { statusCode } = await session.put(
         `${objUrl}/source/main?${params.join('&')}`,
         source,
         serverDrivenSourceContentType(code),
@@ -530,7 +860,18 @@ export async function updateServerDrivenObjectSource(
         // Keep an uncertain index save as one attempt; report its state instead of replaying it.
         code === 'TABL/DTI' ? { retryTransientErrors: false } : undefined,
       );
-      opts.onSourceWrite?.('confirmed');
+      // HTTP 200 and 204 confirm an existing resource's PUT (RFC 9110 §9.3.4).
+      if (statusCode === 200 || statusCode === 204) opts.onSourceWrite?.('confirmed');
+      else unconfirmedStatus = statusCode;
+      if (formMetadata !== undefined && unconfirmedStatus === undefined) {
+        try {
+          await putActiveFormMetadata(session, `${objUrl}?${params.join('&')}`, name, formMetadata);
+        } catch (error) {
+          // Reported after the unlock, together with an unlock failure if there is one.
+          if (!(error instanceof SfpfMetadataSaveError)) throw error;
+          metadataError = error;
+        }
+      }
     } finally {
       try {
         await unlockObject(session, objUrl, lock.lockHandle);
@@ -543,7 +884,23 @@ export async function updateServerDrivenObjectSource(
         opts.onUnlockFailure?.();
       }
     }
-    // Reached only when the PUT succeeded. A failed PUT keeps its original exception.
+    // A thrown PUT error still takes precedence over any unlock error.
+    if (unconfirmedStatus !== undefined) {
+      const response =
+        unconfirmedStatus === 202
+          ? 'SAP accepted the source update (HTTP 202).'
+          : `SAP returned unexpected HTTP ${unconfirmedStatus} for the source update.`;
+      const unlockStatus = unlockError instanceof AdtApiError ? ` (HTTP ${unlockError.statusCode})` : '';
+      const cleanup = unlockError === undefined ? '' : ` Unlock failed${unlockStatus} and a SAP lock may remain.`;
+      throw new AdtError(`${response} The source save is unconfirmed.${cleanup} Read the object before editing again.`);
+    }
+    if (metadataError !== undefined) {
+      if (unlockError === undefined) throw metadataError;
+      const unlockStatus = unlockError instanceof AdtApiError ? ` (HTTP ${unlockError.statusCode})` : '';
+      throw new SfpfMetadataSaveError(
+        `${metadataError.message} Unlock failed${unlockStatus} and a SAP lock may remain.`,
+      );
+    }
     if (unlockError !== undefined) throw unlockError;
   });
 }
@@ -554,13 +911,14 @@ async function checkServerDrivenDeletion(
   safety: SafetyConfig,
   objUrl: string,
   lockHandle: string,
+  discovery?: DiscoveryMap,
 ): Promise<void> {
   const path = '/sap/bc/adt/deletion/check';
   const contentType = 'application/vnd.sap.adt.deletion.check.request.v1+xml';
   checkOperation(safety, OperationType.Read, 'CheckDeletion');
   let advertised = http.discoveryAcceptFor(path);
-  if (!http.hasDiscoveryData()) {
-    const { map } = await fetchDiscoveryDocument(http);
+  if (discovery || !http.hasDiscoveryData()) {
+    const map = discovery ?? (await fetchDiscoveryDocument(http)).map;
     if (map.size === 0) throw new AdtError('Deletion check availability could not be determined. No DELETE was sent.');
     advertised = resolveAcceptType(map, path);
   }
@@ -602,15 +960,20 @@ export async function deleteServerDrivenObject(
   safety: SafetyConfig,
   code: string,
   name: string,
-  opts: ServerDrivenWriteOptions = {},
+  opts: ServerDrivenWriteOptions & { metadataContentType?: string; discovery?: DiscoveryMap } = {},
 ): Promise<void> {
   checkOperation(safety, OperationType.Delete, 'DeleteServerDrivenObject');
+  let { metadataContentType, discovery } = opts;
+  if (code === 'COTA' && !metadataContentType) {
+    const support = await ensureServerDrivenSupport(http, safety, code);
+    if (support) ({ metadataContentType, discovery } = support);
+  }
   const objUrl = serverDrivenObjectUrl(code, name);
   await http.withStatefulSession(async (session) => {
     const lock = await lockObject(session, safety, objUrl, 'MODIFY');
     const transport = opts.transport ?? (lock.corrNr || undefined);
     try {
-      await checkServerDrivenDeletion(session, safety, objUrl, lock.lockHandle);
+      await checkServerDrivenDeletion(session, safety, objUrl, lock.lockHandle, discovery);
       let url = `${objUrl}?lockHandle=${encodeURIComponent(lock.lockHandle)}`;
       if (transport) url += `&corrNr=${encodeURIComponent(transport)}`;
       await session.delete(url);
@@ -626,7 +989,10 @@ export async function deleteServerDrivenObject(
   try {
     await http.get(
       objUrl,
-      { Accept: serverDrivenMetadataContentType(code), 'Cache-Control': 'no-cache' },
+      {
+        Accept: metadataContentType ?? sdoEntry(code).metadataContentType,
+        'Cache-Control': 'no-cache',
+      },
       { suppressNotFoundLog: true },
     );
   } catch (error) {

@@ -2,6 +2,7 @@
  * SAPWrite actions — create + batch_create.
  */
 
+import { apiCatalogAvailable, apiCatalogUnavailableMessage } from '../../adt/api-packages.js';
 import {
   createObject,
   lockObject,
@@ -24,6 +25,7 @@ import { type FmParameter, findFmHeader, spliceFmSignature } from '../../adt/fm-
 import { checkOperation, checkPackage, OperationType } from '../../adt/safety.js';
 import { isServerDrivenObjectType } from '../../adt/server-driven.js';
 import { getTransport } from '../../adt/transport.js';
+import type { MessageClassMessage } from '../../adt/types.js';
 import { escapeXmlAttr, getNestedArray, parseFunctionModuleProperties, parseXml } from '../../adt/xml-parser.js';
 import { validateAffHeader } from '../../aff/validator.js';
 import { activationDetailMatchesObject } from '../activation-results.js';
@@ -38,6 +40,7 @@ import {
 } from '../feature-cache.js';
 import { resolveFmDescriptionLanguage } from '../function-parameter-language.js';
 import type { FunctionProcessingType, FunctionUpdateTaskKind } from '../function-processing.js';
+import { includeActivationUrl } from '../include-group.js';
 import {
   canonicalTablType,
   functionGroupObjectUrl,
@@ -48,7 +51,9 @@ import {
   sourceUrlForType,
 } from '../object-types.js';
 import { errorResult, type ToolResult, textResult } from '../shared.js';
+import { activationTextsForObject, tablActivationDiagnostic } from '../tabl-activation-diagnostics.js';
 import {
+  assertClassMethodLayout,
   buildCreateXml,
   createContentTypeForType,
   DOMA_WRITE_UNAVAILABLE_HINT,
@@ -77,6 +82,7 @@ import {
 } from './batch-results.js';
 import type { SapWriteContext } from './context.js';
 import { resolveCreateTransport } from './create-transport.js';
+import { verifySavedMessages } from './message-class.js';
 import { postCreateError } from './post-create-error.js';
 
 const FUNCTION_MODULE_MEDIA_TYPE = /^application\/vnd\.sap\.adt\.functions\.fmodules(?:\.v\d+)?\+xml\b/i;
@@ -270,6 +276,16 @@ function ttypPostCreateFailureHint(name: string): string {
   );
 }
 
+function msagPostCreateFailureHint(name: string): string {
+  return (
+    `MSAG ${name} was created. In a transportable package it is recorded in the request. ` +
+    'Check its messages with SAPRead first; do not repeat create. ' +
+    `If messages are missing, run SAPWrite(action="update", type="MSAG", name="${name}", messages=[…]) ` +
+    'with the messages from the create request, or delete the class. ' +
+    'If an edit lock remains, release it in ADT/SM12 before retrying.'
+  );
+}
+
 async function putTtypMetadataAfterCreate(
   ctx: SapWriteContext,
   objectUrl: string,
@@ -343,6 +359,9 @@ const KTD_REF_OBJECT_TYPES_ROUTABLE_BY_ARC = new Set([
   'DEVC/K',
   'RONT/ROT',
   'SMBC/TYP',
+  // API package / API package assignment: plain type, lowercase URI (Eclipse ADT 3.60 on 8.16).
+  'SOD1',
+  'SOD2',
   'SRVB/SVB',
   'SRVD/SRV',
 ]);
@@ -363,11 +382,9 @@ const KTD_REF_OBJECT_TYPES_SAP_DOCUMENTATION_SCOPE = new Set([
   'EEEC/EVC',
   'EVTB/EVB',
   'PARA/R',
-  'SOD1',
-  'SOD2',
 ]);
 
-const KTD_REF_OBJECT_TYPES_HINT = 'DDLS/DF, BDEF/BDO, SRVD/SRV, SRVB/SVB, DEVC/K, SMBC/TYP, RONT/ROT';
+const KTD_REF_OBJECT_TYPES_HINT = 'DDLS/DF, BDEF/BDO, SRVD/SRV, SRVB/SVB, DEVC/K, SMBC/TYP, RONT/ROT, SOD1, SOD2';
 const KTD_SAP_DOCUMENTATION_SCOPE_HINT =
   'APIC/TYP, BDEF/*, CFDB/CFB, CFDG/CFG, CFDS/CFS, CHKO/TYP, DDLA/ADF, DDLS/DF, DEVC/K, ' +
   'DRTY/STY, DSFD/SCF, EEEC/EVC, EVTB/EVB, PARA/R, RONT/ROT, SMBC/TYP, SOD1, SOD2, ' +
@@ -529,6 +546,7 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
   if (type === 'ENQU' && isLockObjectsEndpointAvailable() === false) return errorResult(ENQU_WRITE_UNAVAILABLE_HINT);
   if (type === 'ENHO' && isEnhoXhbEndpointAvailable() === false) return errorResult(ENHO_WRITE_UNAVAILABLE_HINT);
   if (type === 'MSAG' && name.length > MSAG_MAX_NAME_LENGTH) return errorResult(MSAG_NAME_TOO_LONG);
+  assertClassMethodLayout(type, name, source, config);
   // FUNC and FUGR structural includes both INHERIT the parent group's package — SAP ignores
   // _package for them — so the allowlist must be checked against the group's real package.
   // Gating on args.package here would let a caller write into a disallowed package by claiming $TMP.
@@ -595,6 +613,11 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
       return errorResult(
         `"refObjectType" is required for SKTD/KTD create — the ADT type+subtype of the parent object being documented (for example: ${KTD_REF_OBJECT_TYPES_HINT}).`,
       );
+    }
+    if (refType === 'SOD1' || refType === 'SOD2') {
+      if (resolveWriteSystemType(config, client) === 'btp')
+        return errorResult(`KTD creation on ${refType} is supported only on-premise.`);
+      if (!apiCatalogAvailable(client.http, refType)) return errorResult(apiCatalogUnavailableMessage(refType));
     }
     const refTypeError = validateKtdRefObjectType(refType);
     if (refTypeError) return errorResult(refTypeError);
@@ -727,6 +750,7 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
   // BTP/Steampunk needs cloud-correct create XML (G-3) and a real responsible user (G-5).
   const systemType = resolveWriteSystemType(config, client);
   const cloud = systemType === 'btp';
+  if (cloud && args.language) return errorResult('MSAG language requires a single on-premise target.');
   const responsible = config.username || (await client.getEffectiveUser());
   if (type === 'ENHO') await prepareEnhoCreateProperties(client, metadataProperties, name);
   const body = buildCreateXml(type, name, pkg, description, metadataProperties, config.language, responsible, cloud);
@@ -762,8 +786,8 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
     throw createErr;
   }
 
-  // Cache the session's internal ABAP user (createdBy of this cloud create) for BTP package create —
-  // no whoami endpoint exists. Best-effort, once per session: try the 201 body, then one GET.
+  // Keep createdBy as a fallback for BTP package create if ADT system information is unavailable.
+  // Try the 201 body first, then one GET.
   if (cloud && !client.getInternalUser()) {
     try {
       const createdBy =
@@ -771,7 +795,7 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
         (await client.http.get(objectUrl)).body.match(/adtcore:createdBy="([^"]*)"/)?.[1];
       client.noteInternalUser(createdBy);
     } catch {
-      // opportunistic only — package create falls back to an explicit `responsible`
+      // Best effort: package create can still use ADT system information or an explicit responsible.
     }
   }
 
@@ -816,22 +840,36 @@ export async function writeActionCreate(ctx: SapWriteContext): Promise<ToolResul
     // MSAG: POST creates empty container — follow-up PUT to write messages
     if (type === 'MSAG' && Array.isArray(metadataProperties.messages) && metadataProperties.messages.length > 0) {
       const ct = vendorContentTypeForType(type);
-      await client.http.withStatefulSession(async (session) => {
-        const lock = await lockObject(
-          session,
-          client.safety,
-          objectUrl,
-          'MODIFY',
-          getCachedFeatures()?.abapRelease,
-          systemType,
-        );
-        const lockTransport = effectiveTransport ?? (lock.corrNr || undefined);
-        try {
-          await updateObject(session, client.safety, objectUrl, body, lock.lockHandle, ct, lockTransport);
-        } finally {
-          await unlockObject(session, objectUrl, lock.lockHandle);
-        }
-      });
+      try {
+        await client.withStatefulSession(async (current) => {
+          const session = current.http;
+          const lock = await lockObject(
+            session,
+            client.safety,
+            objectUrl,
+            'MODIFY',
+            getCachedFeatures()?.abapRelease,
+            systemType,
+          );
+          const lockTransport = effectiveTransport ?? (lock.corrNr || undefined);
+          try {
+            await updateObject(session, client.safety, objectUrl, body, lock.lockHandle, ct, lockTransport);
+            if (typeof args.language === 'string')
+              await verifySavedMessages(
+                current,
+                name,
+                [],
+                metadataProperties.messages as MessageClassMessage[],
+                args.language,
+                args.language,
+              );
+          } finally {
+            await unlockObject(session, objectUrl, lock.lockHandle);
+          }
+        });
+      } catch (err) {
+        throw postCreateError(ctx, err, 'MSAG', name, msagPostCreateFailureHint(name));
+      }
     }
     if (type === 'ENHO') {
       try {
@@ -1004,6 +1042,7 @@ export async function writeActionBatchCreate(ctx: SapWriteContext): Promise<Tool
         warnings.push(...prepared.warnings.map((warning) => `${plan.type} ${plan.name}: ${warning}`));
       }
       if (!plan.metadataObject && plan.source && !isServerDrivenObjectType(plan.type)) {
+        assertClassMethodLayout(plan.type, plan.name, plan.source, config);
         const cds = guardCdsSyntax(plan.type, plan.source, getCachedFeatures());
         if (cds) errors.push(cds.content[0].text);
         const rap = runRapPreflightValidation(
@@ -1210,20 +1249,28 @@ export async function writeActionBatchCreate(ctx: SapWriteContext): Promise<Tool
         );
       }
       if (entry.write !== 'not_required') entry.write = 'confirmed';
-      if (activateAtEnd) {
+      if (plan.type === 'MSAG') {
+        entry.activation = 'not_required';
+      } else if (activateAtEnd) {
         writtenPlans.push(plan);
       } else {
         phase = 'activate';
         entry.activation = 'unknown';
         // Send the name like SAPActivate does: ENHO activation fails with 403 "Resource   could not be
         // locked" when the reference carries only the URI (live 816, 2026-10-07).
-        const outcome = await activate(client.http, client.safety, plan.objectUrl, { name: plan.name });
+        const outcome = await activate(client.http, client.safety, await activationUrl(plan), { name: plan.name });
         if (!outcome.success) {
           entry.activation = 'failed';
+          // Preaudit can add other objects: only this entry's details, among the messages shown, de-duplicate.
+          const diagnostic = await tablDiagnostic(
+            plan.type,
+            plan.objectUrl,
+            activationTextsForObject(outcome, plan.objectUrl, outcome.messages),
+          );
           failBatchEntry(
             entry,
             phase,
-            `activation failed: ${batchFailureMessage(outcome.messages.join('; '), config.minimalErrors)}`,
+            `activation failed: ${batchFailureMessage(`${outcome.messages.join('; ')}${diagnostic}`, config.minimalErrors)}`,
           );
           break;
         }
@@ -1243,13 +1290,27 @@ export async function writeActionBatchCreate(ctx: SapWriteContext): Promise<Tool
     }
   }
 
+  // A failed TABL activation names no field or line; SAP's check of the inactive draft does.
+  // Skipped under minimal errors, where batchFailureMessage hides SAP diagnostics anyway.
+  // On 7.50 a program include activates only in its main program.
+  async function activationUrl(plan: { type: string; name: string; objectUrl: string }): Promise<string> {
+    return plan.type === 'INCL' ? includeActivationUrl(client, plan.objectUrl) : plan.objectUrl;
+  }
+
+  async function tablDiagnostic(type: string, objectUrl: string, activationTexts: string[]): Promise<string> {
+    if (config.minimalErrors || canonicalTablType(type) !== 'TABL') return '';
+    return tablActivationDiagnostic(client, objectUrl, activationTexts, 'inline');
+  }
+
   if (activateAtEnd && writtenPlans.length > 0) {
     for (const plan of writtenPlans) plan.result.activation = 'unknown';
     try {
       const outcome = await activateBatch(
         client.http,
         client.safety,
-        writtenPlans.map((plan) => ({ type: plan.type, name: plan.name, url: plan.objectUrl })),
+        await Promise.all(
+          writtenPlans.map(async (plan) => ({ type: plan.type, name: plan.name, url: await activationUrl(plan) })),
+        ),
       );
       if (!outcome.success) {
         activationMessages.push(`${writtenPlans.length}/${writtenPlans.length} written, batch activation failed.`);
@@ -1274,9 +1335,15 @@ export async function writeActionBatchCreate(ctx: SapWriteContext): Promise<Tool
           (detail) => detail.severity === 'error' && activationDetailMatchesObject(detail.uri, plan.objectUrl),
         );
         plan.result.activation = errors.length ? 'failed' : 'unknown';
+        // De-duplicate only against the errors this entry displays; status stays SAP's attribution.
+        const diagnostic = await tablDiagnostic(
+          plan.type,
+          plan.objectUrl,
+          errors.map((detail) => detail.text),
+        );
         const message = errors.length
-          ? batchFailureMessage(errors.map((detail) => detail.text).join('; '), config.minimalErrors)
-          : 'Activation remains unknown: batch activation failed without an object-specific error.';
+          ? batchFailureMessage(`${errors.map((detail) => detail.text).join('; ')}${diagnostic}`, config.minimalErrors)
+          : `Activation remains unknown: batch activation failed without an object-specific error.${diagnostic}`;
         failBatchEntry(plan.result, 'activate', message);
       }
     } catch (err) {

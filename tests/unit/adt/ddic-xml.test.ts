@@ -485,6 +485,47 @@ describe('ddic-xml builders', () => {
       expect(xml).toContain('adtcore:description="Test &quot;class&quot; &lt;msgs&gt;"');
       expect(xml).toContain('mc:msgtext="Error: &amp;1 &lt; &amp;2 &quot;quoted&quot;"');
     });
+
+    it('preserves explicit selfExplanatory and documented flags and defaults omitted ones', () => {
+      const xml = buildMessageClassXml({
+        name: 'ZTEST',
+        description: 'Docu flags',
+        package: '$TMP',
+        messages: [
+          { number: '001', shortText: 'With long text', selfExplanatory: false, documented: true },
+          { number: '002', shortText: 'Non-self-exp without docu', selfExplanatory: false, documented: false },
+          { number: '003', shortText: 'New message' },
+        ],
+      });
+
+      expect(xml).toContain(
+        '<mc:messages mc:msgno="001" mc:msgtext="With long text" mc:selfexplainatory="false" mc:documented="true"/>',
+      );
+      expect(xml).toContain(
+        '<mc:messages mc:msgno="002" mc:msgtext="Non-self-exp without docu" mc:selfexplainatory="false" mc:documented="false"/>',
+      );
+      expect(xml).toContain(
+        '<mc:messages mc:msgno="003" mc:msgtext="New message" mc:selfexplainatory="true" mc:documented="false"/>',
+      );
+    });
+
+    it('omits unknown selfExplanatory/documented attributes when omitUnknownFlags is true', () => {
+      const xml = buildMessageClassXml({
+        name: 'ZTEST',
+        description: 'Update flags',
+        package: '$TMP',
+        omitUnknownFlags: true,
+        messages: [
+          { number: '001', shortText: 'Unknown flags' },
+          { number: '002', shortText: 'Known flags', selfExplanatory: false, documented: true },
+        ],
+      });
+
+      expect(xml).toContain('<mc:messages mc:msgno="001" mc:msgtext="Unknown flags"/>');
+      expect(xml).toContain(
+        '<mc:messages mc:msgno="002" mc:msgtext="Known flags" mc:selfexplainatory="false" mc:documented="true"/>',
+      );
+    });
   });
 
   describe('buildPackageXml', () => {
@@ -1668,8 +1709,76 @@ describe('buildTableTypeXml / parseTableType (FEAT-65)', () => {
       rowTypeDecimals: '000000',
       accessType: 'standard',
       keyKind: 'nonUnique',
+      keyDefinition: 'standard',
+      keyAlias: '',
+      keyComponents: [],
+      secondaryKeysAllowed: 'notSpecified',
+      secondaryKeys: [],
       plainStandardTable: true,
       package: 'SLDAPSYNC',
+    });
+  });
+
+  it('lists primary and secondary key components in stored order', () => {
+    // Synthetic names and text using the repeated and singleton elements observed in native GETs.
+    const xml = stringtab
+      .replace('adtcore:name="STRINGTAB"', 'adtcore:name="/NS/KEYED_ROWS"')
+      .replace('<ttyp:accessType>standard', '<ttyp:accessType>sorted')
+      .replace('<ttyp:definition>standard', '<ttyp:definition>keyComponents')
+      .replace(
+        '<ttyp:components ttyp:isVisible="false"/>',
+        `<ttyp:components ttyp:isVisible="true">
+        <ttyp:component ttyp:name="FIELD_B"/><ttyp:component ttyp:name="FIELD_A"/>
+      </ttyp:components>`,
+      )
+      .replace('<ttyp:alias/>', '<ttyp:alias>ORDER_KEY</ttyp:alias>')
+      .replace('<ttyp:allowed>notSpecified', '<ttyp:allowed>notAllowed')
+      .replace(
+        '</ttyp:secondaryKeys>',
+        `<ttyp:secondaryKey ttyp:identifier="KEY_B" ttyp:access="uniqueSorted"
+        ttyp:definition="keyComponents" ttyp:description="Sort &amp; group">
+        <ttyp:components><ttyp:component ttyp:name="FIELD_B"/></ttyp:components>
+      </ttyp:secondaryKey><ttyp:secondaryKey ttyp:identifier="KEY_A" ttyp:access="nonUniqueSorted"
+        ttyp:definition="keyComponents">
+        <ttyp:components><ttyp:component ttyp:name="FIELD_A"/><ttyp:component ttyp:name="FIELD_B"/></ttyp:components>
+      </ttyp:secondaryKey></ttyp:secondaryKeys>`,
+      );
+
+    expect(parseTableType(xml)).toMatchObject({
+      name: '/NS/KEYED_ROWS',
+      accessType: 'sorted',
+      keyKind: 'nonUnique',
+      keyDefinition: 'keyComponents',
+      keyAlias: 'ORDER_KEY',
+      keyComponents: ['FIELD_B', 'FIELD_A'],
+      secondaryKeysAllowed: 'notAllowed',
+      secondaryKeys: [
+        {
+          name: 'KEY_B',
+          access: 'uniqueSorted',
+          definition: 'keyComponents',
+          description: 'Sort & group',
+          components: ['FIELD_B'],
+        },
+        { name: 'KEY_A', access: 'nonUniqueSorted', definition: 'keyComponents', components: ['FIELD_A', 'FIELD_B'] },
+      ],
+      plainStandardTable: false,
+    });
+  });
+
+  it('keeps unlisted key values and reads a single secondary key under notSpecified', () => {
+    const xml = stringtab.replace('<ttyp:definition>standard', '<ttyp:definition>anotherDefinition').replace(
+      '</ttyp:secondaryKeys>',
+      `<ttyp:secondaryKey ttyp:identifier="KEY_B" ttyp:access="anotherAccess"
+        ttyp:definition="anotherDefinition"/></ttyp:secondaryKeys>`,
+    );
+
+    expect(parseTableType(xml)).toMatchObject({
+      keyDefinition: 'anotherDefinition',
+      keyComponents: [],
+      secondaryKeysAllowed: 'notSpecified',
+      secondaryKeys: [{ name: 'KEY_B', access: 'anotherAccess', definition: 'anotherDefinition', components: [] }],
+      plainStandardTable: false,
     });
   });
 

@@ -1,9 +1,10 @@
 /** Stable read-only tool surface and target schema helpers for multi-target v1. */
 
+import { isLocalIamCreateType } from '../adt/iam-definition-type.js';
 import { isOperationAllowed, OperationType, type OperationTypeCode } from '../adt/safety.js';
 import { getActionPolicy, invocationPolicyKey } from '../authz/policy.js';
 import { pruneQueryDefinition } from '../handlers/query-tool.js';
-import type { ToolDefinition } from '../handlers/tools.js';
+import { ATC_CHECK_GUIDANCE, ATC_PROPOSAL_GUIDANCE, type ToolDefinition } from '../handlers/tools.js';
 import type { TargetDescriptor } from './destination-registry.js';
 import { TARGET_CATALOG_MAX_OFFSET, TARGET_CATALOG_MAX_QUERY_LENGTH } from './multi-target-catalog.js';
 import { TARGET_ID_PATTERN } from './multi-target-identity.js';
@@ -42,14 +43,17 @@ const MULTI_TARGET_ACTION_RULES = new Map<
       omittedProperties: new Set([
         'description',
         'pgmid',
+        'attribute',
+        'value',
+        'position',
         'target',
         'transportLayer',
+        'requestType',
         'owner',
         'recursive',
         'removeLockedObjects',
         'resultFormat',
-        // released_list / customizing create are not admitted on multi-target routes.
-        'requestType',
+        // released_list and import_status are not admitted on multi-target routes.
         'ids',
         'excludeIds',
         'releasedFrom',
@@ -85,7 +89,15 @@ const MULTI_TARGET_ACTION_RULES = new Map<
       ]),
       // Reviewed ATC objects[]: max 20 on this call's one selected target/identity,
       // at most two worklists sharing one deadline; repository mutations stay forbidden.
-      omittedProperties: new Set(['packages', 'packageTrees', 'configuration', 'failOnSeverity', 'includeReportXml']),
+      omittedProperties: new Set([
+        'packages',
+        'packageTrees',
+        'configuration',
+        'failOnSeverity',
+        'includeReportXml',
+        'worklistId',
+        'markerId',
+      ]),
     },
   ],
 ]);
@@ -131,9 +143,18 @@ export function multiTargetInvocationDecision(
 // ponytail: the JSON schema has no per-action property map, so the guidance of excluded actions is listed here;
 // the pinned-surface test fails when tools.ts wording drifts.
 const EXCLUDED_GUIDANCE: ReadonlyArray<readonly [string, string]> = [
-  ['; edit_content replaces one exact match and requires expectedSourceHash.', '.'],
+  ['; edit_content (also TABL, FUNC) replaces one exact match and requires expectedSourceHash.', '.'],
+  [' Optional language (DE) for create or texts-only update.', ''],
   ['Required for edit_content; otherwise optional', 'Optional'],
+  [', add_unit and edit_content run', ' and add_unit run'],
+  ['Whole RAP OData service for an existing table: action="generate", dryRun=true first. ', ''],
+  [
+    ' generate: SAP generator builds RAP OData service (CDS, BDEF, class, SRVD/SRVB) from a table, smbc +SMBC/TOBJ: type=TABL, name, generator; always dryRun=true first, show the user; source=JSON renames.',
+    '',
+  ],
 ];
+
+const excludeGuidance = (text: string) => EXCLUDED_GUIDANCE.reduce((t, [from, to]) => t.replace(from, to), text);
 
 function pruneDefinition(tool: ToolDefinition, config: ServerConfig): ToolDefinition | undefined {
   if (tool.name === 'SAPWrite' || tool.name === 'SAPActivate') {
@@ -143,6 +164,8 @@ function pruneDefinition(tool: ToolDefinition, config: ServerConfig): ToolDefini
       preaudit: _preaudit,
       oldContent: _oldContent,
       newContent: _newContent,
+      generator: _generator,
+      language: _language,
       ...properties
     } = tool.inputSchema.properties as Record<string, Record<string, unknown>>;
     const pruned = Object.fromEntries(
@@ -151,16 +174,18 @@ function pruneDefinition(tool: ToolDefinition, config: ServerConfig): ToolDefini
         typeof property.description === 'string'
           ? {
               ...property,
-              description: EXCLUDED_GUIDANCE.reduce((text, [from, to]) => text.replace(from, to), property.description),
+              description: excludeGuidance(property.description),
             }
           : property,
       ]),
     );
+    if (tool.name === 'SAPWrite' && Array.isArray(pruned.type?.enum))
+      pruned.type = { ...pruned.type, enum: pruned.type.enum.filter((type) => !isLocalIamCreateType(type)) };
     const action = pruned.action;
     return {
       ...tool,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
-      description: `${tool.description} Pinned target: destination and server package/transport lists both apply.`,
+      description: `${excludeGuidance(tool.description)} Pinned target: destination and server package/transport lists both apply.`,
       inputSchema: {
         ...tool.inputSchema,
         properties: {
@@ -192,6 +217,7 @@ function pruneDefinition(tool: ToolDefinition, config: ServerConfig): ToolDefini
   return pruneQueryDefinition(
     {
       ...tool,
+      description: tool.description.replace(ATC_PROPOSAL_GUIDANCE, ATC_CHECK_GUIDANCE),
       annotations: { ...tool.annotations, readOnlyHint: true, destructiveHint: false },
       inputSchema: {
         ...schema,

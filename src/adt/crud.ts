@@ -14,7 +14,8 @@ import { postCreate } from './create-request.js';
 import { AdtApiError, AdtSafetyError, extractExceptionType, isNotFoundError } from './errors.js';
 import type { AdtHttpClient } from './http.js';
 import { checkOperation, isPinnedTransportAllowed, OperationType, type SafetyConfig } from './safety.js';
-import { assertSourceHash } from './source-precondition.js';
+import { assertResultHash, assertSourceHash } from './source-precondition.js';
+import { readSource } from './source-read.js';
 /** Lock result from SAP */
 export interface LockResult {
   lockHandle: string;
@@ -258,6 +259,7 @@ export async function safeUpdateSource(
   transport?: string,
   abapRelease?: string,
   expectedSourceHash?: string,
+  expectedResultHash?: string,
 ): Promise<void> {
   checkOperation(safety, OperationType.Update, 'UpdateSource');
   await withLockedMutation(
@@ -275,6 +277,8 @@ export async function safeUpdateSource(
       } else {
         replacement = source;
       }
+      // A dry run's resultHash: the rebuilt bytes must equal the approved ones, checked last before the PUT.
+      assertResultHash(replacement, expectedResultHash, sourceUrl);
       await updateSource(session, safety, sourceUrl, replacement, lock.lockHandle, effectiveTransport);
     },
     abapRelease,
@@ -346,6 +350,7 @@ export async function safeUpdateClassInclude(
   transport?: string,
   abapRelease?: string,
   expectedSourceHash?: string,
+  expectedResultHash?: string,
 ): Promise<{ initialized: boolean }> {
   checkOperation(safety, OperationType.Update, 'UpdateSource');
   return await withLockedMutation(
@@ -358,8 +363,7 @@ export async function safeUpdateClassInclude(
       // Probe whether the include exists. 404 → not initialised yet.
       let exists = true;
       try {
-        checkOperation(safety, OperationType.Read, 'GetClassInclude');
-        const current = await session.get(includeUrl, { 'Cache-Control': 'no-cache' }, { suppressNotFoundLog: true });
+        const current = await readSource(session, safety, includeUrl, { suppressNotFoundLog: true });
         assertSourceHash(current.body, expectedSourceHash, includeUrl);
       } catch (err) {
         if (isNotFoundError(err) && expectedSourceHash === undefined) {
@@ -368,6 +372,7 @@ export async function safeUpdateClassInclude(
           throw err;
         }
       }
+      assertResultHash(source, expectedResultHash, includeUrl);
       if (!exists) {
         await initClassInclude(session, safety, includeUrl, lock.lockHandle, effectiveTransport);
         initialized = true;
@@ -473,9 +478,10 @@ export function convertHtmlConflictToProperError(
   }
 
   if (typeId === 'ExceptionResourceNoAccess' || typeId === 'ExceptionResourceLockedByAnotherUser') {
-    const releaseHint = cloud
-      ? 'Close the object in any open editor (e.g. Eclipse ADT) and retry.'
-      : 'Close the editor (Eclipse, SE80) or release the lock in SM12, then retry.';
+    const releaseHint =
+      opts.systemType === 'onprem'
+        ? 'Close the editor (Eclipse, SE80) or release the lock in SM12, then retry.'
+        : 'Close the object in the ADT editor holding the lock, or wait for the lock owner to release it.';
     return new AdtApiError(`Object ${name} is locked by another session. ${releaseHint}`, 409, objectUrl, body);
   }
 

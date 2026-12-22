@@ -8,7 +8,6 @@
  * including nested HTTP requests and auth events.
  */
 
-import { createHash } from 'node:crypto';
 import type { LogLevel } from './logger.js';
 
 /** Base shape for all audit events */
@@ -168,21 +167,11 @@ export interface SafetyBlockedEvent extends AuditEventBase {
  *
  * It deliberately carries no SQL text, literals, row values, credentials or backend bodies.
  */
-export interface DataSourcePolicyDecisionEvent extends AuditEventBase {
+interface DataSourcePolicyDecisionBase extends AuditEventBase {
   event: 'data_source_policy_decision';
-  decision: 'allow' | 'deny';
   decisionId: string;
-  /** Absent on allow. */
-  code?: 'DATA_SOURCE_BLOCKED' | 'DATA_POLICY_UNAVAILABLE' | 'DATA_LINEAGE_UNRESOLVED' | 'DATA_SQL_UNSUPPORTED';
-  /** True only if the SAP data request was actually submitted; always false for a policy denial. */
-  executed: boolean;
-  /** Canonical direct roots of the whole logical request. */
+  /** Canonical direct roots once parsed; empty if analysis fails before sources can be proven. */
   directRoots: string[];
-  /** The configured entry that matched, when the decision was a block. */
-  matchedSource?: string;
-  /** Deterministic first path from a requested root to the blocked source. */
-  sourcePath?: string[];
-  reason?: string;
   /** Effective policy fingerprint, for correlating a decision with a deployment configuration. */
   policyFingerprint: string;
   /** Evidence for a future caching decision. */
@@ -190,6 +179,28 @@ export interface DataSourcePolicyDecisionEvent extends AuditEventBase {
   graphNodes: number;
   durationMs: number;
 }
+
+export type DataSourcePolicyDecisionEvent =
+  | (DataSourcePolicyDecisionBase & {
+      decision: 'allow';
+      /** An allow is logged before the SAP data request, so it makes no execution claim. */
+      executed?: never;
+      code?: never;
+      matchedSource?: never;
+      sourcePath?: never;
+      reason?: never;
+    })
+  | (DataSourcePolicyDecisionBase & {
+      decision: 'deny';
+      /** No requested data query was submitted. Metadata reads may have run. */
+      executed: false;
+      code: 'DATA_SOURCE_BLOCKED' | 'DATA_POLICY_UNAVAILABLE' | 'DATA_LINEAGE_UNRESOLVED' | 'DATA_SQL_UNSUPPORTED';
+      /** The configured entry that matched, when the decision was a block. */
+      matchedSource?: string;
+      /** Deterministic first path from a requested root to the blocked source. */
+      sourcePath?: string[];
+      reason: string;
+    });
 
 /** Server started */
 export interface ServerStartEvent extends AuditEventBase {
@@ -385,6 +396,8 @@ const SENSITIVE_KEY_FRAGMENTS = [
   'privatekey',
   'sshkey',
   'signature',
+  'markerid',
+  'quickfixinfo',
 ];
 const KNOWN_SENSITIVE_FIELD_KEYS = new Set([
   'password',
@@ -443,6 +456,7 @@ const CONTENT_KEYS = new Set([
   'oldcontent',
   'newcontent',
   'proposalusercontent',
+  'justification',
   'fixedvalues',
   'messages',
   'shorttexts',
@@ -450,8 +464,8 @@ const CONTENT_KEYS = new Set([
 ]);
 /** SAPSearch tadir_lookup `source` routing enum (drives sql-scope escalation), not content. */
 const SOURCE_ROUTING_VALUES = new Set(['adt', 'db', 'both']);
-// ponytail: a caller can still forge one well-formed summary (≤9 digits + 12 hex); no source fits in it.
-const CONTENT_SUMMARY_PATTERN = /^\[REDACTED content \d{1,9} chars sha256:[0-9a-f]{12}\]$/;
+// ponytail: a caller can still forge one well-formed summary (≤9 digits); no source fits in it.
+const CONTENT_SUMMARY_PATTERN = /^\[REDACTED content \d{1,9} chars\]$/;
 const REDACTION_LIMIT_MARKER = '[TRUNCATED: redaction budget exceeded]';
 const MAX_REDACTION_DEPTH = 16;
 const MAX_REDACTION_ENTRIES = 512;
@@ -481,7 +495,9 @@ function canonicalKey(key: string): string {
 function isSensitiveKey(key: string): boolean {
   const normalized = canonicalKey(key);
   return (
-    !KNOWN_SAFE_FIELD_KEYS.has(normalized) && SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment))
+    normalized === 'marker' ||
+    (!KNOWN_SAFE_FIELD_KEYS.has(normalized) &&
+      SENSITIVE_KEY_FRAGMENTS.some((fragment) => normalized.includes(fragment)))
   );
 }
 
@@ -647,8 +663,8 @@ function summarizeContent(key: string, value: unknown): unknown {
   } catch {
     return '[REDACTED content]';
   }
-  const digest = createHash('sha256').update(text).digest('hex').slice(0, 12);
-  return `[REDACTED content ${text.length} chars sha256:${digest}]`;
+  // Length only: an unkeyed digest would let a log reader confirm a guessed short value (CodeQL #80).
+  return `[REDACTED content ${text.length} chars]`;
 }
 
 /** Long-text keys and phrases are business data, including on requests rejected before validation. */
@@ -732,6 +748,10 @@ function redactValue(key: string, value: unknown, state: RedactionState, depth: 
       if (state.remainingEntries <= 0) {
         setAuditEntry(result, '__truncated__', REDACTION_LIMIT_MARKER);
         break;
+      }
+      if (entryKey === 'value' && (inputAction === 'add_attribute' || inputAction === 'modify_attribute')) {
+        setAuditEntry(result, entryKey, summarizeContent(entryKey, entryValue));
+        continue;
       }
       setAuditEntry(result, entryKey, redactValue(entryKey, entryValue, state, depth + 1, mode));
     }

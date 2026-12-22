@@ -1,6 +1,6 @@
 {
   "name": "arc-1",
-  "version": "1.10.1",
+  "version": "1.13.0",
   "mcpName": "io.github.arc-mcp/arc-1",
   "description": "ARC-1 — MCP Server for SAP ABAP Systems",
   "author": "Marian Zeis",
@@ -23,8 +23,8 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./dist/package-root.d.ts",
+      "default": "./dist/package-root.js"
     },
     "./public": {
       "types": "./dist/public/index.d.ts",
@@ -33,6 +33,10 @@
     "./public/testing": {
       "types": "./dist/public/testing.d.ts",
       "default": "./dist/public/testing.js"
+    },
+    "./embed": {
+      "types": "./dist/embed/index.d.ts",
+      "default": "./dist/embed/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -94,6 +98,7 @@
     "test:eval": "node scripts/run-evals.mjs",
     "test:eval:live": "node scripts/run-evals.mjs --backend live",
     "test:e2e": "npm run test:e2e:fixtures && vitest run --config tests/e2e/vitest.e2e.config.ts",
+    "test:e2e:btp:iam": "npm run build && vitest run --config vitest.integration.config.ts tests/integration/iam-workflow.btp.integration.test.ts",
     "test:e2e:slow": "npm run test:e2e:fixtures && vitest run --config tests/e2e/vitest.e2e.slow.config.ts",
     "test:e2e:fixtures": "tsx tests/e2e/sync-fixtures.ts",
     "test:e2e:fixtures:clean": "tsx tests/e2e/sync-fixtures.ts --clean",
@@ -119,32 +124,35 @@
     "audit:ci": "audit-ci --config audit-ci.json"
   },
   "dependencies": {
-    "@abaplint/core": "^2.120.103",
-    "@arc-mcp/xsuaa-auth": "^1.2.1",
+    "@abaplint/core": "^2.120.142",
+    "@arc-mcp/xsuaa-auth": "^1.2.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@sap-cloud-sdk/connectivity": "^4.10.0",
+    "@sap-cloud-sdk/util": "^4.10.0",
     "@sap/xsenv": "^6.2.2",
     "@sap/xssec": "^4.16.0",
     "ajv": "^8.18.0",
-    "better-sqlite3": "^13.1.1",
     "commander": "^15.1.0",
     "cors": "2.8.6",
     "diff": "^9.0.0",
-    "dotenv": "^18.0.9",
+    "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.4",
-    "fast-xml-parser": "^5.11.2",
-    "helmet": "^8.3.0",
-    "jose": "^6.2.17",
+    "express-rate-limit": "^8.7.6",
+    "fast-xml-parser": "^5.12.1",
+    "helmet": "^9.0.0",
+    "jose": "^6.3.1",
     "on-headers": "^1.1.0",
-    "rate-limiter-flexible": "^11.4.1",
-    "undici": "^8.12.4",
-    "xml-crypto": "^6.1.2",
+    "rate-limiter-flexible": "^11.7.1",
+    "undici": "^8.14.1",
+    "xml-crypto": "^6.4.0",
     "zod": "^4.6.7"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^13.2.0"
   },
   "overrides": {
     "@hono/node-server": "2.1.8",
-    "esbuild": "^0.28.1",
+    "esbuild": "$esbuild",
     "form-data": "^4.0.6",
     "vite": "^8.0.16"
   },
@@ -152,19 +160,19 @@
     "*.{ts,js,json}": "biome check --write --no-errors-on-unmatched"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.7",
+    "@biomejs/biome": "^2.6.10",
     "@types/better-sqlite3": "^9.6.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^22.20.5",
+    "@types/node": "^22.20.8",
     "@types/on-headers": "^1.0.4",
     "@types/supertest": "^7.2.1",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "@xmldom/xmldom": "^0.9.12",
-    "audit-ci": "7.1.0",
-    "esbuild": "^0.28.1",
+    "audit-ci": "7.1.1",
+    "esbuild": "^0.28.2",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.7.0",
     "mbt": "1.2.56",
     "postject": "^1.0.0-alpha.6",
     "supertest": "^7.3.2",

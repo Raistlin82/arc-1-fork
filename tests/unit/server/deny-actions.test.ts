@@ -109,8 +109,24 @@ describe('validateDenyActions', () => {
     expect(() => validateDenyActions(['SAPManage.flp_*', 'SAPTransport.*'])).not.toThrow();
   });
 
+  it('accepts exact plugin names alone and with built-in patterns before plugins load', () => {
+    expect(() => validateDenyActions(['Custom_Foo'])).not.toThrow();
+    expect(() => validateDenyActions(['SAPWrite.delete', 'Custom_Foo-2_bar', 'SAPManage.flp_*'])).not.toThrow();
+  });
+
+  it.each([
+    ['Custom_Foo.bar', 'Action suffixes'],
+    ['Custom_*', 'Wildcards'],
+    ['Custom_Fo*', 'Wildcards'],
+    ['Custom_', 'Custom_ must be followed'],
+  ])('rejects %s with a plugin-specific error', (pattern, message) => {
+    expect(() => validateDenyActions([pattern])).toThrow(message);
+  });
+
   it('rejects cross-tool wildcards', () => {
-    expect(() => validateDenyActions(['*.delete'])).toThrow(/cross-tool wildcards are not supported/);
+    expect(() => validateDenyActions(['*.delete'])).toThrow(
+      /cross-tool wildcards are not supported.*Custom_LaunchReport/,
+    );
   });
 
   it('rejects unknown tools', () => {
@@ -122,7 +138,7 @@ describe('validateDenyActions', () => {
   });
 
   it('rejects invalid grammar (lowercase-start)', () => {
-    expect(() => validateDenyActions(['sapwrite.delete'])).toThrow(/invalid pattern/);
+    expect(() => validateDenyActions(['sapwrite.delete'])).toThrow(/invalid pattern.*Custom_LaunchReport/);
   });
 
   it('lists valid tools in the error message', () => {
@@ -132,6 +148,24 @@ describe('validateDenyActions', () => {
     } catch (err) {
       expect((err as Error).message).toMatch(/Valid tools:.*SAPRead/);
     }
+  });
+});
+
+describe('validatePluginDenyActions', () => {
+  const entries = [
+    { source: 'plugin', name: 'Custom_Zebra' },
+    { source: 'builtin', name: 'SAPWrite' },
+    { source: 'plugin', name: 'Custom_Foo' },
+  ] as const;
+
+  it('accepts known plugin names and leaves built-in patterns to config validation', () => {
+    expect(() => validatePluginDenyActions(['SAPWrite.delete', 'Custom_Foo'], entries)).not.toThrow();
+  });
+
+  it('lists the loaded plugin tools when a name does not match exactly', () => {
+    expect(() => validatePluginDenyActions(['Custom_foo'], entries)).toThrow(
+      "unknown plugin tool 'Custom_foo'. Loaded plugin tools: Custom_Foo, Custom_Zebra.",
+    );
   });
 });
 
@@ -157,6 +191,12 @@ describe('isActionDenied', () => {
     expect(isActionDenied('SAPManage', 'create_package', ['SAPWrite'])).toBe(false);
   });
 
+  it('matches only the exact plugin tool name', () => {
+    expect(isActionDenied('Custom_Foo', undefined, ['Custom_Foo'])).toBe(true);
+    expect(isActionDenied('Custom_Foo-2', undefined, ['Custom_Foo'])).toBe(false);
+    expect(isActionDenied('Custom_foo', undefined, ['Custom_Foo'])).toBe(false);
+  });
+
   it('tool.* pattern matches all actions of that tool', () => {
     expect(isActionDenied('SAPTransport', 'create', ['SAPTransport.*'])).toBe(true);
     expect(isActionDenied('SAPTransport', 'check', ['SAPTransport.*'])).toBe(true);
@@ -164,78 +204,5 @@ describe('isActionDenied', () => {
 
   it('tool mismatch returns false', () => {
     expect(isActionDenied('SAPRead', 'PROG', ['SAPWrite.delete'])).toBe(false);
-  });
-});
-
-describe('plugin tool names (Custom_*) in SAP_DENY_ACTIONS', () => {
-  it('accepts a plugin tool name alone', () => {
-    expect(() => validateDenyActions(['Custom_LaunchReport'])).not.toThrow();
-  });
-
-  it('accepts a plugin tool name mixed with built-in patterns', () => {
-    expect(() =>
-      validateDenyActions(['SAPDiagnose.odata_perf', 'Custom_LaunchReport', 'SAPWrite.delete', 'SAPManage.flp_*']),
-    ).not.toThrow();
-  });
-
-  it('parses and validates the inline CSV form', () => {
-    const parsed = parseDenyActions('Custom_LaunchReport,SAPDiagnose.odata_perf');
-    expect(parsed).toEqual(['Custom_LaunchReport', 'SAPDiagnose.odata_perf']);
-    expect(() => validateDenyActions(parsed)).not.toThrow();
-  });
-
-  it('rejects an action or glob on a plugin tool (plugin tools are denied whole)', () => {
-    expect(() => validateDenyActions(['Custom_LaunchReport.run'])).toThrow(/plugin tool.*tool-level only/);
-    expect(() => validateDenyActions(['Custom_*'])).toThrow(/plugin tool.*tool-level only/);
-    expect(() => validateDenyActions(['Custom_'])).toThrow(/plugin tool.*tool-level only/);
-  });
-
-  it('still rejects unknown built-in-style tools and typos', () => {
-    expect(() => validateDenyActions(['SAPDiagnose.odata_prf'])).toThrow(/matches no actions/);
-    expect(() => validateDenyActions(['Custm_LaunchReport'])).toThrow(/invalid pattern/);
-  });
-
-  describe('validatePluginDenyActions (after the plugins are loaded)', () => {
-    it('accepts a pattern naming a loaded plugin tool, ignoring built-in patterns', () => {
-      expect(() =>
-        validatePluginDenyActions(['SAPDiagnose.odata_perf', 'Custom_LaunchReport'], ['Custom_LaunchReport']),
-      ).not.toThrow();
-    });
-
-    it('refuses a plugin tool that no loaded plugin provides (typo)', () => {
-      expect(() => validatePluginDenyActions(['Custom_LaunchReprt'], ['Custom_LaunchReport', 'Custom_Other'])).toThrow(
-        /unknown plugin tool 'Custom_LaunchReprt'.*Loaded plugin tools: Custom_LaunchReport, Custom_Other/,
-      );
-    });
-
-    it('refuses a plugin tool when no plugin is loaded', () => {
-      expect(() => validatePluginDenyActions(['Custom_LaunchReport'], [])).toThrow(/ARC1_PLUGINS/);
-    });
-
-    it('does nothing for built-in patterns only', () => {
-      expect(() => validatePluginDenyActions(['SAPWrite.delete'], [])).not.toThrow();
-    });
-  });
-
-  it('isActionDenied covers the plugin tool, alone and mixed', () => {
-    expect(isActionDenied('Custom_LaunchReport', undefined, ['Custom_LaunchReport'])).toBe(true);
-    expect(isActionDenied('Custom_LaunchReport', undefined, ['SAPDiagnose.odata_perf', 'Custom_LaunchReport'])).toBe(
-      true,
-    );
-    expect(isActionDenied('Custom_Other', undefined, ['Custom_LaunchReport'])).toBe(false);
-    expect(isActionDenied('SAPDiagnose', 'odata_perf', ['SAPDiagnose.odata_perf', 'Custom_LaunchReport'])).toBe(true);
-  });
-});
-
-describe('validatePluginDenyActions with registry entries', () => {
-  it('counts only plugin entries as loaded plugin tools', () => {
-    const entries = [
-      { name: 'SAPRead', source: 'builtin' as const },
-      { name: 'Custom_LaunchReport', source: 'plugin' as const },
-    ];
-    expect(() => validatePluginDenyActions(['Custom_LaunchReport'], entries)).not.toThrow();
-    expect(() => validatePluginDenyActions(['Custom_Missing'], entries)).toThrow(
-      /Loaded plugin tools: Custom_LaunchReport\./,
-    );
   });
 });

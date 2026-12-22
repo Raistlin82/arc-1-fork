@@ -28,7 +28,8 @@ const BUDGETS = {
   // write.ts is now a thin SAPWrite orchestrator (prologue + ctx + action dispatch) after the
   // Stage D split into src/handlers/write/{create,update-delete,class-surgery,rap}.ts. The action
   // submodules ride the default src budget; keep this tight so the dispatcher can't reabsorb them.
-  'src/handlers/write.ts': 302, // +4 for structural include owner lookup and edit_content dispatch.
+  // +3: per-call pre-write check state; the logic lives in src/handlers/pre-write-syntax-check.ts.
+  'src/handlers/write.ts': 311, // Includes dispatch to the SOD1/SOD2 catalog writer and the generate action.
   // tools.ts holds every tool's JSON schema. The #520 description trim (write-mode tools/list
   // 87→66 KB to clear the Copilot-for-Eclipse gateway limit) shrank it; lowered to match. The
   // CLIENT-SAFETY size guard is scripts/ci/check-tool-schema-budget.ts — trim there before raising this.
@@ -43,14 +44,11 @@ const BUDGETS = {
   // +4: parent function group for SAPTransport check/history.
   // SAPQuery action-dependent schemas now live in query-tool.ts; lower the ratchet after extraction.
   // +references packages/detail: keep two small parameter definitions beside SAPNavigate.
-  // Fork: +SAPDiagnose atc_results/atc_remote enum + description line, atcResult field and shared
-  // objects/timeout refinements (W8); their inputs live in diagnose-fields.ts and atc-results-input.ts.
-  // +16: SAPTransport released_list + Customizing create properties (ADR-0014).
-  // +15: SAPTransport import_status action, enum and descriptions (ADR-0017).
-  'src/handlers/tools.ts': 1820, // Combined SHLP/extension guidance and own-method signature selector.
-  // +34: SAPTransport released_list inputs and their action-scoping refinements (ADR-0014).
-  // +19: SAPTransport import_status enum value and its parameter-scoping refinement (ADR-0017).
-  'src/handlers/schemas.ts': 1660, // +6: dump/trace id, object name and objectUri path schemas (GHSA-r7hv-jxhp-8xh8).
+  // Fork +9: atc_results/atc_remote enum and guidance (W8), SAPTransport released_list/import_status advertising (ADR-0014/0017).
+  'src/handlers/tools.ts': 1793,
+  // Fork +30: atc_results/atc_remote, released_list/import_status and their scoping; inputs live in
+  // diagnose-fields.ts, atc-results-input.ts and transport-history-input.ts.
+  'src/handlers/schemas.ts': 1689, // MSAG fields and checks live in message-class-input.ts.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.
@@ -82,7 +80,8 @@ const BUDGETS = {
   // -5 after removing the forwarding-only guard factory and its extra import/configuration lines.
   // TABL write-route cache removed (never cache subtype routes for mutations); +9 for refusing TABL
   // mutations whose subtype cannot be verified on 7.50/7.51 (the resolver's error text).
-  'src/adt/client.ts': 1701, // +1: validate the object URI before the package metadata GET (GHSA-r7hv-jxhp-8xh8).
+  // +1: forward the arc-1/embed requestHeadersProvider. +1: forward its clientCertificate.
+  'src/adt/client.ts': 1616, // Shared FUGR/URI/package modules, SQL work bounds and budgeted active DDLS reads.
   // The single live ADT integration suite covers every read/write surface against a real system;
   // it passed the 3000-line default test budget with the ATC check-variant binding cases
   // (docs/research/2026-08-19-atc-default-check-variant.md). Split by domain before raising again.
@@ -94,15 +93,20 @@ const BUDGETS = {
   // +50: bounded same-cookie local-SAML security-session logoff stays beside the owning cookie jar
   // and stateful clone lifecycle; no separate transport or cross-user session pool is introduced.
   // +28: ADR-0011 pinned write barrier (no transient retry, CSRF-only 403 resend, dual request ceiling on corrNr).
-  'src/adt/http.ts': 1645, // Final request-path dot-segment guard for alternate object URL builders.
-  'tests/unit/adt/http.test.ts': 3008, // Same-cookie logoff must omit SAML Authorization.
+  // +5: arc-1/embed requestHeadersProvider, applied at the doFetch choke point.
+  // +1: the same-cookie logoff also ends arc-1/embed logins, without the host's headers.
+  // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
+  'src/adt/http.ts': 1677, // Safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
-  // +21: lastChanged parsing and the K/W request category; released_list lives in transport-history.ts.
-  'src/adt/transport.ts': 1496, // Exhaustive lock-holder parsing extracted to transport-locks.ts (#1080).
+  // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.
+  'src/adt/transport.ts': 1484, // Task and request objects share one parser.
   // Target-authorization helpers are extracted; retain shared transport renewal and fail-closed
   // XSUAA startup from main.
   // PP pool wiring and secret-free reuse audit status; logic lives in per-user-transport.ts (#1085).
-  'src/server/server.ts': 1497,
+  // +8: arc-1/embed per-caller client hook and its per-user probe flag.
+  // +3: the hook runs before every other identity branch.
+  'src/server/server.ts': 1504,
 };
 
 const DEFAULT_SRC = 1500;
@@ -161,6 +165,17 @@ if (offenders.length > 0) {
     '\nSplit the file (see docs/plans/completed/2026-06-11-architecture-consolidation-plan.md), or — if justified —\n' +
       'raise its budget in scripts/ci/check-file-sizes.mjs (a deliberate, reviewed change).',
   );
+  process.exit(1);
+}
+
+// AGENTS.md is loaded into every agent session and Codex reads only its first 32 KiB (discussion #1206).
+// Move detail to docs/dev-guide.md instead of raising this; lower it in the commit that shrinks the file.
+// How a cut was checked for agent quality: docs/research/2026-11-24-agents-md-eval-process.md.
+// Fork: +2,000 for the fork's row, settings and Agent skills section; still under the 32 KiB limit.
+const AGENTS_MD_MAX_BYTES = 28_000;
+const agentsBytes = readFileSync('AGENTS.md').length;
+if (agentsBytes > AGENTS_MD_MAX_BYTES) {
+  console.error(`✗ AGENTS.md is ${agentsBytes} bytes (budget ${AGENTS_MD_MAX_BYTES}); move detail to docs/dev-guide.md.`);
   process.exit(1);
 }
 

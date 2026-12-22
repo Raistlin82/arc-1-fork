@@ -540,7 +540,9 @@ describe('SAPTransport create Customizing (requestType=W)', () => {
       target: 'S4Q.100',
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]?.text).toContain('Created Customizing transport request: S4DK900300');
+    expect(result.content[0]?.text).toMatch(
+      /^Created transport request: S4DK900300\n[\s\S]*Request type: W \(Customizing\)/,
+    );
     const post = mockFetch.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
     const postBody = String((post?.[1] as RequestInit | undefined)?.body ?? '');
     expect(postBody).toContain('tm:type="W"');
@@ -556,23 +558,25 @@ describe('SAPTransport create Customizing (requestType=W)', () => {
       target: 'S4Q.100',
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain('instead of W');
+    expect(result.content[0]?.text).toContain(
+      'SAP created transport request S4DK900300 with type K. Requested type was W.',
+    );
   });
 
-  it.each([
-    [{ description: 'DM plant' }, 'needs an explicit target'],
-    [{ description: 'x'.repeat(61), target: 'S4Q.100' }, 'at most 60'],
-    [{ description: 'DM plant', target: 'S4Q.100', package: 'ZPKG' }, 'does not use package'],
-  ])('refuses %o before calling SAP', async (extra, message) => {
-    const result = await handleToolCall(supportedClient(), DEFAULT_CONFIG, 'SAPTransport', {
-      action: 'create',
-      requestType: 'W',
-      ...extra,
-    });
-    expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain(message);
-    expect(mockFetch).not.toHaveBeenCalled();
-  });
+  // Upstream's create (#1268): a missing target and a long text are left to SAP, see customizing-request.test.ts.
+  it.each([[{ description: 'DM plant', target: 'S4Q.100', package: 'ZPKG' }, 'apply to Workbench requests only']])(
+    'refuses %o before calling SAP',
+    async (extra, message) => {
+      const result = await handleToolCall(supportedClient(), DEFAULT_CONFIG, 'SAPTransport', {
+        action: 'create',
+        requestType: 'W',
+        ...extra,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain(message);
+      expect(mockFetch).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses up front on releases without tm:root/newrequest (7.50/7.51)', async () => {
     const c = client();
@@ -584,7 +588,7 @@ describe('SAPTransport create Customizing (requestType=W)', () => {
       target: 'S4Q.100',
     });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain('cannot create Customizing requests');
+    expect(result.content[0]?.text).toContain('cannot create Customizing requests through ADT');
     expect(mockFetch).not.toHaveBeenCalled();
   });
 

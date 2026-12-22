@@ -82,7 +82,7 @@ Every CTS request ARC-1 sends to SAP must be on **both** transport lists. In thi
 
 | Destination property | Accepted entries |
 |---|---|
-| `arc1.allowed_packages` | Exact names, prefix patterns (`ZTEAM*`), DEVCLASS subtrees (`ZTEAM/**`), explicit `*` |
+| `arc1.allowed_packages` | Exact names, prefix patterns (`ZTEAM*`, `/COMPANY/*`), DEVCLASS subtrees (`ZTEAM/**`), explicit `*` |
 | `arc1.allowed_transports` | Exact request IDs, prefixes, explicit `*` |
 
 - Limits: 128 entries, 128 characters per entry, 8192 characters in total.
@@ -90,6 +90,11 @@ Every CTS request ARC-1 sends to SAP must be on **both** transport lists. In thi
 - Empty entries and malformed values quarantine the destination.
 - A package list is required whenever the destination requests writes, even while the global
   switch is off.
+
+For a namespaced package, use an exact name such as `/COMPANY/APP` or a prefix such as
+`/COMPANY/APP*`. Use `/COMPANY/*` only if you intend to allow the entire namespace within
+the server's package limits. The trailing slash prevents a match on `/COMPANY2/APP`.
+A bare `/COMPANY/` quarantines the destination.
 
 ## Assign the exact write grant
 
@@ -150,7 +155,7 @@ controls, each enforced once for every handler:
 | Control | Effect |
 |---|---|
 | Who may write | Pinned PP route, strict PP, raw write scope, exact read and write grants, destination opt-in |
-| Admission | Explicit `Tool.action` list. Fields outside the single-target schema and `preaudit=false` are refused. `edit_content` and `publish_srvb`/`unpublish_srvb` are not admitted |
+| Admission | SOD1/SOD2 deletion requires a single-target connection because the CTS request travels in the deletion XML body. Explicit `Tool.action` list. Fields outside the single-target schema and `preaudit=false` are refused. `edit_content` and `publish_srvb`/`unpublish_srvb` are not admitted |
 | Package ceiling | Global **and** destination package lists, against the real SAP package |
 | Request ceiling | Global **and** destination transport lists, for the caller's request, every request sent to SAP and the request an object is locked in |
 | No transient retry | POST/PUT/DELETE are not resent after a 503, 429 or lost database connection; the error is reported. Definitive rejections (expired session, a 403 with SAP's CSRF challenge, content type) are retried once; a plain authorization 403 is not resent |
@@ -212,6 +217,10 @@ with one target use its pinned connection and tool catalog.
 - Admin diagnostics additionally show configured/effective flags, rule counts and a policy digest.
 - No raw restriction list or destination credential is exposed.
 
+For a quarantined destination, run `SAPTargets` as an admin on `/multi/mcp` and check
+`admin.destinations`. An `INVALID_POLICY` message such as `Invalid arc1.allowed_packages entry 4`
+identifies the fourth comma-separated entry in BTP Cockpit. Correct it and restart all ARC-1 instances.
+
 | Symptom | Check |
 |---|---|
 | No write tools on the pinned PP connection | Global switch, destination opt-in, target-filtered mode, fresh token's raw write scope, access grant and exact write grant |
@@ -241,6 +250,8 @@ opt-in.
 - Keep the prior application artifact and configuration for rollback, and restore the
   corresponding destination configuration when rolling back.
 - Old binaries quarantine destinations containing the new properties.
+- ARC-1 1.12.0 also quarantines destinations with a namespace prefix such as `/COMPANY/*`.
+  Review these destinations before upgrading because the prefix now passes validation.
 - On upgrade, those previously quarantined destinations may become readable (and writable only if
   all new gates agree); review them before upgrading.
 

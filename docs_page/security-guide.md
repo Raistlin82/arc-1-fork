@@ -351,7 +351,7 @@ tool call. See [setup](btp-cloud-foundry-deployment.md#optional-btp-audit-log-si
 
 | Event | Description |
 |-------|-------------|
-| `tool_call_start` | Tool name and centrally redacted arguments. Source and content arguments (`source`, `content`, `oldContent`, `newContent`, `proposalUserContent`, `fixedValues`, `messages`, `shortTexts`, `parameters`, at any depth incl. `batch_create` objects) are replaced by `[REDACTED content <n> chars sha256:<12 hex>]` for correlation, never logged. SQL text and filters are still logged, truncated. |
+| `tool_call_start` | Tool name and centrally redacted arguments. Source and content arguments (`source`, `content`, `oldContent`, `newContent`, `proposalUserContent`, `fixedValues`, `messages`, `shortTexts`, `parameters`, at any depth incl. `batch_create` objects) are replaced by `[REDACTED content <n> chars]`, never logged and never hashed (a digest would let a log reader confirm a guessed short value). SQL text and filters are still logged, truncated. |
 | `tool_call_end` | Tool, duration, success/error status, error class, and result size/preview after central redaction. |
 | `http_request` | SAP HTTP method, ADT path, status, and duration. Optional debug bodies/headers are centrally redacted; authentication response bodies are never logged. |
 | `data_response_limited` | A successful or retry response crossed the configured data-preview byte ceiling. Includes tool, limit/observed bytes, endpoint family, queue wait, request ID, and selected target/identity when applicable; never SQL or response bodies. |
@@ -368,7 +368,7 @@ tool call. See [setup](btp-cloud-foundry-deployment.md#optional-btp-audit-log-si
 | `sap_authentication_failed` | SAP rejected the selected per-user or shared identity. Includes tool and safe `errorCode`. |
 | `sap_authorization_failed` | SAP authenticated the identity but denied the operation. Includes tool and safe `errorCode`. |
 | `target_policy_denied` | Instance/target policy denied a selected-target operation. Includes tool and safe `errorCode`. |
-| `data_source_policy_decision` | Experimental data-source policy allowed or denied a query. Includes decision ID, direct sources, policy fingerprint, and metadata-work counters; denials include a reason. |
+| `data_source_policy_decision` | Experimental data-source policy allowed or denied a query. Includes decision ID, direct sources, policy fingerprint, and metadata-work counters (including graph nodes parsed before a denial); denials include a reason and `executed=false`. An allow records authorization before the data POST, so it makes no execution claim; use the subsequent `http_request` event to check submission and outcome. |
 | `safety_blocked` | Safety ceiling blocked an operation; includes the operation and safe reason. |
 | `server_start` | Server version, transport, write ceiling, configured target URL indicator, and process ID where available. |
 | `activation_preaudit_completed` | Two-phase SAP activation preaudit result, reference count, and phase durations. |
@@ -408,7 +408,7 @@ The following files and values must never be committed to version control:
 | SAP passwords (`SAP_PASSWORD`) | Inject via environment variable, secrets manager, or `cf set-env`. |
 | API keys (`ARC1_API_KEYS`) | Store in a secrets manager (Vault, AWS Secrets Manager, Azure Key Vault). |
 | BTP service keys (`SAP_BTP_SERVICE_KEY`) | Use only for local BTP ABAP service-key OAuth or for creating BTP destinations. Prefer mounted files over inline JSON when local automation needs it. |
-| Cookie files (`cookies.txt`) | Listed in `.gitignore`. Ephemeral by nature. |
+| Cookie files (`cookies.txt`) | Listed in `.gitignore`. The extractor deletes its temporary browser profile. The exported file stays on disk (mode `0600` on POSIX). Restrict access and delete it when finished. |
 | XSUAA/Destination service credentials (`VCAP_SERVICES`) | Inject through BTP service bindings or a secrets manager; never commit copied service credentials. |
 
 In containerized deployments, prefer mounted secrets (Kubernetes Secrets, CF user-provided services) over environment variables, as environment variables may appear in process listings or crash dumps.
@@ -594,6 +594,7 @@ The caller gets `403` with the body `{"error":"Forbidden"}`. The log gets one
 
 - Use HTTPS for the SAP connection (`SAP_URL=https://...`) whenever possible.
 - Avoid `--insecure` / `SAP_INSECURE=true` in production. If SAP uses an internal CA, configure it at the OS/Node.js level (`NODE_EXTRA_CA_CERTS` environment variable).
+- For a self-signed leaf, verify its fingerprint with Basis and set `NODE_EXTRA_CA_CERTS` before starting ARC-1. Use a certified DNS name or an IP address listed in an IP subject alternative name. A hosts entry or Docker's `--add-host` can map the certified DNS name to the SAP address. See the [configuration reference](configuration-reference.md#self-signed-certificate-or-access-by-ip-address-without-sap_insecure).
 - BTP on-premise deployments route through Cloud Connector; BTP ABAP Environment deployments use HTTPS directly to the ABAP Environment endpoint through the Destination service.
 
 ---
@@ -723,13 +724,10 @@ The lockfile now resolves `node-forge` to **1.4.3**, which includes the
 The temporary `GHSA-86w9-cpqp-85rv` risk exception has been removed from `audit-ci.json`.
 High/critical advisories, including a reintroduction of that advisory, and audit failures fail the CI job.
 
-`audit-ci.json` temporarily accepts only
-[`GHSA-fc5q-39xc-vjpf`](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), a ReDoS advisory that
-covers every `picomatch` release through 4.0.7 and has no patched version as of 17 November 2026.
-`picomatch` is reachable only through development tooling (`lint-staged`, `vitest`, `vite`); it is
-not in the production dependency graph or the published package, and its glob patterns come from
-this repository's own configuration. The exception expires automatically at **00:00 Europe/Berlin
-on 15 December 2026**; remove it as soon as a fixed release is available. Other advisories still fail.
+The temporary `picomatch` exception has also been removed:
+[`GHSA-fc5q-39xc-vjpf`](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) was withdrawn on
+18 November 2026 because it was not a security issue. There are no advisory exceptions in
+`audit-ci.json`; high/critical findings and audit failures remain blocking.
 
 Run `npm run audit:ci` and `npm run audit:ci -- --directory btp/approuter` to reproduce the PR
 checks. Both audit production and development dependencies with the existing optional dependency

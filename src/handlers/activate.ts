@@ -16,7 +16,6 @@ import {
   ensureServerDrivenSupport,
   getServerDrivenObject,
   isServerDrivenObjectType,
-  serverDrivenMetadataContentType,
   serverDrivenUnavailableMessage,
 } from '../adt/server-driven.js';
 import { getTableSettings, tableSettingsParentUrl, tableSettingsUrl } from '../adt/table-settings.js';
@@ -26,10 +25,16 @@ import { activationDetailMatchesObject } from './activation-results.js';
 import { type CacheSecurityContext, invalidateInactiveList } from './cache-security.js';
 import { buildCdsActivationDependencyHint } from './cds-hints.js';
 import { isTablesEndpointAvailable } from './feature-cache.js';
-import { resolveIncludeGroupForMutation } from './include-group.js';
-import { functionGroupIncludeObjectUrl, normalizeObjectType, objectUrlForType } from './object-types.js';
+import { includeActivationUrl, resolveIncludeGroupForMutation } from './include-group.js';
+import {
+  functionGroupIncludeObjectUrl,
+  KNOWN_BASE_TYPES,
+  normalizeObjectType,
+  objectUrlForType,
+} from './object-types.js';
 import { inspectServiceBindingPublishFailure } from './publish-failure.js';
 import { errorResult, type ToolResult, textResult } from './shared.js';
+import { activationTextsForObject, tablActivationDiagnostic } from './tabl-activation-diagnostics.js';
 import {
   enforceAllowedPackageForObjectUrl,
   inactiveSyntaxDiagnostic,
@@ -105,12 +110,18 @@ function textPoolActivationHint(name: string): string {
   return `\nIf ${name} has never been activated, use SAPActivate(type="PROG", name="${name}") to activate its texts.`;
 }
 
+function supportsActivationType(type: string): boolean {
+  // An omitted type deliberately uses the legacy program route. SHLP only has a metadata reader.
+  return type === '' || (type !== 'SHLP' && (KNOWN_BASE_TYPES.has(type) || isServerDrivenObjectType(type)));
+}
+
 export async function handleSAPActivate(
   client: AdtClient,
   args: Record<string, unknown>,
   cachingLayer: CachingLayer | undefined,
   cacheSecurity: CacheSecurityContext,
   ppEnabled: boolean,
+  minimalErrors = false,
 ): Promise<ToolResult> {
   const action = String(args.action ?? 'activate');
   const name = String(args.name ?? '');
@@ -241,17 +252,29 @@ export async function handleSAPActivate(
   const multiIdentity = cacheSecurity.isPerUserClient || ppEnabled;
 
   if (args.objects && Array.isArray(args.objects)) {
-    const rawObjects = args.objects as Array<Record<string, unknown>>;
+    const requestedObjects = (args.objects as Array<Record<string, unknown>>).map((object) => ({
+      type: normalizeObjectType(String(object.type ?? type)),
+      name: String(object.name ?? ''),
+      group: object.group,
+    }));
+    const unsupported = requestedObjects.find((object) => !supportsActivationType(object.type));
+    if (unsupported) return errorResult(`SAPActivate does not support object type "${unsupported.type}".`);
+
     // Gate availability once per distinct server-driven type before resolving batch URLs.
-    const batchSdoTypes = [
-      ...new Set(
-        rawObjects.map((o) => normalizeObjectType(String(o.type ?? type))).filter((t) => isServerDrivenObjectType(t)),
-      ),
-    ];
+    const batchSdoTypes = new Set(requestedObjects.map((object) => object.type).filter(isServerDrivenObjectType));
+    if (batchSdoTypes.has('UIPG')) {
+      return errorResult('UIPG requires single-object SAPActivate. Pass "type" and "name" instead of "objects".');
+    }
+    if (batchSdoTypes.has('UIST')) {
+      return errorResult('Activate a launchpad space template with SAPActivate(type="UIST", name=...) on its own.');
+    }
+    const metadataTypes = new Map<string, string>();
     for (const sdoType of batchSdoTypes) {
-      if (!(await ensureServerDrivenSupport(client.http, client.safety, sdoType))) {
+      const support = await ensureServerDrivenSupport(client.http, client.safety, sdoType);
+      if (!support) {
         return errorResult(serverDrivenUnavailableMessage('SAPActivate', sdoType));
       }
+      metadataTypes.set(sdoType, support.metadataContentType);
     }
     // Resolve URLs sequentially. For TABL we await the URL resolver so DDIC
     // structures (which live at /sap/bc/adt/ddic/structures/) are addressed
@@ -260,9 +283,7 @@ export async function handleSAPActivate(
     // (issue #250); each batch entry must carry `group` or be auto-resolvable
     // by name.
     const objects = await Promise.all(
-      rawObjects.map(async (o) => {
-        const objType = normalizeObjectType(String(o.type ?? type));
-        const objName = String(o.name ?? '');
+      requestedObjects.map(async ({ type: objType, name: objName, group: objGroup }) => {
         if (objType === 'REPT') assertTextElementsService(client.http, 'PROG');
         let url: string;
         if (objType === 'TABL/DTT') {
@@ -275,7 +296,7 @@ export async function handleSAPActivate(
             tablesEndpointAvailable: isTablesEndpointAvailable(),
           });
         } else if (objType === 'FUNC') {
-          let group = String(o.group ?? args.group ?? '').trim();
+          let group = String(objGroup ?? args.group ?? '').trim();
           if (!group) {
             const resolved = cachingLayer
               ? await cachingLayer.resolveFuncGroup(client, objName)
@@ -291,7 +312,7 @@ export async function handleSAPActivate(
           url = `/sap/bc/adt/functions/groups/${groupLc}/fmodules/${encodeURIComponent(objName.toLowerCase())}`;
         } else if (objType === 'INCL') {
           // Omitted group: resolve from the include (fail-closed); a standalone include keeps the flat URL.
-          const group = await resolveIncludeGroupForMutation(client, objName, o.group ?? args.group);
+          const group = await resolveIncludeGroupForMutation(client, objName, objGroup ?? args.group);
           url = group ? functionGroupIncludeObjectUrl(group, objName) : objectUrlForType(objType, objName);
         } else {
           url = objectUrlForType(objType, objName);
@@ -308,9 +329,7 @@ export async function handleSAPActivate(
         client,
         o.type === 'TABL/DTT' ? tableSettingsParentUrl(o.name) : o.url,
         `Activation of ${o.type} '${o.name}'`,
-        // Mirror the single-object call: SDO metadata (and its packageRef) is negotiated with
-        // the type's own content type rather than relying on discovery-driven negotiation.
-        isServerDrivenObjectType(o.type) ? serverDrivenMetadataContentType(o.type) : undefined,
+        metadataTypes.get(o.type),
         { includeGroupHint: true },
       );
     }
@@ -321,7 +340,13 @@ export async function handleSAPActivate(
         ? await Promise.all(objects.map((o) => captureDraftForPromotion(client, o.type, o.url)))
         : [];
 
-    const result = await activateBatch(client.http, client.safety, objects, activateOpts);
+    const refs = await Promise.all(
+      objects.map(async (o) => ({
+        name: o.name,
+        url: o.type === 'INCL' ? await includeActivationUrl(client, o.url) : o.url,
+      })),
+    );
+    const result = await activateBatch(client.http, client.safety, refs, activateOpts);
     await verifySettingsActivation(client, objects, result);
     await verifyIndexActivation(client, objects, result);
     const names = objects.map((o) => o.name).join(', ');
@@ -349,9 +374,18 @@ export async function handleSAPActivate(
     }
     // On batch failure enrich with per-object inactive-version syntax errors —
     // only for objects whose activation returned no error details, to avoid duplicating messages.
-    const objectsNeedingSyntaxCheck = objects.filter((_o, i) => batchStatuses[i].status !== 'error');
+    // TABL always runs the check on its resolved URL: its activation errors omit the field and line.
+    // Each TABL is de-duplicated only against its own activation details. Minimal errors skip it.
+    const tablDiagnostics = !minimalErrors;
+    const objectsNeedingSyntaxCheck = objects.filter((o, i) =>
+      o.type === 'TABL' ? tablDiagnostics : batchStatuses[i].status !== 'error',
+    );
     const diagnostics = await Promise.all(
-      objectsNeedingSyntaxCheck.map((o) => inactiveSyntaxDiagnostic(client, o.type, o.name)),
+      objectsNeedingSyntaxCheck.map((o) =>
+        o.type === 'TABL'
+          ? tablActivationDiagnostic(client, o.url, activationTextsForObject(result, o.url))
+          : inactiveSyntaxDiagnostic(client, o.type, o.name),
+      ),
     );
     const combinedDiag = diagnostics
       .map((d, i) => (d ? `\n[${objectsNeedingSyntaxCheck[i].name}]${d}` : ''))
@@ -367,7 +401,9 @@ export async function handleSAPActivate(
   // For FUNC the URL needs the parent function group baked into the path
   // (issue #250) — `objectBasePath('FUNC')` deliberately throws so generic
   // builders fail loudly. Auto-resolve the group when omitted.
+  if (!supportsActivationType(type)) return errorResult(`SAPActivate does not support object type "${type}".`);
   let objectUrl: string;
+  let metadataType: string | undefined;
   if (type === 'REPT') assertTextElementsService(client.http, 'PROG');
   if (type === 'TABL/DTT') {
     objectUrl = await settingsActivationUrl(client, name);
@@ -406,9 +442,11 @@ export async function handleSAPActivate(
     objectUrl = group ? functionGroupIncludeObjectUrl(group, name) : objectUrlForType(type, name);
   } else if (isServerDrivenObjectType(type)) {
     // A registered path does not prove the target supports activation for this type.
-    if (!(await ensureServerDrivenSupport(client.http, client.safety, type))) {
+    const support = await ensureServerDrivenSupport(client.http, client.safety, type);
+    if (!support) {
       return errorResult(serverDrivenUnavailableMessage('SAPActivate', type));
     }
+    metadataType = support.metadataContentType;
     objectUrl = objectUrlForType(type, name);
   } else {
     objectUrl = objectUrlForType(type, name);
@@ -423,14 +461,15 @@ export async function handleSAPActivate(
     client,
     type === 'TABL/DTT' ? tableSettingsParentUrl(name) : objectUrl,
     `Activation of ${type} '${name}'`,
-    isServerDrivenObjectType(type) ? serverDrivenMetadataContentType(type) : undefined,
+    metadataType,
     { includeGroupHint: true },
   );
 
   // Capture the inactive draft before activation flips it to active (see captureDraftForPromotion).
   const draft = cachingLayer && !multiIdentity ? await captureDraftForPromotion(client, type, objectUrl) : undefined;
 
-  const result = await activate(client.http, client.safety, objectUrl, { ...activateOpts, name });
+  const activationUrl = type === 'INCL' ? await includeActivationUrl(client, objectUrl) : objectUrl;
+  const result = await activate(client.http, client.safety, activationUrl, { ...activateOpts, name });
   await verifySettingsActivation(client, [{ type, name, url: objectUrl }], result);
   await verifyIndexActivation(client, [{ type, name, url: objectUrl }], result);
 
@@ -449,7 +488,18 @@ export async function handleSAPActivate(
   // especially useful when SAP returned <ioc:inactiveObjects> with no <msg> detail.
   // Skip when activation already returned error details to avoid duplicating the same messages.
   const hasActivationErrors = result.details.some((d) => d.severity === 'error');
-  const syntaxDetail = hasActivationErrors ? '' : await inactiveSyntaxDiagnostic(client, type, name);
+  // TABL activation errors omit the field and line, so its draft check runs even after errors,
+  // on the resolved /tables/ or /structures/ URL (the generic URL 404s for structures).
+  // Minimal errors hide SAP diagnostics, so the extra TABL check is skipped there. Preaudit can
+  // add other objects to the response; only this object's own details may de-duplicate.
+  const syntaxDetail =
+    type === 'TABL'
+      ? minimalErrors
+        ? ''
+        : await tablActivationDiagnostic(client, objectUrl, activationTextsForObject(result, objectUrl))
+      : hasActivationErrors
+        ? ''
+        : await inactiveSyntaxDiagnostic(client, type, name);
   let activationError = `Activation failed for ${type} ${name}.\n${formatActivationMessages(result)}${syntaxDetail}`;
   if (type === 'DDLS') {
     activationError += `\n\n${await buildCdsActivationDependencyHint(client, name, objectUrl)}`;

@@ -121,6 +121,8 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
     opType: OperationType.Update,
     featureGate: 'rap',
   },
+  // Runs SAP's RAP service generator: mass creation in one package; deniable on its own.
+  'SAPWrite.generate': { scope: 'write', opType: OperationType.Create },
 
   // ── SAPActivate ──────────────────────────────────────────────────
   SAPActivate: { scope: 'write', opType: OperationType.Activate },
@@ -152,6 +154,7 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPDiagnose.unittest': { scope: 'read', opType: OperationType.Test },
   'SAPDiagnose.unittest_ci': { scope: 'read', opType: OperationType.Test },
   'SAPDiagnose.atc': { scope: 'read', opType: OperationType.Read },
+  'SAPDiagnose.atc_exemption_proposal': { scope: 'read', opType: OperationType.Read },
   'SAPDiagnose.atc_ci': { scope: 'read', opType: OperationType.Read },
   'SAPDiagnose.atc_variants': { scope: 'read', opType: OperationType.Read },
   // Persisted ATC results (passive read) and developer-scenario ATC (workload-producing read like atc).
@@ -199,6 +202,8 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPTransport.release_recursive': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.reassign': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.delete': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
+  'SAPTransport.add_attribute': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
+  'SAPTransport.modify_attribute': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
   'SAPTransport.remove_object': { scope: 'transports', opType: OperationType.Transport, featureGate: 'transport' },
 
   // ── SAPGit ───────────────────────────────────────────────────────

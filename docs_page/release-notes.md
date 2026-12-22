@@ -22,6 +22,139 @@ important `0.7.0` authorization migration retained below.
      release-please rebuilds that branch from main with `force: true`, so a commit added there is
      lost the next time a feat:/fix: merges. See .claude/commands/release-notes.md. -->
 
+## 1.13.0 — function module edits, message translations and transport attributes (2026-12-17)
+
+Refresh your MCP tool list after upgrading. Check the version with `SAPManage(action="features")`.
+
+### Editing and generation
+
+| Change | Impact | Action |
+|---|---|---|
+| Function modules ([#1432](https://github.com/arc-mcp/arc-1/pull/1432)) | On-premise `edit_content` supports exact `FUNC` body edits. | Pass the `sourceHash` from `format="editable"`. Change signatures with `update`. |
+| Adobe forms ([#1408](https://github.com/arc-mcp/arc-1/issues/1408), [#1429](https://github.com/arc-mcp/arc-1/pull/1429)) | `SFPF` supports form source, layout and schema on SAP_BASIS 816. | Mark the leading CDS entity with `#OUTPUT_FORM_DATA_PROVIDER`. Upload XDP with `include="layout"`, then activate. |
+| Business configuration ([#1400](https://github.com/arc-mcp/arc-1/pull/1400), [#1466](https://github.com/arc-mcp/arc-1/pull/1466)) | [Maintenance app generation](tools.md#sapwrite) works on 816, is blocked on 758 and remains untested on BTP. | Preview with `action="generate", generator="smbc", dryRun=true`. Inspect package and transport after failures. |
+| Write checks ([#1422](https://github.com/arc-mcp/arc-1/pull/1422), [#1447](https://github.com/arc-mcp/arc-1/pull/1447)) | `checkBeforeWrite=true` reports non-blocking syntax check outcomes. Saves ignore `SAP_ABAPLINT_CONFIG` rules outside the pre-write subset. | Check style with `SAPLint`. Activate to confirm syntax. |
+| ABAP edits ([#1435](https://github.com/arc-mcp/arc-1/pull/1435), [#1452](https://github.com/arc-mcp/arc-1/pull/1452), [#1463](https://github.com/arc-mcp/arc-1/pull/1463), [#1464](https://github.com/arc-mcp/arc-1/pull/1464)) | Edits accept trailing comments on `ENDMETHOD`, `ENDFORM` and `ENDMODULE`. On 750, cached 404s no longer block class test include edits. | On 758, start each global `METHOD` on its own line. |
+| Message classes ([#1434](https://github.com/arc-mcp/arc-1/pull/1434), [#1458](https://github.com/arc-mcp/arc-1/pull/1458), [#1467](https://github.com/arc-mcp/arc-1/pull/1467)) | Single-target on-premise `MSAG` creation and text updates accept `language`. Edits preserve documentation flags across translations. | Send one language per call, up to 73 characters per message. |
+| App descriptors ([#1450](https://github.com/arc-mcp/arc-1/pull/1450)) | On 816, UIAD creation rechecks UI5 usage when needed. | Inspect metadata and transports before retrying `create`. |
+
+### Clients and operations
+
+| Change | Impact | Action |
+|---|---|---|
+| System identity ([#1459](https://github.com/arc-mcp/arc-1/pull/1459), [#1461](https://github.com/arc-mcp/arc-1/pull/1461), [#1465](https://github.com/arc-mcp/arc-1/pull/1465)) | `features` and `probe` return `serverVersion`. Single-target tools display `ARC1_SYSTEM_LABEL` when configured. | `none` |
+| Package listings ([#1426](https://github.com/arc-mcp/arc-1/pull/1426)) | Failed folders no longer hide loaded ones. | Check `failedTypes` for gaps. |
+| Transport attributes ([#1460](https://github.com/arc-mcp/arc-1/pull/1460), [#1468](https://github.com/arc-mcp/arc-1/pull/1468)) | `SAPTransport get` shows request attributes. `add_attribute` and `modify_attribute` require transport writes and one on-premise target running SAP_BASIS 756+. | Refresh the six-digit `position` with `get` before modifying. SAP may reorder entries. |
+| Node.js hosts ([#1317](https://github.com/arc-mcp/arc-1/pull/1317), [#1409](https://github.com/arc-mcp/arc-1/pull/1409), [#1410](https://github.com/arc-mcp/arc-1/pull/1410)) | Importing `arc-1` no longer starts a server. Experimental [embedding](deployment.md#embedded-in-a-nodejs-host-experimental) accepts per-user headers or certificates for read-only access. | Start stdio with `npx arc-1`. |
+| Authentication and destinations ([#1448](https://github.com/arc-mcp/arc-1/pull/1448), [#1457](https://github.com/arc-mcp/arc-1/pull/1457)) | Local lint, `features` and `cache_stats` remain available after startup authentication fails. Pinned writes accept explicit namespace prefixes. | Review [namespace grants](multi-target-writes.md#list-syntax). |
+| Cloud Foundry ([#1428](https://github.com/arc-mcp/arc-1/pull/1428)) | Releases can include a base `.mtar`. | Verify its SHA-256 digest and supply your protected deployment extension. |
+
+## 1.12.0 — per-user package grants, write previews and more object types (2026-12-08)
+
+Check the upgrade actions if the server process has `HTTP_PROXY` or `HTTPS_PROXY` set or uses
+`SAP_BLOCKED_DATA_SOURCES`. Refresh your MCP client's tool list.
+
+### Upgrade actions
+
+| Change | Impact | Action |
+|---|---|---|
+| Forward proxy ([#1355](https://github.com/arc-mcp/arc-1/pull/1355)) | A directly configured `SAP_URL` now follows `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, which Docker and CI runners often set. A value without `http://` or `https://` stops startup. | To reach SAP directly, add its host to `NO_PROXY` or unset the variables. See [proxy notes](configuration-reference.md#tls-proxy-notes). |
+| Data-source blocklist ([#1380](https://github.com/arc-mcp/arc-1/pull/1380), [#1397](https://github.com/arc-mcp/arc-1/pull/1397), [#1362](https://github.com/arc-mcp/arc-1/pull/1362)) | With `SAP_BLOCKED_DATA_SOURCES` set, CDS views with access control, extensions, table functions or unreviewed function calls are refused as `DATA_LINEAGE_UNRESOLVED`, including views 1.11.0 served such as `I_Country`. Views with set operations such as `UNION` are now followed. Nothing changes without a blocklist. | Test the views your users query before upgrading. See [the blocklist](authorization.md#experimental-data-source-blocklist). |
+| SQL request limits ([#1380](https://github.com/arc-mcp/arc-1/pull/1380)) | Free SQL above 100,000 characters or with an `IN` list above 1,024 values returns `SQL_REQUEST_LIMIT_EXCEEDED` before SAP is called, with or without a blocklist. | Split large `IN` lists across calls. |
+| Bounded results ([#1418](https://github.com/arc-mcp/arc-1/pull/1418), [#1348](https://github.com/arc-mcp/arc-1/pull/1348), [#1381](https://github.com/arc-mcp/arc-1/pull/1381)) | Trace `statements` return the first 100 rows and the total. Function-group include expansion stops at 40,000 source characters. `SAPContext deps` fills `maxDeps` with explicit function, class and interface references first, so the selection can differ. | Pass `maxResults` (up to 5000) for more statements. Read a known function module or include directly. |
+
+### New
+
+| Change | Impact | Action |
+|---|---|---|
+| Per-user package grants ([#1383](https://github.com/arc-mcp/arc-1/pull/1383)) | On a single-target XSUAA deployment, `ARC1_USER_PACKAGE_AUTHORIZATION=xsuaa-attribute` narrows every write to the packages in the user's `arc1_packages` attribute, in addition to `SAP_ALLOWED_PACKAGES`. Without a valid attribute a user cannot write, also with `admin` scope. Off by default. | Update the XSUAA instance with the new `xs-security.json`, create roles from `MCPPackageDeveloper`, then set the mode; the role alone narrows nothing. See [per-user package allowlist](authorization.md#per-user-package-allowlist). |
+| Write preview ([#1384](https://github.com/arc-mcp/arc-1/pull/1384), [#1417](https://github.com/arc-mcp/arc-1/pull/1417)) | `SAPWrite` source updates and class or method edits accept `dryRun=true` and return the diff, check results and two hashes without locking or writing. The real call with both hashes writes exactly the previewed change or refuses. Not on SAP_BASIS 7.50 or in `batch_create`. | A preview is gated like a read: it ignores the package allowlist and `SAP_ALLOW_WRITES=false`. See [preview a source change](tools.md#preview-a-source-change). |
+| More object types to read ([#1331](https://github.com/arc-mcp/arc-1/pull/1331), [#1382](https://github.com/arc-mcp/arc-1/pull/1382), [#1323](https://github.com/arc-mcp/arc-1/pull/1323), [#1322](https://github.com/arc-mcp/arc-1/pull/1322), [#1333](https://github.com/arc-mcp/arc-1/pull/1333), [#1338](https://github.com/arc-mcp/arc-1/pull/1338), [#1340](https://github.com/arc-mcp/arc-1/pull/1340), [#1356](https://github.com/arc-mcp/arc-1/pull/1356), [#1357](https://github.com/arc-mcp/arc-1/pull/1357)) | `SAPRead` reads XSLT and Simple Transformations (`XSLT`), type groups (`TYPE`), BAdI enhancement spots (`ENHS`), service consumption models (`SRVC`), CDS entity indexes (`DTIX/DF`), predefined field enablings (`PCFN`) and native transaction definitions (`TRAN` with `include="transaction_definition"`). `TTYP` reads include primary and secondary keys. API packages (`SOD1`, `SOD2`) are readable on BTP ABAP Environment. | Each type needs a system that offers it. See [Tools Reference](tools.md). |
+| Launchpad templates ([#1334](https://github.com/arc-mcp/arc-1/pull/1334), [#1335](https://github.com/arc-mcp/arc-1/pull/1335)) | Read, create, update and delete launchpad page templates (`UIPG`) and space templates (`UIST`) where SAP offers them. A save leaves a draft. | Activate each template on its own with `SAPActivate`. |
+| IAM objects ([#1387](https://github.com/arc-mcp/arc-1/pull/1387), [#1388](https://github.com/arc-mcp/arc-1/pull/1388), [#1339](https://github.com/arc-mcp/arc-1/pull/1339), [#1392](https://github.com/arc-mcp/arc-1/pull/1392), [#1393](https://github.com/arc-mcp/arc-1/pull/1393), [#1395](https://github.com/arc-mcp/arc-1/pull/1395)) | `SAPRead` returns business catalogs (`SIA1`), IAM apps (`SIA6`) and catalog-to-app assignments (`SIA7`) where SAP offers them. On BTP ABAP Environment with SAP_BASIS 921 SP03, `SAPWrite create` creates a catalog, an empty external app and their assignment in a local `ZLOCAL` package. | See [local IAM creation](tools.md#local-iam-business-catalog-and-app-creation). |
+| ATC exemption proposals ([#1341](https://github.com/arc-mcp/arc-1/pull/1341)) | `SAPDiagnose action="atc_exemption_proposal"` returns SAP's proposal for one finding of a completed structured ATC run on SAP_BASIS 758 or 816. It does not request or approve an exemption. | Run `atc` with `resultFormat="structured"` in the same server process first. |
+| Table settings ([#1336](https://github.com/arc-mcp/arc-1/pull/1336), [#1330](https://github.com/arc-mcp/arc-1/issues/1330)) | `SAPWrite update` on `TABL/DTT` can set the load unit `P` (Page Preferred) on an activated column-store table. | Activate `TABL/DTT` afterwards. |
+
+### Fixes
+
+| Change | Impact | Action |
+|---|---|---|
+| Installation and startup ([#1406](https://github.com/arc-mcp/arc-1/pull/1406), [#1337](https://github.com/arc-mcp/arc-1/pull/1337), [#1419](https://github.com/arc-mcp/arc-1/pull/1419), [#1407](https://github.com/arc-mcp/arc-1/pull/1407)) | Installs without build tools succeed: `better-sqlite3` is optional and the SQLite cache falls back to `node:sqlite`. The CLI runs through a symlinked path. A failed server start writes to stderr, not stdout. The false "Failed to end local SAML security session" warning is gone. | none |
+| Profiler traces ([#1308](https://github.com/arc-mcp/arc-1/pull/1308), [#1299](https://github.com/arc-mcp/arc-1/issues/1299), [#1354](https://github.com/arc-mcp/arc-1/pull/1354)) | `SAPDiagnose traces` analyses return data; the hit list was always empty and times were 0. Non-aggregated traces record up to 256 KB. | none |
+| Syntax checks and includes ([#1309](https://github.com/arc-mcp/arc-1/pull/1309), [#1305](https://github.com/arc-mcp/arc-1/issues/1305), [#1310](https://github.com/arc-mcp/arc-1/pull/1310), [#1411](https://github.com/arc-mcp/arc-1/pull/1411), [#1342](https://github.com/arc-mcp/arc-1/pull/1342)) | An include is checked and activated in its main program, which ends "Select a master program" refusals. An inactive check without a draft no longer reports false errors, and errors in later message lists are no longer dropped. | none |
+| Writes ([#1367](https://github.com/arc-mcp/arc-1/pull/1367), [#1352](https://github.com/arc-mcp/arc-1/pull/1352), [#1353](https://github.com/arc-mcp/arc-1/pull/1353), [#1345](https://github.com/arc-mcp/arc-1/pull/1345), [#1399](https://github.com/arc-mcp/arc-1/pull/1399)) | A server-driven save is reported as saved when only the unlock fails, and `APLO` source is validated first. On 7.50 a just-created program can be changed despite a lingering 404. On BTP, `create_package` finds the responsible user itself and lock conflicts name an ADT action, not `SM12`. | none |
+| Reads and search ([#1363](https://github.com/arc-mcp/arc-1/pull/1363), [#1359](https://github.com/arc-mcp/arc-1/pull/1359), [#1373](https://github.com/arc-mcp/arc-1/pull/1373), [#1369](https://github.com/arc-mcp/arc-1/pull/1369), [#1365](https://github.com/arc-mcp/arc-1/pull/1365), [#1364](https://github.com/arc-mcp/arc-1/pull/1364), [#1404](https://github.com/arc-mcp/arc-1/pull/1404), [#1303](https://github.com/arc-mcp/arc-1/pull/1303), [#1421](https://github.com/arc-mcp/arc-1/pull/1421), [#1420](https://github.com/arc-mcp/arc-1/issues/1420)) | Missing function modules, `DDLX`, `SKTD` and service consumption models are told apart from route or discovery errors. `tadir_lookup` marks pending deletions as `deleted`, not as ghosts. abapGit `list_repos` no longer fails on S/4HANA Cloud Public Edition. 7.50 table reads skip a failing request. `SAPDiagnose object_state` compares function modules, which always failed before, and refuses `PCFN`. | none |
+| CDS delete guidance ([#1349](https://github.com/arc-mcp/arc-1/pull/1349), [#1405](https://github.com/arc-mcp/arc-1/pull/1405)) | A refused `DDLS` delete lists the blocking objects and no longer suggests stripping associations and activating, which SAP rejects for RAP compositions. | Delete mutually referencing views together in Eclipse ADT. |
+| Credentials and dependencies ([#1347](https://github.com/arc-mcp/arc-1/pull/1347), [#1375](https://github.com/arc-mcp/arc-1/pull/1375)) | abapGit diagnostics that repeat a credential sent on the request are omitted. The optional BTP AppRouter module pins a patched `ws` (GHSA-37g9-w4hg-h9qr). | Reinstall the AppRouter module if you deploy it. |
+
+Test-only changes: [#1366](https://github.com/arc-mcp/arc-1/pull/1366), [#1368](https://github.com/arc-mcp/arc-1/pull/1368), [#1371](https://github.com/arc-mcp/arc-1/pull/1371), [#1372](https://github.com/arc-mcp/arc-1/pull/1372), [#1374](https://github.com/arc-mcp/arc-1/pull/1374), [#1396](https://github.com/arc-mcp/arc-1/pull/1396).
+
+**New configuration**
+
+- `ARC1_USER_PACKAGE_AUTHORIZATION` / `--user-package-authorization` — default `standard`; `xsuaa-attribute` turns on per-user package grants.
+- `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` — now read for a directly configured `SAP_URL`.
+
+**Tool-surface changes**
+
+- `SAPRead`: types `XSLT`, `TYPE`, `ENHS`, `SRVC`, `DTIX/DF`, `PCFN`, `SIA1`, `SIA6`, `SIA7`, `UIPG`, `UIST`; on BTP also `SOD1`, `SOD2`, `TRAN`; `include="transaction_definition"` on `TRAN`; key fields on `TTYP`.
+- `SAPWrite`: types `SIA1`, `SIA6`, `SIA7`, `UIPG`, `UIST`; `dryRun` on source updates and edits; `expectedResultHash`; `loadUnit` in `TABL/DTT` source.
+- `SAPDiagnose`: action `atc_exemption_proposal` with `worklistId` and `markerId` (on-premise); `maxResults` applies to trace `statements`.
+- `SAPActivate`: an unsupported `type` is refused before SAP is called.
+- `SAPSearch`: `deleted` on `tadir_lookup` rows.
+
+## 1.11.0 — security fix, RAP service generator and more object types (2026-11-22)
+
+Upgrade for the security fix. On XSUAA deployments plan one fresh MCP sign-in per user, rename
+`totalRows` in `SAPQuery` consumers and refresh your MCP client's tool list.
+
+### Security and upgrade actions
+
+| Change | Impact | Action |
+|---|---|---|
+| Security fix ([692b8d4](https://github.com/arc-mcp/arc-1/commit/692b8d46c2fa905e6488456f587bf3f26f25065c), GHSA-r7hv-jxhp-8xh8) | A crafted `SAPDiagnose` dump or trace `id` could address other ADT paths on the SAP system. Ids are now encoded as one path segment and dot segments are refused. | Upgrade. |
+| XSUAA OAuth proxy ([#1228](https://github.com/arc-mcp/arc-1/pull/1228), [#1243](https://github.com/arc-mcp/arc-1/pull/1243)) | Refresh tokens are bound to the issuing client; previously issued ones are rejected. | Upgrade every instance before resuming OAuth traffic. See [the migration](updating.md#xsuaa-auth-121-refresh-token-migration). |
+| SQL results ([#1225](https://github.com/arc-mcp/arc-1/pull/1225)) | Free SQL returns at most `maxRows` rows. `totalRows` is now `sapReportedTotalRows`, a diagnostic value; `rowLimitReached` reports a reached cap. | Rename the field in consumers. |
+| Audit logs ([#1246](https://github.com/arc-mcp/arc-1/pull/1246), [#1280](https://github.com/arc-mcp/arc-1/pull/1280)) | Source text and similar content arguments appear in every audit sink as length only. Refusals at the multi-target HTTP edge write an `mcp_route_denied` event. | Adjust log queries that matched argument excerpts. |
+| AMDP probe ([#1222](https://github.com/arc-mcp/arc-1/pull/1222)) | `SAPManage` feature output no longer contains `amdp`; AMDP reads and writes are unchanged. | Remove `SAP_FEATURE_AMDP` and `--feature-amdp`; they are ignored with a warning. |
+
+Details: [v1.11.0 upgrade notes](updating.md#v1110-renamed-result-field-and-audit-content).
+
+### New
+
+| Change | Impact | Action |
+|---|---|---|
+| RAP service generator ([#1279](https://github.com/arc-mcp/arc-1/pull/1279)) | `SAPWrite action="generate"` runs SAP's own generator on a table and creates a complete UI or Web API service in one call. Not on SAP_BASIS 7.50. | Run with `dryRun=true` first. See [RAP service generator](tools.md#rap-service-generator). |
+| More object types ([#1131](https://github.com/arc-mcp/arc-1/pull/1131), [#1130](https://github.com/arc-mcp/arc-1/issues/1130), [#1128](https://github.com/arc-mcp/arc-1/pull/1128), [#1127](https://github.com/arc-mcp/arc-1/issues/1127), [#1154](https://github.com/arc-mcp/arc-1/pull/1154)) | Read and write API packages and assignments (`SOD1`, `SOD2`, on-premise), SAP object types and node types (`RONT`, `NONT`); write `SMBC`. | Activate the `RONT` before its root `NONT`. |
+| Source edits ([#1223](https://github.com/arc-mcp/arc-1/pull/1223), [#1275](https://github.com/arc-mcp/arc-1/pull/1275)) | `SAPWrite action="edit_content"` replaces one exact text match in a `PROG`, `INCL` or `TABL`. Tables and structures support `format="editable"` reads and `expectedSourceHash`. | Read with `format="editable"` first and pass its hash. Denying `SAPWrite.update` does not deny `edit_content`. |
+| Service bindings ([#1199](https://github.com/arc-mcp/arc-1/pull/1199), [#1270](https://github.com/arc-mcp/arc-1/pull/1270)) | `SAPRead type="SRVB" include="service_info"` returns OData versions, publication state, URL and entity sets. Other `include` values are refused. | none |
+| Transports and logs ([#1268](https://github.com/arc-mcp/arc-1/pull/1268), [#1047](https://github.com/arc-mcp/arc-1/issues/1047), [#1250](https://github.com/arc-mcp/arc-1/pull/1250)) | `SAPTransport create` accepts `requestType="W"` for Customizing requests (not on 7.50). `SAPQuery application_log` filters by severity. | none |
+| Pinned multi-target writes ([#1226](https://github.com/arc-mcp/arc-1/pull/1226), [3fef4d4](https://github.com/arc-mcp/arc-1/commit/3fef4d4ab660daf4c441fba58f4d42ead7880161)) | Pinned principal-propagation routes serve `SAPWrite` and activation through the single-target handlers, no longer class and interface source only. | Review [pinned writes](multi-target-writes.md) before granting write access. |
+| Access control ([#1244](https://github.com/arc-mcp/arc-1/pull/1244), [#1283](https://github.com/arc-mcp/arc-1/pull/1283), [#1234](https://github.com/arc-mcp/arc-1/pull/1234)) | Optional client-IP allowlist on SAP BTP Cloud Foundry. `SAP_DENY_ACTIONS` denies a plugin tool by its exact `Custom_<name>`. Experimental per-user SAP identity without BTP through a local SAML bearer issuer. | All off by default. See the [allowlist limits](security-guide.md#client-ip-allowlist-sap-btp-cloud-foundry-opt-in), [extensions](extensions.md) and [local SSO](local-sso-experimental.md). |
+
+### Fixes
+
+| Change | Impact | Action |
+|---|---|---|
+| Package allowlist ([#1259](https://github.com/arc-mcp/arc-1/pull/1259), [#1257](https://github.com/arc-mcp/arc-1/issues/1257)) | Subtree rules such as `ZFOO/**` follow the object's super-package chain. Writes that took a minute or more under broad rules take under a second. | none |
+| Discovery ([#1258](https://github.com/arc-mcp/arc-1/pull/1258), [#1256](https://github.com/arc-mcp/arc-1/issues/1256), [#1265](https://github.com/arc-mcp/arc-1/pull/1265), [#1260](https://github.com/arc-mcp/arc-1/issues/1260), [#1271](https://github.com/arc-mcp/arc-1/pull/1271)) | Server-driven types and table settings are no longer refused when the caller's discovery differs from the startup user's or SAP omits media types. Communication targets (`COTA`) are readable on SAP BTP. | none |
+| Message classes ([#1229](https://github.com/arc-mcp/arc-1/pull/1229), [#1233](https://github.com/arc-mcp/arc-1/pull/1233), [#1255](https://github.com/arc-mcp/arc-1/pull/1255), [#1254](https://github.com/arc-mcp/arc-1/issues/1254), [#1267](https://github.com/arc-mcp/arc-1/pull/1267), [#1269](https://github.com/arc-mcp/arc-1/pull/1269)) | `batch_create` stores the supplied messages and no longer fails on SAP BTP. Invalid names and message numbers are refused before SAP is called. `deleteMessages` removes single messages on update. | none |
+| Clearer errors ([#1276](https://github.com/arc-mcp/arc-1/pull/1276), [#1277](https://github.com/arc-mcp/arc-1/pull/1277), [#1272](https://github.com/arc-mcp/arc-1/issues/1272), [#1278](https://github.com/arc-mcp/arc-1/pull/1278), [#1249](https://github.com/arc-mcp/arc-1/pull/1249), [#1264](https://github.com/arc-mcp/arc-1/pull/1264), [#1262](https://github.com/arc-mcp/arc-1/issues/1262), [#1266](https://github.com/arc-mcp/arc-1/pull/1266), [#1261](https://github.com/arc-mcp/arc-1/issues/1261)) | A failed table activation names the field with line and column. A failed SAP connection shows its cause, for example `ERR_TLS_CERT_ALTNAME_INVALID`. Clearer answers for 7.50 table syntax checks and not-found repeats, `FUGR` reads by function module name and unsupported `batch_create` types. | On 7.50, wait 60 seconds before re-reading a just-created object. |
+| Cookie extraction ([#1284](https://github.com/arc-mcp/arc-1/pull/1284)) | `arc1-cli extract-cookies` finds the browser on Linux, accepts a cookie file in a Windows drive root and deletes its temporary browser profile. | none |
+
+**New configuration**
+
+- `ARC1_ALLOWED_CLIENT_IPS` / `--allowed-client-ips` — default empty (off).
+- `SAP_PP_SAML_*` — experimental local SAML bearer issuer; inactive until configured.
+- `SAP_DENY_ACTIONS` — also accepts `Custom_<name>`; startup fails if that plugin tool is not loaded.
+
+**Tool-surface changes**
+
+- `SAPWrite`: actions `generate` (with `generator`) and `edit_content`; types `SOD1`, `SOD2`, `SMBC`, `RONT`, `NONT`; `expectedSourceHash` for `TABL`; `deleteMessages` on MSAG update.
+- `SAPRead`: types `SOD1`, `SOD2`, `RONT`, `NONT`; `include="service_info"` on `SRVB`; `format="editable"` on `TABL`.
+- `SAPActivate`: types `RONT`, `NONT`.
+- `SAPTransport`: `requestType` (`K`, `W`) on `create`.
+- `SAPQuery`: `applicationLog.severities`, `sapReportedTotalRows`, `rowLimitReached`.
+
 ## 1.10.1 — more reliable SAP reads and edits (2026-11-07)
 
 No new configuration is required. This patch improves existing SAP reads and edits.

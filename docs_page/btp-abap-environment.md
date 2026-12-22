@@ -197,7 +197,7 @@ is the default) and the first `tools/list` may still advertise on-premise types.
 | Tool | On the ABAP Environment |
 |---|---|
 | `SAPRead` | CLAS, INTF, FUNC, FUGR, DDLS, DCLS, DDLX, BDEF, SRVD, SRVB, SMBC, SKTD/KTD, TABL, [TABL/DTT settings](tools.md#technical-table-settings), TTYP, DOMA, DTEL, ENQU, ENHO, MSAG, DEVC, TABLE_CONTENTS, TABLE_QUERY, SYSTEM, COMPONENTS, BSP/BSP_DEPLOY, API_STATE, INACTIVE_OBJECTS, plus the discovery-gated server-driven types (DESD, DTSC, CSNM, EVTB, EVTO, COTA, DSFD, DTDC, UIAD, DRTY, APLO, SAJC, SAJT, RONT, NONT, [TABL/DTI indexes](tools.md#classic-secondary-indexes)). Removed: PROG, INCL, VIEW, TRAN, SOBJ, TEXT_ELEMENTS, VARIANTS, AUTH, FEATURE_TOGGLE/FTG2, VERSIONS, VERSION_SOURCE. |
-| `SAPWrite` | CLAS, INTF, DDLS, DCLS, DDLX, BDEF, SRVD, SRVB, SKTD/KTD, TABL (+ `TABL/DT`, `TABL/DS`), TABL/DTT (update only), TTYP, DOMA, DTEL, MSAG, ENQU, ENHO (BAdI implementations of C1-released BAdIs), and the server-driven types. `edit_text_symbols` writes class text symbols only; read them with `SAPRead(type="CLAS", include="text_symbols")`. `edit_unit` / `add_unit` / `edit_content` are not offered (no PROG/INCL). ABAP Cloud language version and customer namespaces only. |
+| `SAPWrite` | CLAS, INTF, DDLS, DCLS, DDLX, BDEF, SRVD, SRVB, SKTD/KTD, TABL (+ `TABL/DT`, `TABL/DS`), TABL/DTT (update only), TTYP, DOMA, DTEL, MSAG, ENQU, ENHO (BAdI implementations of C1-released BAdIs), and the server-driven types. `edit_text_symbols` writes class text symbols only; read them with `SAPRead(type="CLAS", include="text_symbols")`. `edit_unit` / `add_unit` / `edit_content` are not offered with `SAP_SYSTEM_TYPE=btp`. ABAP Cloud language version and customer namespaces only. |
 | `SAPContext` | CLAS, INTF, DDLS, TABL — `action="impact"` for CDS blast radius. |
 | `SAPSearch` / `SAPNavigate` | Work; scope is released SAP objects plus custom Z/Y objects. Classic programs and includes are not searchable. |
 | `SAPQuery` | Freestyle SQL needs `SAP_ALLOW_FREE_SQL=true` (table/CDS previews need `SAP_ALLOW_DATA_PREVIEW=true`). Custom tables and released CDS entities (`I_LANGUAGE`, `I_COUNTRY`, …) work; SAP standard tables (`MARA`, `TADIR`, `DD02L`, …) are blocked — the error suggests CDS views. |
@@ -205,6 +205,10 @@ is the default) and the first `tools/list` may still advertise on-premise types.
 | `SAPActivate` / `SAPLint` | Unchanged. `SAPLint` linting runs client-side; formatting and formatter settings call SAP. |
 | `SAPDiagnose` | ATC works and uses the system's default check variant (`ABAP_CLOUD_DEVELOPMENT_DEFAULT`) unless you pass `variant`. |
 | `SAPManage` | `probe` reports `systemType: "btp"`. |
+
+`SAPRead` supports API packages (`SOD1`) and API package assignments (`SOD2`) when ADT advertises
+their collections. Metadata and SOD2 OpenAPI/EDMX were verified on SAP_BASIS 921 SP03.
+An assignment can have an empty ORD slot. API package writes are on-premise only.
 
 ## Writing objects on BTP
 
@@ -240,11 +244,10 @@ Two prerequisites:
 !!! note "Creating packages on BTP"
     `SAPManage(action="create_package")` emits the cloud-correct body when `systemType=btp`: it nests
     the package under the structure `superPackage` (e.g. `ZLOCAL`), sets software component `ZLOCAL`,
-    and uses your **internal ABAP user** (e.g. `CB9980000000`) as `responsible` — the IAS email is
-    rejected and `responsible` cannot be omitted. ARC-1 resolves that internal user from the
-    `createdBy` of an object you created in the session; otherwise pass `responsible="<internal user>"`.
-    Only a brand-new tenant's first-ever package still needs a one-time Eclipse bootstrap
-    (`docs/research/2026-06-27-btp-package-create-solved.md`).
+    and sends an **internal ABAP user** as `responsible`. Omit the argument to use the current ADT
+    user's internal name, including on the first create in a fresh session. If ADT system information
+    is unavailable, ARC-1 uses the `createdBy` from an earlier cloud object create by the same client.
+    You can also pass `responsible="<internal user>"` explicitly. SAP rejects IAS email addresses here.
 
 ## Constraints vs On-Premise
 

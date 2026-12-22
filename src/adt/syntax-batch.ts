@@ -2,7 +2,7 @@
 import { XMLValidator } from 'fast-xml-parser';
 import { getCurrentContext } from '../server/context.js';
 import { DataResponseBudget } from './data-result-context.js';
-import { extractShortText, parseSyntaxMessage } from './devtools.js';
+import { collectNodes, extractShortText, parseSyntaxMessage, storedCheckVersionAttr } from './devtools.js';
 import type { AdtHttpClient } from './http.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { escapeXmlAttr, parseXml } from './xml-parser.js';
@@ -13,22 +13,6 @@ export interface SyntaxBatchObject {
   type: string;
   name: string;
   uri: string;
-}
-
-/** Unlike findDeepNodes, retain matches from every sibling container. */
-function collectNodes(node: unknown, key: string, depth = 0): Record<string, unknown>[] {
-  if (depth > 32) throw new Error('Syntax report nesting exceeds the parser limit.');
-  if (!node || typeof node !== 'object') return [];
-  if (Array.isArray(node)) return node.flatMap((item) => collectNodes(item, key, depth + 1));
-  const matches: Record<string, unknown>[] = [];
-  for (const [name, value] of Object.entries(node)) {
-    if (name === key) {
-      for (const item of Array.isArray(value) ? value : [value])
-        matches.push(item && typeof item === 'object' ? item : { '#text': item });
-    }
-    matches.push(...collectNodes(value, key, depth + 1));
-  }
-  return matches;
 }
 
 function reportMatches(report: Record<string, unknown>, object: SyntaxBatchObject): boolean {
@@ -122,17 +106,20 @@ export async function syntaxCheckBatch(
     new Set(objects.map((object) => object.uri.toLowerCase())).size !== objects.length
   )
     throw new Error('Syntax batch requires 1..20 distinct objects.');
-  const body = `<chkrun:checkObjectList xmlns:chkrun="http://www.sap.com/adt/checkrun" xmlns:adtcore="http://www.sap.com/adt/core">${objects.map((object) => `<chkrun:checkObject adtcore:uri="${escapeXmlAttr(object.uri)}" chkrun:version="${version}"/>`).join('')}</chkrun:checkObjectList>`;
+  const deadline = Date.now() + 30_000;
+  const signal = getCurrentContext()?.signal;
+  // Draft probes run one at a time under their own budget (error bodies included); the check keeps its own.
+  const probeOptions = { deadline, signal, responseBudget: new DataResponseBudget(512 * 1024, 'syntax-batch', true) };
+  let checkObjects = '';
+  for (const object of objects)
+    checkObjects += `<chkrun:checkObject adtcore:uri="${escapeXmlAttr(object.uri)}"${await storedCheckVersionAttr(http, object.uri, version, probeOptions)}/>`;
+  const body = `<chkrun:checkObjectList xmlns:chkrun="http://www.sap.com/adt/checkrun" xmlns:adtcore="http://www.sap.com/adt/core">${checkObjects}</chkrun:checkObjectList>`;
   const response = await http.post(
     '/sap/bc/adt/checkruns',
     body,
     'application/vnd.sap.adt.checkobjects+xml',
     { Accept: 'application/vnd.sap.adt.checkmessages+xml' },
-    {
-      deadline: Date.now() + 30_000,
-      signal: getCurrentContext()?.signal,
-      responseBudget: new DataResponseBudget(512 * 1024, 'syntax-batch'),
-    },
+    { deadline, signal, responseBudget: new DataResponseBudget(512 * 1024, 'syntax-batch') },
   );
   return parseSyntaxBatch(response.body, objects, version);
 }

@@ -72,6 +72,8 @@ export interface AdtClientConfig {
   verbose: boolean;
   /** BTP Connectivity proxy (Cloud Connector) */
   btpProxy?: BTPProxyConfig;
+  /** Internal opt-in for the directly configured SAP transport. */
+  forwardProxyFromEnv?: boolean;
   /**
    * Per-user SAP-Connectivity-Authentication header (principal propagation).
    * Contains a SAML assertion from the BTP Destination Service.
@@ -131,6 +133,10 @@ export interface AdtClientConfig {
   /** Existing SAP transport (login cookies, CSRF token) to reuse instead of building one. Object-resolution
    *  caches stay on the AdtClient, so a request-local client over a shared transport never sees stale routes. */
   http?: import('./http.js').AdtHttpClient;
+  /** Embedding hook: headers resolved before every SAP send (see AdtHttpConfig). */
+  requestHeadersProvider?: () => Promise<Record<string, string>>;
+  /** Embedding hook: client certificate for every TLS connection (see AdtHttpConfig). */
+  clientCertificate?: { cert: string; key: string };
 }
 
 /** Create default ADT client config */

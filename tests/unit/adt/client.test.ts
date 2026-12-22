@@ -222,31 +222,31 @@ describe('AdtClient', () => {
     describe('getFunctionGroupExpanded (recursive include walk)', () => {
       // Mock the FUGR include graph: main → UXX → U01 (FUNCTION body lives in U01).
       // A one-level walk would stop at UXX and miss the function module source.
+      const top = '* global data\n'.repeat(4_000); // Larger than the 40,000-character display budget.
       const sourceFor = (url: string): string => {
         if (url.includes('/functions/groups/') && url.includes('/source/main')) {
-          return 'FUNCTION-POOL zdemo.\nINCLUDE lzdemotop.\nINCLUDE lzdemouxx.\n* INCLUDE lzdemof00.  " commented — must be skipped';
+          return 'FUNCTION-POOL zdemo.\nINCLUDE lzdemotop.\nINCLUDE lzdemouxx.\n* INCLUDE lzdemof00.\nINCLUDE lsvimtdt.';
         }
-        if (url.includes('/includes/lzdemotop/')) return '* global data';
+        if (url.includes('/includes/lzdemotop/')) return top;
         if (url.includes('/includes/lzdemouxx/')) return 'INCLUDE lzdemou01.';
         if (url.includes('/includes/lzdemou01/')) return 'FUNCTION zdemo_fm.\n  WRITE / 1.\nENDFUNCTION.';
         return '';
       };
 
-      it('recurses into nested includes and captures the FUNCTION body', async () => {
+      it('returns whole nested sources in the extension shape and silently omits SAP includes from a customer pool', async () => {
         mockFetch.mockImplementation((url: string) => Promise.resolve(mockResponse(200, sourceFor(url))));
         const client = createClient();
-        const { blocks, truncated } = await client.getFunctionGroupExpanded('ZDEMO');
-
-        const names = blocks.map((b) => b.name);
-        expect(names[0]).toBe('FUGR ZDEMO (main)');
-        // UXX is referenced by main; U01 is referenced only by UXX → only reachable via recursion.
-        expect(names).toContain('lzdemouxx');
-        expect(names).toContain('lzdemou01');
-        const u01 = blocks.find((b) => b.name === 'lzdemou01');
-        expect(u01?.source).toContain('FUNCTION zdemo_fm');
-        // Commented INCLUDE line must be skipped.
-        expect(names).not.toContain('lzdemof00');
-        expect(truncated).toBe(false);
+        const result = await client.getFunctionGroupExpanded('ZDEMO');
+        expect(result).toEqual({
+          blocks: [
+            { name: 'FUGR ZDEMO (main)', source: sourceFor('/functions/groups/ZDEMO/source/main') },
+            { name: 'lzdemotop', source: top },
+            { name: 'lzdemouxx', source: 'INCLUDE lzdemou01.' },
+            { name: 'lzdemou01', source: 'FUNCTION zdemo_fm.\n  WRITE / 1.\nENDFUNCTION.' },
+          ],
+          truncated: false,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(4);
       });
 
       it('dedups repeated includes (cycle guard) — no duplicate blocks, no infinite loop', async () => {
@@ -271,15 +271,15 @@ describe('AdtClient', () => {
         });
         const client = createClient();
         const { blocks } = await client.getFunctionGroupExpanded('ZDEMO');
-        const u01 = blocks.find((b) => b.name === 'lzdemou01');
-        expect(u01?.source).toContain('[Could not read include "lzdemou01"]');
-        expect(u01?.unreadable).toBe(true);
+        expect(blocks.find((b) => b.name === 'lzdemou01')).toEqual({
+          name: 'lzdemou01',
+          source: '[Could not read include "lzdemou01"]',
+          unreadable: true,
+        });
       });
 
       it('caps blocks and sets truncated=true on a huge include graph', async () => {
-        // Main source lists 100 distinct includes; each include is empty. The walk must
-        // stop at the MAX_BLOCKS cap (80) rather than fetch all 100, and flag truncated.
-        const manyIncludes = Array.from({ length: 100 }, (_, i) => `INCLUDE linc${String(i).padStart(3, '0')}.`).join(
+        const manyIncludes = Array.from({ length: 100 }, (_, i) => `INCLUDE lzinc${String(i).padStart(3, '0')}.`).join(
           '\n',
         );
         mockFetch.mockImplementation((url: string) => {
@@ -1532,37 +1532,45 @@ describe('AdtClient', () => {
       expect(cloned.getPackageHierarchyResolver()).toBe(original.getPackageHierarchyResolver());
     });
 
-    it('resolver is wired to client.getSubpackages — descends real subtree from the nodestructure endpoint', async () => {
-      // Mock the BFS via nodestructure: ZROOT -> [ZA], ZA -> [].
-      // All mocked responses carry x-csrf-token so the POST's CSRF preflight succeeds.
-      const CSRF = { 'x-csrf-token': 'T' };
-      mockFetch.mockReset();
-      mockFetch.mockImplementation(async (url: unknown) => {
-        const s = String(url);
-        if (s.includes('/sap/bc/adt/repository/nodestructure') && s.includes('parent_name=ZROOT')) {
-          return mockResponse(
-            200,
-            `<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0"><asx:values><DATA><TREE_CONTENT>
-<SEU_ADT_REPOSITORY_OBJ_NODE><OBJECT_TYPE>DEVC/K</OBJECT_TYPE><OBJECT_NAME>ZA</OBJECT_NAME></SEU_ADT_REPOSITORY_OBJ_NODE>
-</TREE_CONTENT></DATA></asx:values></asx:abap>`,
-            CSRF,
-          );
-        }
-        if (s.includes('/sap/bc/adt/repository/nodestructure') && s.includes('parent_name=ZA')) {
-          return mockResponse(200, '', CSRF);
-        }
-        // CSRF preflight target — return empty body + token so the POST proceeds.
-        return mockResponse(200, '', CSRF);
+    /** `GET /sap/bc/adt/packages/{name}` body with the given super-package (empty = top-level). */
+    const packageXml = (name: string, superPackage: string) =>
+      `<?xml version="1.0" encoding="utf-8"?><pak:package xmlns:pak="http://www.sap.com/adt/packages" ` +
+      `xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="${name}" adtcore:type="DEVC/K">` +
+      `<pak:superPackage adtcore:name="${superPackage}"/></pak:package>`;
+
+    it('resolver walks the chain from GET /sap/bc/adt/packages/{name}', async () => {
+      const parents: Record<string, string> = { ZA2: 'ZA', ZA: 'ZROOT', ZROOT: '' };
+      mockFetch.mockReset().mockImplementation(async (url: unknown) => {
+        const path = new URL(String(url)).pathname;
+        const name = decodeURIComponent(path.replace('/sap/bc/adt/packages/', '')).toUpperCase();
+        if (path.startsWith('/sap/bc/adt/packages/') && name in parents)
+          return mockResponse(200, packageXml(name, parents[name]!));
+        return mockResponse(404, 'not found');
       });
-      const client = createClient();
-      const resolver = client.getPackageHierarchyResolver();
-      expect(await resolver.isDescendantOrSelf('ZROOT', 'ZA')).toBe(true);
-      expect(await resolver.isDescendantOrSelf('ZROOT', 'ZNOTHERE')).toBe(false);
+      expect(await createClient().getPackageHierarchyResolver().isDescendantOrSelf('ZROOT', 'ZA2')).toBe(true);
+      const paths = mockFetch.mock.calls.map(([url]) => new URL(String(url)).pathname);
+      expect(paths).toEqual(['/sap/bc/adt/packages/ZA2', '/sap/bc/adt/packages/ZA', '/sap/bc/adt/packages/ZROOT']);
     });
 
-    it('invalidatePackageHierarchy() drops cached subtrees', async () => {
+    it('resolver falls back to repository/nodestructure when the checked package is not found (before 7.52)', async () => {
+      const xml = (f: string) => readFileSync(new URL(`../../fixtures/xml/${f}.xml`, import.meta.url), 'utf8');
+      mockFetch.mockReset().mockImplementation(async (url: unknown) => {
+        const u = new URL(String(url));
+        if (u.pathname === '/sap/bc/adt/discovery') return mockResponse(200, '<service/>', { 'x-csrf-token': 'T' });
+        if (!u.pathname.endsWith('/nodestructure')) return mockResponse(404, 'not found');
+        const sub = u.searchParams.get('parent_name') === 'SABP_UNIT' ? 'sabp_unit-devc' : 'empty';
+        return mockResponse(200, xml(`nodestructure-${sub}`));
+      });
+      const resolver = createClient().getPackageHierarchyResolver();
+      expect(await resolver.isDescendantOrSelf('SABP_UNIT', 'SABP_UNIT_CORE')).toBe(true);
+      expect(await resolver.isDescendantOrSelf('SABP_UNIT', 'ZNOTHERE')).toBe(false);
+      const rootPosts = mockFetch.mock.calls.filter(([url]) => String(url).includes('parent_name=SABP_UNIT&'));
+      expect(rootPosts).toHaveLength(1); // subtree expanded once, then cached
+    });
+
+    it('invalidatePackageHierarchy() drops cached chains', async () => {
       mockFetch.mockReset();
-      mockFetch.mockResolvedValue(mockResponse(200, '', { 'x-csrf-token': 'T' }));
+      mockFetch.mockResolvedValue(mockResponse(200, packageXml('ZA', '')));
       const client = createClient();
       const resolver = client.getPackageHierarchyResolver();
       await resolver.isDescendantOrSelf('ZROOT', 'ZA');

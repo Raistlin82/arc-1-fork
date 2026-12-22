@@ -21,6 +21,8 @@ export interface AdtSearchResult {
    * `SAPSearch(searchType='tadir_lookup', source='both')`).
    */
   _origin?: 'adt' | 'db';
+  /** TADIR row with DELFLAG='X' (db source): deleted, the deletion waits for the transport release. */
+  deleted?: true;
 }
 
 /** Exact object-directory lookup grouped by requested object name */
@@ -452,6 +454,8 @@ export interface TransportRequest {
   /** `tm:lastchanged_timestamp` (E070 AS4DATE+AS4TIME, SAP system time) as YYYYMMDDHHMMSS, when SAP sends it. */
   lastChanged?: string;
   tasks: TransportTask[];
+  /** Direct request attributes in organizer order. CTS positions retain leading zeros. */
+  attributes?: { attribute: string; value: string; position?: string }[];
   /**
    * Objects recorded directly on the REQUEST rather than under a task — the shape a transport
    * of copies uses. Kept separate from `tasks` so existing task-oriented callers
@@ -714,19 +718,23 @@ export interface TraceEntry {
   title: string;
   /** ISO 8601 timestamp */
   timestamp: string;
-  /** Trace state (e.g., completed) */
+  /** Trace state text (e.g., Finished, Size violation) */
   state?: string;
   /** Object name being traced */
   objectName?: string;
   /** Total runtime in microseconds */
   runtime?: number;
+  /** Aggregated traces have no statements analysis; undefined when SAP does not say */
+  isAggregated?: boolean;
 }
 
 /** Hot spot entry from trace hitlist analysis */
 export interface TraceHitlistEntry {
-  /** Calling program / procedure */
+  /** SAP's event text, e.g. "Call M.  ZCL_X->RUN" or "DB: Open  TADIR" */
+  description: string;
+  /** Main program of the caller */
   callingProgram: string;
-  /** Called program / procedure */
+  /** Main program of the callee (empty for DB and kernel events) */
   calledProgram: string;
   /** Number of times called */
   hitCount: number;
@@ -740,13 +748,11 @@ export interface TraceHitlistEntry {
 export interface TraceStatement {
   /** Nesting level in the call tree */
   callLevel: number;
-  /** Number of executions */
-  hitCount: number;
   /** Whether this is a procedural unit (method/form/function) */
   isProceduralUnit: boolean;
   /** Gross execution time (microseconds) */
   grossTime: number;
-  /** Description / program name */
+  /** Event and target, e.g. "Call M. ZCL_X->RUN" */
   description: string;
 }
 
@@ -764,6 +770,8 @@ export interface TraceDbAccess {
   bufferedCount: number;
   /** Total access time (microseconds) */
   accessTime: number;
+  /** Main program that issued the access (empty for kernel summary rows) */
+  callingProgram: string;
 }
 
 // ─── ABAP trace requests (arm a profiler trace, then read it back) ───
@@ -906,14 +914,22 @@ export interface GatewayErrorDetail {
 
 // ─── Message Class Types ────────────────────────────────────────────
 
+/** Single T100 message entry within a message class. */
+export interface MessageClassMessage {
+  number: string;
+  shortText: string;
+  /** SAP `mc:selfexplainatory` attribute; omitted when absent on GET. */
+  selfExplanatory?: boolean;
+  /** SAP `mc:documented` attribute; omitted when absent on GET. */
+  documented?: boolean;
+}
+
 /** Message class metadata from /sap/bc/adt/messageclass/{name} */
 export interface MessageClassInfo {
+  masterLanguage?: string;
   name: string;
   description: string;
-  messages: Array<{
-    number: string;
-    shortText: string;
-  }>;
+  messages: MessageClassMessage[];
   package: string;
 }
 

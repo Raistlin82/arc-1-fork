@@ -11,8 +11,9 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { isLocalIamCreateType } from '../../../src/adt/iam-definition-type.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
-import { isServerDrivenObjectType } from '../../../src/adt/server-driven.js';
+import { isServerDrivenObjectType, SDO_TYPES } from '../../../src/adt/server-driven.js';
 import { canonicalTablType, KNOWN_BASE_TYPES, normalizeObjectType } from '../../../src/handlers/object-types.js';
 import { getToolSchema } from '../../../src/handlers/schemas.js';
 import {
@@ -33,6 +34,7 @@ import { AdtClient, mockFetch } from './setup-undici-mock.js';
 function readArgs(type: string): Record<string, unknown> {
   const base: Record<string, unknown> = { type, name: 'ZARC1_X' };
   if (type === 'SYNTAX') return { type, objectType: 'CLAS', name: 'ZCL_TEST' };
+  if (type === 'TRAN') base.include = 'transaction_definition';
   if (type === 'VERSION_SOURCE') {
     base.versionUri = '/sap/bc/adt/programs/programs/ZTEST/source/main/versions/1/00000/content';
   }
@@ -81,7 +83,11 @@ describe('registry sync — every SAPWrite type is routable (no silent objectBas
   for (const type of SAPWRITE_TYPES_ONPREM) {
     it(`${type} has a real route`, () => {
       const canonical = canonicalTablType(normalizeObjectType(type));
-      const routable = KNOWN_BASE_TYPES.has(canonical) || isServerDrivenObjectType(canonical) || canonical === 'FUNC';
+      const routable =
+        KNOWN_BASE_TYPES.has(canonical) ||
+        isServerDrivenObjectType(canonical) ||
+        canonical === 'FUNC' ||
+        isLocalIamCreateType(canonical);
       expect(routable, `${type} (canonical ${canonical}) has no objectBasePath case / server-driven / FUNC route`).toBe(
         true,
       );
@@ -103,6 +109,19 @@ describe('registry sync — JSON-Schema enums equal the registry', () => {
   it('SAPWrite', () => {
     expect(typeEnum(onpremFull, 'SAPWrite')).toEqual([...SAPWRITE_TYPES_ONPREM]);
     expect(typeEnum(btpFull, 'SAPWrite')).toEqual([...SAPWRITE_TYPES_BTP]);
+  });
+  it.each([onpremFull, btpFull])('SAPWrite batch items on $systemType', (config) => {
+    const write = getToolDefinitions(config, true).find((tool) => tool.name === 'SAPWrite')!;
+    const props = (write.inputSchema as any).properties;
+    const excluded = new Set<string>(['TABL/DTT', 'SOD1', 'SOD2', 'SIA1', 'SIA6', 'SIA7', ...SDO_TYPES]);
+    const expected = typeEnum(config, 'SAPWrite').filter((type) => !excluded.has(type));
+    expect(props.objects.items.properties.type.enum).toEqual(expected);
+
+    const schema = getToolSchema('SAPWrite', config.systemType === 'btp')!;
+    for (const type of [...expected, ...excluded]) {
+      const input = { action: 'batch_create', objects: [{ type, name: 'ZARC1_X' }] };
+      expect(schema.safeParse(input).success, type).toBe(!excluded.has(type));
+    }
   });
   it('SAPContext', () => {
     expect(typeEnum(onpremFull, 'SAPContext')).toEqual([...SAPCONTEXT_TYPES_ONPREM]);

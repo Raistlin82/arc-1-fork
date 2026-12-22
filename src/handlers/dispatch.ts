@@ -17,6 +17,7 @@ import {
   AdtSafetyError,
   classifySapDomainError,
 } from '../adt/errors.js';
+import { IAM_DEFINITIONS } from '../adt/iam-definition-type.js';
 import { AdtAnalysisDeadlineError, AdtRequestBudgetError } from '../adt/request-attempt-budget.js';
 /**
  * Scope required for each tool.
@@ -44,6 +45,7 @@ import { multiTargetInvocationDecision } from '../server/multi-target-tools.js';
 import { formatClientInfo } from '../server/trace-context.js';
 import type { ServerConfig } from '../server/types.js';
 import { handleSAPActivate } from './activate.js';
+import { atcProposalBinding } from './atc-proposal-runs.js';
 import { buildCacheSecurityContext, invalidateInactiveList } from './cache-security.js';
 import { handleSAPContext } from './context.js';
 import { handleSAPDiagnose } from './diagnose.js';
@@ -161,7 +163,8 @@ function formatErrorForLLM(
   config: ServerConfig,
   isSamlBearer: boolean,
 ): string {
-  const base = buildBaseErrorMessage(err, message, tool, args, config, isSamlBearer);
+  const shown = err instanceof AdtNetworkError ? networkClientMessage(err, config.minimalErrors) : message;
+  const base = buildBaseErrorMessage(err, shown, tool, args, config, isSamlBearer);
   // Handler-attached remediation hints (e.g., CDS delete blocker list) always
   // appear last so the message reads "what happened → diagnostics → how to fix".
   if (err instanceof AdtError && err.extraHint && !base.includes(err.extraHint)) {
@@ -226,12 +229,32 @@ function buildBaseErrorMessage(
   if (err instanceof AdtResponseLimitError && err.endpointFamily === 'package-browser') {
     return `${message} Narrow with an advertised objectType or a smaller package. maxResults only caps returned entries, not SAP's response size. No listing was returned.`;
   }
+  if (err instanceof AdtResponseLimitError && err.endpointFamily === 'api-catalog-document')
+    return `${message} SAP supplies the complete document to ADT even for a grep or line range. Inspect it in SAP.`;
   if (err instanceof AdtResponseLimitError && err.endpointFamily === 'search-help-metadata') {
     return `${message} SHLP metadata cannot be narrowed or paged here. Inspect the search help in SAP. No partial metadata was returned.`;
+  }
+  if (err instanceof AdtResponseLimitError && err.endpointFamily === 'type-group') {
+    return `${message} Inspect the type group in SAP ADT.`;
+  }
+  if (err instanceof AdtResponseLimitError && err.endpointFamily === 'pcfn-read') {
+    return `${message} Inspect the predefined field enabling in SAP ADT.`;
+  }
+  if (err instanceof AdtResponseLimitError) {
+    for (const { family, label } of Object.values(IAM_DEFINITIONS)) {
+      if (err.endpointFamily === `${family}-discovery`)
+        return `${message} No ${label} definition was requested. Ask your SAP administrator to check the ADT discovery response.`;
+      if (err.endpointFamily === `${family}-definition`)
+        return `${message} Inspect the ${label} in SAP ADT. No partial definition was returned.`;
+    }
   }
   if (err instanceof AdtResponseLimitError) {
     const mebibytes = err.limitBytes / (1024 * 1024);
     const displayLimit = Number.isInteger(mebibytes) ? `${mebibytes} MiB` : `${err.limitBytes}-byte`;
+    const schemaMessage =
+      err.endpointFamily === 'object-schema'
+        ? `The SAP object schema response exceeded the ${displayLimit} limit. Nothing was written.`
+        : undefined;
     const hint =
       err.endpointFamily === 'syntax-batch'
         ? 'Check fewer objects or use single-object SYNTAX.'
@@ -242,11 +265,18 @@ function buildBaseErrorMessage(
             : undefined;
     return toolJson({
       error: err.code,
-      message: hint
-        ? `The SAP diagnostic response exceeded the ${displayLimit} limit. ${hint}`
-        : `The SAP data-preview result exceeded the ${displayLimit} server limit. ` +
-          'Submit a new request with lower maxRows, fewer columns, or a restrictive non-overlapping key-range WHERE clause. ' +
-          'For UNION, maxRows may not reduce the transfer; narrow each branch with WHERE.',
+      message:
+        schemaMessage ??
+        (err.endpointFamily === 'trace-statements'
+          ? `The SAP trace statement read exceeded its ${displayLimit} decoded-byte budget across attempts, including retry responses. ` +
+            'Use analysis="hitlist" for hot spots or open the call sequence in SAP ADT.'
+          : err.endpointFamily === 'transformation'
+            ? `The SAP transformation response exceeded the ${displayLimit} limit. Inspect the full transformation in SAP ADT.`
+            : hint
+              ? `The SAP diagnostic response exceeded the ${displayLimit} limit. ${hint}`
+              : `The SAP data-preview result exceeded the ${displayLimit} server limit. ` +
+                'Submit a new request with lower maxRows, fewer columns, or a restrictive non-overlapping key-range WHERE clause. ' +
+                'For UNION, maxRows may not reduce the transfer; narrow each branch with WHERE.'),
       limitBytes: err.limitBytes,
       retryable: false,
       requestId: err.requestId ?? getCurrentContext()?.requestId,
@@ -294,8 +324,10 @@ function buildBaseErrorMessage(
     // Pass the detected SAP_BASIS release so the 423 lock-handle hint can specialize
     // (< 7.51 → point at abapfs_extensions; see issue #293). cachedFeatures is set by the
     // startup probe; config.abapRelease is the manual SAP_ABAP_RELEASE override fallback.
-    const abapRelease = getCachedFeatures()?.abapRelease ?? config.abapRelease;
-    const classification = classifySapDomainError(err.statusCode, err.responseBody, err.path, abapRelease);
+    const features = getCachedFeatures();
+    const abapRelease = features?.abapRelease ?? config.abapRelease;
+    const systemType = config.systemType === 'auto' ? features?.systemType : config.systemType;
+    const classification = classifySapDomainError(err.statusCode, err.responseBody, err.path, abapRelease, systemType);
 
     if (classification) {
       const transactionLine = classification.transaction ? `\nSAP Transaction: ${classification.transaction}` : '';
@@ -303,6 +335,9 @@ function buildBaseErrorMessage(
     }
 
     if (err.isNotFound) {
+      if (tool === 'SAPRead' && argType === 'SRVC' && err.path === '/sap/bc/adt/discovery') {
+        return `${enriched}\n\nHint: The SRVC read stopped at ADT discovery. Check that the discovery endpoint is reachable on the configured SAP connection.`;
+      }
       if (err.creationOutcome === 'confirmed') return enriched;
       if (err.resourceExistenceAfterDelete === 'exists') {
         return (
@@ -320,7 +355,10 @@ function buildBaseErrorMessage(
       }
       const name = String(args.name ?? '');
       const type = String(args.type ?? '');
-      return `${enriched}\n\nHint: Object "${name}" (type ${type}) was not found. Use SAPSearch with query "${name}" to verify the name exists and check the correct type.`;
+      const replay = err.notFoundMayBeReplayed
+        ? ' This SAP system repeats a not-found answer for the same URL for about a minute. If the object was just created, wait 60 seconds and retry.'
+        : '';
+      return `${enriched}\n\nHint: Object "${name}" (type ${type}) was not found. Use SAPSearch with query "${name}" to verify the name exists and check the correct type.${replay}`;
     }
     if (err.isUnauthorized || err.isForbidden) {
       if (isSamlBearer && err.isUnauthorized) {
@@ -395,10 +433,11 @@ function buildBaseErrorMessage(
         'Common fixes: add missing @AbapCatalog annotations, fix field type names, check key field definitions.'
       );
     }
-    // Server errors (500, 502, 503, etc.)
     if (err.isServerError) {
+      if (tool === 'SAPRead' && argType === 'SOD2' && !args.include)
+        return `${enriched}\nCheck the assignment's referenced API object in SAP.`;
       const syntaxHint = withDependentSyntaxHint(err, enriched);
-      if (syntaxHint !== enriched) return syntaxHint;
+      if (syntaxHint !== enriched || err.creationOutcome === 'confirmed') return syntaxHint;
       return `${enriched}\n\nHint: SAP application server error (${err.statusCode}). This is often transient — wait 10-30 seconds and retry. If the error persists, check SAPDiagnose(action="dumps") for short dumps, or verify the SAP system is responding via SAPRead(type="SYSTEM").`;
     }
     return enriched;
@@ -441,6 +480,16 @@ function buildBaseErrorMessage(
   }
 
   return message;
+}
+
+/** Append undici's reason (`fetch failed (CODE: message)`); minimal mode keeps only the code, as it can name hosts. */
+function networkClientMessage(err: AdtNetworkError, minimal: boolean): string {
+  const cause = err.lowLevelCause;
+  if (!cause || err.isTimeout || err.isCancelled) return err.message;
+  if (minimal) {
+    return `ADT network error${cause.code ? ` (${cause.code})` : ''}. The full reason is hidden because ARC1_MINIMAL_ERRORS=true.`;
+  }
+  return `${err.message} (${cause.code && cause.message ? `${cause.code}: ${cause.message}` : cause.code || cause.message})`;
 }
 
 function formatMinimalAdtError(err: AdtApiError): string {
@@ -553,7 +602,8 @@ function withDependentSyntaxHint(err: AdtApiError, message: string): string {
   const syntaxMatch = err.isServerError && err.message.match(/[Ss]yntax error in program (\S+)/);
   if (!syntaxMatch) return message;
   const program = syntaxMatch[1].replace(/=+\w*$/, ''); // Strip "====BD" padding
-  return `${message}\n\nHint: A dependent object has syntax errors that block this operation. The program "${program}" has syntax errors — fix those first, then retry. Use SAPRead to inspect the object, or SAPDiagnose(action="dumps") for details.`;
+  const retryHint = err.creationOutcome === 'confirmed' ? '' : ', then retry';
+  return `${message}\n\nHint: A dependent object has syntax errors that block this operation. The program "${program}" has syntax errors — fix those first${retryHint}. Use SAPRead to inspect the object, or SAPDiagnose(action="dumps") for details.`;
 }
 
 /** Enrich error message with additional SAP XML diagnostic detail (extra messages, properties) */
@@ -704,13 +754,28 @@ export function getToolRegistry(): ToolRegistry {
     r.register({ name, source: 'builtin', policy, invoke });
   };
   reg('SAPRead', (ctx) =>
-    handleSAPRead(ctx.client, ctx.args, ctx.cache, ctx.cacheSecurity, ctx.config.minimalErrors, ctx.config.abapRelease),
+    handleSAPRead(
+      ctx.client,
+      ctx.args,
+      ctx.cache,
+      ctx.cacheSecurity,
+      ctx.config.minimalErrors,
+      ctx.config,
+      !ctx.config.ppEnabled && !ctx.config.targetId && !ctx.cacheSecurity.isPerUserClient,
+    ),
   );
   reg('SAPSearch', (ctx) => handleSAPSearch(ctx.client, ctx.args, ctx.config.minimalErrors));
   reg('SAPQuery', (ctx) => handleSAPQuery(ctx.client, ctx.args, ctx.config.minimalErrors));
   reg('SAPWrite', (ctx) => handleSAPWrite(ctx.client, ctx.args, ctx.config, ctx.cache, ctx.cacheSecurity));
   reg('SAPActivate', (ctx) =>
-    handleSAPActivate(ctx.client, ctx.args, ctx.cache, ctx.cacheSecurity, ctx.config.ppEnabled),
+    handleSAPActivate(
+      ctx.client,
+      ctx.args,
+      ctx.cache,
+      ctx.cacheSecurity,
+      ctx.config.ppEnabled,
+      ctx.config.minimalErrors,
+    ),
   );
   reg('SAPNavigate', async (ctx) =>
     ctx.args.action === 'relations'
@@ -723,6 +788,7 @@ export function getToolRegistry(): ToolRegistry {
       configuredAbapRelease:
         ctx.config.multiTargetEndpoints || ctx.config.targetId ? undefined : ctx.config.abapRelease,
       configuredSystemType: ctx.config.systemType === 'auto' ? undefined : ctx.config.systemType,
+      atcProposalBinding: atcProposalBinding(ctx.config, ctx.authInfo),
     }),
   );
   reg('SAPTransport', (ctx) => handleSAPTransport(ctx.client, ctx.args, ctx.config));
@@ -785,7 +851,9 @@ export function classifyMultiTargetSapError(
   mutation = false,
 ): MultiTargetSapFailure | undefined {
   const readBack =
-    'ARC-1 cannot confirm whether the change was applied. Do not retry blindly; read the object back, including its inactive version, before any replay.';
+    error.creationOutcome === 'confirmed'
+      ? 'SAP confirmed creation before this follow-up failed. Inspect the object in SAP. Do not repeat create.'
+      : 'ARC-1 cannot confirm whether the change was applied. Do not retry blindly; read the object back, including its inactive version, before any replay.';
   if (error instanceof AdtNetworkError) {
     if (mutation) {
       return {
@@ -886,6 +954,12 @@ export function classifyMultiTargetSapError(
         retryable: false,
       };
     }
+    if (toolName === 'SAPRead' && /^\/sap\/bc\/adt\/aps\/com\/sod2\/[^$/?#]+(?:\?|$)/i.test(error.path))
+      return {
+        code: 'SAP_REQUEST_FAILED',
+        message: `SAP could not read the assignment metadata on target ${target}. Inspect its referenced API object in SAP.`,
+        retryable: false,
+      };
     if (mutation) {
       return {
         code: 'SAP_REQUEST_FAILED',
@@ -1104,7 +1178,7 @@ export async function handleToolCall(
     args = normalizedArgs;
     const parsed = schema.safeParse(args);
     if (!parsed.success) {
-      const validationError = formatZodError(parsed.error, toolName);
+      const validationError = formatZodError(parsed.error, toolName, args, isBtp);
       logger.emitAudit({
         timestamp: new Date().toISOString(),
         level: 'warn',

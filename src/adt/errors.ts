@@ -16,6 +16,7 @@
  */
 
 import { parseReleaseNumber, STATEFUL_SESSION_MIN_RELEASE } from './release.js';
+import type { SystemType } from './types.js';
 import { decodeXmlEntities } from './xml-entities.js';
 
 /** Base error for all ADT-related errors */
@@ -85,7 +86,8 @@ export interface SapErrorClassification {
     | 'include-not-initialized'
     | 'data-view-not-authorized'
     | 'package-create-invalid'
-    | 'ddls-view-extend-restriction';
+    | 'ddls-view-extend-restriction'
+    | 'trace-aggregated';
   hint: string;
   transaction?: string;
   details?: Record<string, string>;
@@ -115,12 +117,20 @@ export class AdtApiError extends AdtError {
   /** The handler withheld unsafe diagnostics; generic cause/retry advice cannot be inferred. */
   diagnosticsOmitted?: boolean;
 
+  /**
+   * A 404 without `sap-cache-control`: SAP's ICM repeats it for the same URL for about a minute (#1261).
+   * 7.50 omits the header; 7.58 and 8.16 send "+0".
+   */
+  notFoundMayBeReplayed?: boolean;
+  /** SAP's cache lifetime on a 404, when supplied. */
+  readonly sapCacheControl?: string | null;
+
   constructor(
     message: string,
     public readonly statusCode: number,
     public readonly path: string,
     public readonly responseBody?: string,
-    options: { plainText?: boolean } = {},
+    options: { plainText?: boolean; sapCache?: string | null } = {},
   ) {
     // Extract a human-readable message, stripping raw XML/HTML — but only from a raw SAP body.
     // Try the truncated message first; if that only yields a generic title (e.g., "Application Server Error"),
@@ -138,6 +148,10 @@ export class AdtApiError extends AdtError {
     }
     super(`ADT API error: status ${statusCode} at ${path}: ${clean}`);
     this.name = 'AdtApiError';
+    if (statusCode === 404) {
+      this.sapCacheControl = options.sapCache;
+      if (options.sapCache === null) this.notFoundMayBeReplayed = true;
+    }
   }
 
   /**
@@ -613,6 +627,7 @@ export function classifySapDomainError(
   responseBody?: string,
   path?: string,
   abapRelease?: string,
+  systemType?: SystemType,
 ): SapErrorClassification | undefined {
   const bodyRaw = responseBody ?? '';
   const bodyLower = bodyRaw.toLowerCase();
@@ -692,6 +707,21 @@ export function classifySapDomainError(
     };
   }
 
+  // Statements of an aggregated profiler trace: only this subtype identifies it (7.50 sends no T100 key).
+  if (
+    typeId === 'ExceptionInvalidData' &&
+    AdtApiError.extractProperties(bodyRaw)['com.sap.adt.communicationFramework.subType'] ===
+      'invalidRequestForAggregatedTraces'
+  ) {
+    return {
+      category: 'trace-aggregated',
+      hint:
+        'This trace was recorded with aggregation, which keeps no call sequence, so analysis="statements" is ' +
+        'not available for it. Use analysis="hitlist" (hot spots with call counts) or analysis="dbAccesses".',
+      details: { exceptionType: typeId },
+    };
+  }
+
   // DDLS006 source-type restriction for legacy `extend view`. SAP Note 3567464 says DDIC-based CDS
   // extends require Standard ABAP and improves this diagnostic on corrected systems. Live testing on
   // SAP_BASIS 758 confirmed that cloudDevelopment rejects the source while Standard ABAP accepts it,
@@ -756,10 +786,14 @@ export function classifySapDomainError(
       lockHintParts.push('by another user/session');
     }
 
+    const guidance =
+      systemType === 'onprem'
+        ? 'Check SM12 in SAP GUI for lock entries, or wait for the lock to be released.'
+        : 'Close the object in the ADT editor holding the lock, or ask the lock owner to release it before retrying.';
     return {
       category: 'lock-conflict',
-      hint: `${lockHintParts.join(' ')}. Check SM12 in SAP GUI for lock entries, or wait for the lock to be released.`,
-      transaction: 'SM12',
+      hint: `${lockHintParts.join(' ')}. ${guidance}`,
+      transaction: systemType === 'onprem' ? 'SM12' : undefined,
       details: {
         ...(typeId ? { exceptionType: typeId } : {}),
         ...(owner?.user ? { user: owner.user } : {}),
@@ -936,7 +970,7 @@ export function classifySapDomainError(
   return undefined;
 }
 
-function looksLikeIcfServiceInactivePage(body: string): boolean {
+export function looksLikeIcfServiceInactivePage(body: string): boolean {
   return /<(?:title|h1)[^>]*>\s*Service cannot be reached\s*<\/(?:title|h1)>/i.test(body);
 }
 
@@ -1104,6 +1138,22 @@ export class AdtNetworkError extends AdtError {
   get isCancelled(): boolean {
     return this.cause?.name === 'AbortError';
   }
+
+  /** undici's reason one level below `fetch failed`; its text can name hosts, IPs and certificates. */
+  get lowLevelCause(): { code?: string; message: string } | undefined {
+    const inner = this.cause?.cause;
+    if (!(inner instanceof Error)) return undefined;
+    // Dual-stack connects reject with an AggregateError whose own message is empty.
+    const first = inner instanceof AggregateError ? inner.errors.find((e) => e instanceof Error) : undefined;
+    const code = errorCode(inner) ?? errorCode(first);
+    const message = inner.message || first?.message || '';
+    return code || message ? { code, message } : undefined;
+  }
+}
+
+function errorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' && code ? code : undefined;
 }
 
 /** Safety system blocked the operation */

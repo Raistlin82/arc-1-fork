@@ -87,12 +87,9 @@ const ARRAY_TAGS = new Set([
   'finding',
   'msg',
   'request',
-  'hitListEntry',
   'chapter',
-  'traceStatement',
   'statement',
   'dbAccess',
-  'access',
   'successor',
   'messages',
   'workspace',
@@ -122,13 +119,15 @@ const parserOptions = {
 };
 const parser = new XMLParser(parserOptions);
 const whitespacePreservingParser = new XMLParser({ ...parserOptions, trimValues: false });
+const namespacePreservingParser = new XMLParser({ ...parserOptions, removeNSPrefix: false, ignoreDeclaration: true });
 
 /**
  * Parse raw XML string to a JS object. Every attribute and text value is entity-DECODED
  * (`R&amp;D` → `R&D`): never decode a parsed value again, and `escapeXmlAttr` it on the way back.
- * Set preserveWhitespace to retain leading/trailing text whitespace, e.g. in quick-fix deltas.
+ * Set preserveWhitespace for exact text or preserveNamespaces for qualified names without the XML declaration.
  */
-export function parseXml(xml: string, preserveWhitespace = false): Record<string, unknown> {
+export function parseXml(xml: string, preserveWhitespace = false, preserveNamespaces = false): Record<string, unknown> {
+  if (preserveNamespaces) return namespacePreservingParser.parse(xml) as Record<string, unknown>;
   return (preserveWhitespace ? whitespacePreservingParser : parser).parse(xml) as Record<string, unknown>;
 }
 
@@ -608,7 +607,7 @@ export function parseDiscoveryObject(parsed: Record<string, unknown>): Map<strin
   }
 }
 
-function normalizeDiscoveryPath(href: string): string | undefined {
+export function normalizeDiscoveryPath(href: string): string | undefined {
   if (!href) return undefined;
 
   let path = href.trim();
@@ -943,27 +942,28 @@ export function parseServiceBinding(xml: string): string {
   return JSON.stringify(result);
 }
 
-/**
- * Parse message class metadata XML from /sap/bc/adt/messageclass/{name}.
- *
- * Message classes are metadata-only (no /source/main). The XML contains
- * the message class attributes and individual messages as mc:messages elements.
- *
- * Expected root: <mc:messageClass> (after NS strip: messageClass).
- */
+/** Parse message class metadata XML from /sap/bc/adt/messageclass/{name} (<mc:messageClass>). */
 export function parseMessageClass(xml: string): MessageClassInfo {
-  const parsed = parseXml(xml);
+  const parsed = parseXml(xml, true);
   const mc = (parsed.messageClass ?? {}) as Record<string, unknown>;
   const pkgRef = (mc.packageRef ?? {}) as Record<string, unknown>;
-
-  const msgNodes = Array.isArray(mc.messages) ? (mc.messages as Array<Record<string, unknown>>) : [];
-  const messages = msgNodes.map((m) => ({
-    number: String(m['@_msgno'] ?? ''),
-    shortText: String(m['@_msgtext'] ?? ''),
-  }));
-
+  const boolAttr = (v: unknown) => {
+    const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+    return s === 'true' ? true : s === 'false' ? false : undefined;
+  };
+  const messages = getNestedArray(parsed, 'messageClass', 'messages').map((m) => {
+    const selfExplanatory = boolAttr(m['@_selfexplainatory']);
+    const documented = boolAttr(m['@_documented']);
+    return {
+      number: String(m['@_msgno'] ?? ''),
+      shortText: String(m['@_msgtext'] ?? ''),
+      ...(selfExplanatory !== undefined ? { selfExplanatory } : {}),
+      ...(documented !== undefined ? { documented } : {}),
+    };
+  });
   return {
     name: String(mc['@_name'] ?? ''),
+    ...(mc['@_masterLanguage'] ? { masterLanguage: String(mc['@_masterLanguage']) } : {}),
     description: String(mc['@_description'] ?? ''),
     messages,
     package: String(pkgRef['@_name'] ?? ''),

@@ -1,9 +1,7 @@
+import { mergeMessageClassUpdate } from './write/message-class.js';
 /**
- * Write + pre-write-validation helpers.
- *
- * Content-type negotiation, DDIC metadata write properties, buildCreateXml, the pre-write
- * lint/syntax/RAP-preflight gates, package enforcement, and the server-driven-object write engine.
- * Shared by the SAPWrite and SAPLint handlers.
+ * SAPWrite and SAPLint helpers for content types, metadata, validation and package enforcement.
+ * The shared server-driven write handler also lives here.
  */
 
 import type { AdtClient } from '../adt/client.js';
@@ -31,7 +29,7 @@ import {
   parseBadiImplementationDefinition,
   resolveBadiFilters,
 } from '../adt/enhancement-impl.js';
-import { AdtError, AdtSafetyError } from '../adt/errors.js';
+import { AdtApiError, AdtError, AdtSafetyError } from '../adt/errors.js';
 import {
   buildLockObjectXml,
   getLockObject,
@@ -41,12 +39,16 @@ import {
   parseLockObjectDefinition,
 } from '../adt/lock-object.js';
 import { formatRapPreflightFindings, validateRapSource } from '../adt/rap-preflight.js';
-import { checkPackage } from '../adt/safety.js';
+import { parseReleaseNumber } from '../adt/release.js';
+import { checkPackage, hasPackageRestriction } from '../adt/safety.js';
 import {
+  affHeaderLanguageVersion,
   createServerDrivenObject,
   deleteServerDrivenObject,
   ensureServerDrivenSupport,
-  serverDrivenMetadataContentType,
+  SfpfMetadataSaveError,
+  serverDrivenCreateSchemaUrl,
+  serverDrivenCreationProperty,
   serverDrivenObjectUrl,
   serverDrivenSourceFormat,
   serverDrivenUnavailableMessage,
@@ -56,6 +58,7 @@ import { tableIndexParentUrl } from '../adt/table-index.js';
 import type { ResolvedFeatures, SystemType } from '../adt/types.js';
 import { escapeXmlAttr } from '../adt/xml-parser.js';
 import type { CachingLayer } from '../cache/caching-layer.js';
+import { sharedMethodStartLine } from '../context/method-signature.js';
 import type { LintConfigOptions, RuleOverrides } from '../lint/config-builder.js';
 import { validateBeforeWrite } from '../lint/lint.js';
 import type { ServerConfig } from '../server/types.js';
@@ -64,6 +67,9 @@ import { getCachedFeatures } from './feature-cache.js';
 import { isFunctionProcessingType, isFunctionUpdateTaskKind } from './function-processing.js';
 import { canonicalTablType, objectUrlForType } from './object-types.js';
 import { errorResult, type ToolResult, textResult } from './shared.js';
+import { checkServerDrivenSourceSchema } from './write/server-driven-schema.js';
+import { sfpfCreateHint, writeSfpfLayout } from './write/sfpf.js';
+import { hasDuplicateUistPages } from './write/uist.js';
 
 /**
  * Build LintConfigOptions from server config and cached features.
@@ -237,6 +243,8 @@ export function getMetadataWriteProperties(input: Record<string, unknown>): Reco
     deactivateInputHistory: input.deactivateInputHistory,
     changeDocument: input.changeDocument,
     messages: input.messages,
+    deleteMessages: input.deleteMessages,
+    language: input.language,
     serviceDefinition: input.serviceDefinition,
     bindingType: input.bindingType,
     category: input.category,
@@ -278,13 +286,25 @@ export async function mergeMetadataWriteProperties(
   type: string,
   name: string,
   provided: Record<string, unknown>,
+  cloud = false,
 ): Promise<Record<string, unknown>> {
   if (type === 'MSAG') {
-    const existing = await client.getMessageClassInfo(name);
+    const language = provided.language as string | undefined;
+    const existing = await client.getMessageClassInfo(name, language);
+    const changes = provided.messages as MessageClassCreateParams['messages'];
+    const deleteMessages = provided.deleteMessages as string[] | undefined;
+    const messages = await mergeMessageClassUpdate(client, name, existing, changes, deleteMessages, {
+      language,
+      cloud,
+    });
     return {
       _description: existing.description,
       _package: existing.package,
-      messages: provided.messages ?? existing.messages,
+      _omitUnknownMessageFlags: true,
+      _masterLanguage: cloud ? undefined : existing.masterLanguage,
+      language,
+      messages,
+      deleteMessages,
     };
   }
   if (type === 'DOMA') {
@@ -811,19 +831,24 @@ function buildCreateXmlBody(
         .map((m) => ({
           number: String(m.number ?? ''),
           shortText: String(m.shortText ?? ''),
+          ...(typeof m.selfExplanatory === 'boolean' ? { selfExplanatory: m.selfExplanatory } : {}),
+          ...(typeof m.documented === 'boolean' ? { documented: m.documented } : {}),
         }));
       const params: MessageClassCreateParams = {
         name,
         description,
         package: pkg,
         messages: messages.length > 0 ? messages : undefined,
+        deleteMessages: properties?.deleteMessages as string[] | undefined,
+        omitUnknownFlags: properties?._omitUnknownMessageFlags === true,
         // Thread the configured language into the body (same spirit as #343).
         // Live-verified on a4h 7.58: the MSAG handler keys T100.SPRSL by the
         // BODY adtcore:language — without it the messages are stored under a
         // BLANK language key (texts never resolve at runtime; ATC/SLIN flags
         // every number as missing). The sap-language URL param alone does NOT
         // prevent this.
-        language: masterLanguage,
+        language: (properties?.language as string | undefined) ?? masterLanguage,
+        masterLanguage: properties?._masterLanguage as string | undefined,
       };
       return buildMessageClassXml(params);
     }
@@ -939,7 +964,7 @@ export async function enforceAllowedPackageForObjectUrl(
   accept?: string,
   options?: import('../adt/http.js').AdtRequestOptions & { includeGroupHint?: boolean },
 ): Promise<string | undefined> {
-  if (client.safety.allowedPackages.length === 0 && !client.safety.multiTargetWrite) return undefined;
+  if (!hasPackageRestriction(client.safety)) return undefined;
   const { includeGroupHint, ...requestOptions } = options ?? {};
   const pkg = await client.resolveObjectPackage(objectUrl, accept, options ? requestOptions : undefined);
   if (!pkg) {
@@ -957,14 +982,9 @@ export async function enforceAllowedPackageForObjectUrl(
 }
 
 /**
- * SAPWrite for server-driven objects: create / update-source / delete via the generic server-driven
- * metadata engine (blue:blueSource for most types, dtdc:dtdcSource for DTDC). Discovery-gated (clean per-type/discovery error otherwise), allowWrites-gated
- * (through the engine's checkOperation), and allowedPackages-gated against the REAL package
- * (create gates the caller-supplied package like every create; update/delete resolve the object's true
- * package under the metadata Accept). The `source` param carries AFF JSON or DDL text per the type's
- * registry sourceFormat — the JSON ones are parse-validated before the
- * PUT; ABAP-specific pre-write steps (lint, RAP preflight, CDS guard) do not apply. SAP controls
- * activation: APLO saves are immediately active; other types need SAPActivate.
+ * The server-driven write engine enforces discovery and write safety. Create checks the supplied
+ * package. Update and delete resolve the real package using the object's metadata Accept type.
+ * The registry selects AFF JSON or DDL text. SAP controls activation.
  */
 export async function handleServerDrivenObjectWrite(
   client: AdtClient,
@@ -975,45 +995,47 @@ export async function handleServerDrivenObjectWrite(
   cachingLayer: CachingLayer | undefined,
   cacheSecurity: CacheSecurityContext,
 ): Promise<ToolResult> {
-  // Discovery gate — mirror handleSAPRead's server-driven branch.
-  if (!(await ensureServerDrivenSupport(client.http, client.safety, type))) {
-    return errorResult(serverDrivenUnavailableMessage('SAPWrite', type));
-  }
+  const support = await ensureServerDrivenSupport(client.http, client.safety, type);
+  if (!support) return errorResult(serverDrivenUnavailableMessage('SAPWrite', type));
 
   const transport = args.transport as string | undefined;
   const objUrl = serverDrivenObjectUrl(type, name);
-  const metadataAccept = serverDrivenMetadataContentType(type);
+  const { metadataContentType } = support;
+  const operation = { type, action, name };
   const activationHint =
     type === 'APLO'
       ? 'APLO changes are active immediately; no activation is required.'
       : `Next step: SAPActivate(type="${type}", name="${name}").`;
 
-  const invalidate = (): void => {
-    cachingLayer?.invalidate(type, name, 'all');
-    invalidateInactiveList(cachingLayer, client, cacheSecurity);
-  };
-
-  // Only parse-validate entries whose sourceFormat is 'json'. Validating DDL text as JSON
-  // would reject every valid source.
-  const validateSource = (): { ok: true; source: string } | { ok: false; result: ToolResult } => {
-    const src = String(args.source ?? '');
-    if (serverDrivenSourceFormat(type) === 'json') {
-      try {
-        JSON.parse(src);
-      } catch {
-        return {
-          ok: false,
-          result: errorResult(
-            `SAPWrite ${action} for ${type} ${name}: "source" must be valid AFF JSON ` +
-              '(e.g. {"formatVersion":"1","header":{"description":"…","originalLanguage":"en"}}).',
-          ),
-        };
-      }
+  const invalidate = ({ bestEffort = false } = {}): void => {
+    try {
+      invalidateInactiveList(cachingLayer, client, cacheSecurity);
+      cachingLayer?.invalidate(type, name, 'all');
+    } catch (error) {
+      // Cache bookkeeping must not obscure the SAP outcome on cleanup paths.
+      if (!bestEffort) throw error;
     }
-    return { ok: true, source: src };
   };
 
-  const hasSourceArg = typeof args.source === 'string' && args.source.trim() !== '';
+  const source = String(args.source ?? '');
+  const hasSourceArg = typeof args.source === 'string' && source.trim() !== '';
+  const parseSource = (): { json: unknown } | { error: ToolResult } => {
+    if (serverDrivenSourceFormat(type) !== 'json') return { json: undefined };
+    try {
+      const json: unknown = JSON.parse(source);
+      if (type === 'UIST' && hasDuplicateUistPages(json)) {
+        return { error: errorResult('UIST source.pages contains a duplicate page assignment.') };
+      }
+      return { json };
+    } catch {
+      return {
+        error: errorResult(
+          `SAPWrite ${action} for ${type} ${name}: "source" must be valid AFF JSON ` +
+            '(e.g. {"formatVersion":"1","header":{"description":"…","originalLanguage":"en"}}).',
+        ),
+      };
+    }
+  };
 
   switch (action) {
     case 'create': {
@@ -1034,71 +1056,103 @@ export async function handleServerDrivenObjectWrite(
       const description = String(args.description ?? name);
       // Validate BEFORE the create POST — validating after would leave an inactive orphan on SAP
       // that the caller never asked for and has to clean up by hand.
-      const validated = hasSourceArg ? validateSource() : undefined;
-      if (validated && !validated.ok) return validated.result;
-      // The job creation wizard requires this reference before the source PUT (notably on 758).
+      const parsed = hasSourceArg ? parseSource() : undefined;
+      if (parsed && 'error' in parsed) return parsed.error;
       let creationProperties: Record<string, string> | undefined;
-      if (type === 'SAJC' || type === 'SAJT') {
-        const field = type === 'SAJC' ? 'className' : 'catalogName';
-        const reference = validated?.ok ? JSON.parse(validated.source)?.generalInformation?.[field] : undefined;
-        if (typeof reference !== 'string' || !reference.trim()) {
+      const property = serverDrivenCreationProperty(type);
+      if (property) {
+        const { field, maxLength } = property;
+        const document = parsed?.json as { generalInformation?: Record<string, unknown> } | null | undefined;
+        const value = document?.generalInformation?.[field];
+        if (typeof value !== 'string' || !value.trim()) {
           return errorResult(`Creating ${type} requires source.generalInformation.${field} in the AFF JSON source.`);
         }
-        creationProperties = { [field]: reference };
+        if (maxLength !== undefined && value.length > maxLength) {
+          return errorResult(
+            `Creating ${type} requires source.generalInformation.${field} to be at most ${maxLength} characters.`,
+          );
+        }
+        creationProperties = { [field]: value };
       }
+      const schemaNote = parsed
+        ? await checkServerDrivenSourceSchema(client, operation, serverDrivenCreateSchemaUrl(type), parsed.json)
+        : '';
+      if (typeof schemaNote !== 'string') return schemaNote;
       await createServerDrivenObject(client.http, client.safety, type, name, {
         package: pkg,
         description,
         transport,
+        metadataContentType,
         creationProperties,
+        // Only SFPF uses it among the generic types; SAP ignores the AFF header for the version.
+        languageVersion: type === 'SFPF' ? affHeaderLanguageVersion(parsed?.json) : undefined,
       });
       try {
-        if (validated?.ok) {
-          await updateServerDrivenObjectSource(client.http, client.safety, type, name, validated.source, { transport });
+        if (hasSourceArg) {
+          await updateServerDrivenObjectSource(client.http, client.safety, type, name, source, { transport });
         }
       } catch (cause) {
         // The POST succeeded; both HTTP and network failures can leave the object with a partial source.
         const err =
           cause instanceof AdtError ? cause : new AdtError(cause instanceof Error ? cause.message : String(cause));
+        err.creationOutcome = 'confirmed';
         err.extraHint = `${type} ${name} was created in package ${pkg}${type === 'APLO' ? ' and is active' : ''}, but the follow-up source step failed. Check it with SAPRead before using SAPWrite(action="update") — do not repeat create.`;
         throw err;
       } finally {
-        try {
-          invalidate();
-        } catch {
-          // Cache bookkeeping must not replace the confirmed create outcome or its original failure.
-        }
+        invalidate({ bestEffort: true });
       }
+      const next = type === 'SFPF' ? sfpfCreateHint(name, parsed?.json) : activationHint;
       return textResult(
-        `Created ${type} ${name} in package ${pkg}${validated?.ok ? ' and wrote source' : ''}.\n${activationHint}`,
+        `Created ${type} ${name} in package ${pkg}${hasSourceArg ? ' and wrote source' : ''}.${schemaNote}\n${next}`,
       );
     }
     case 'update': {
+      // SFPF include=layout uploads the XDP through a server-driven action, not the AFF source.
+      if (type === 'SFPF' && String(args.include ?? '').toLowerCase() === 'layout') {
+        await enforceAllowedPackageForObjectUrl(client, objUrl, `Operations on SFPF '${name}'`, metadataContentType);
+        return writeSfpfLayout(client, name, args, invalidate);
+      }
       if (!hasSourceArg) {
         return errorResult(
           `SAPWrite update for ${type} ${name} requires "source" (AFF JSON or DDL text, per the object type).`,
         );
       }
-      const v = validateSource();
-      if (!v.ok) return v.result;
-      await enforceAllowedPackageForObjectUrl(client, objUrl, `Operations on ${type} '${name}'`, metadataAccept);
-      await updateServerDrivenObjectSource(client.http, client.safety, type, name, v.source, { transport });
+      const parsed = parseSource();
+      if ('error' in parsed) return parsed.error;
+      await enforceAllowedPackageForObjectUrl(client, objUrl, `Operations on ${type} '${name}'`, metadataContentType);
+      const schemaNote = await checkServerDrivenSourceSchema(client, operation, `${objUrl}/schema`, parsed.json);
+      if (typeof schemaNote !== 'string') return schemaNote;
+      let sourceSaved = false;
+      try {
+        await updateServerDrivenObjectSource(client.http, client.safety, type, name, source, {
+          transport,
+          onSourceWrite: (state) => {
+            sourceSaved = state === 'confirmed';
+          },
+        });
+      } catch (error) {
+        if (!sourceSaved) throw error;
+        invalidate({ bestEffort: true });
+        // SFPF: the metadata save after the source failed; the message already names an unlock failure
+        if (error instanceof SfpfMetadataSaveError) return errorResult(error.message);
+        const status = error instanceof AdtApiError ? ` (HTTP ${error.statusCode})` : '';
+        return errorResult(
+          `SAP confirmed the source save for ${type} ${name}. Unlock failed${status} and a SAP lock may remain. Inspect the object and lock state before further edits.`,
+        );
+      }
       invalidate();
+      const next = type === 'SFPF' ? 'If the form has no layout yet, first upload the XDP with include="layout". ' : '';
       return textResult(
-        `Updated source of ${type} ${name}.\n${activationHint}` +
+        `Updated source of ${type} ${name}.${schemaNote}\n${next}${activationHint}` +
           (type === 'TABL/DTI' ? ' The complete index definition replaces any pending definition.' : ''),
       );
     }
     case 'delete': {
-      await enforceAllowedPackageForObjectUrl(client, objUrl, `Operations on ${type} '${name}'`, metadataAccept);
+      await enforceAllowedPackageForObjectUrl(client, objUrl, `Operations on ${type} '${name}'`, metadataContentType);
       try {
-        await deleteServerDrivenObject(client.http, client.safety, type, name, { transport });
+        await deleteServerDrivenObject(client.http, client.safety, type, name, { transport, ...support });
       } finally {
-        try {
-          invalidate();
-        } catch {
-          // Best-effort cleanup must not mask partial deletion or prevent the audit event.
-        }
+        invalidate({ bestEffort: true });
       }
       return textResult(`Deleted ${type} ${name}.`);
     }
@@ -1107,6 +1161,17 @@ export async function handleServerDrivenObjectWrite(
         `Action "${action}" is not supported for server-driven object type ${type}. ` +
           'Supported: create, update, delete.',
       );
+  }
+}
+
+/** Only for global class source. Local includes do not use the affected SAP scanner. */
+export function assertClassMethodLayout(type: string, name: string, source: string, config: ServerConfig): void {
+  if (type !== 'CLAS' || parseReleaseNumber(getCachedFeatures()?.abapRelease ?? config.abapRelease) !== 758) return;
+  const line = sharedMethodStartLine(source, name);
+  if (line !== undefined) {
+    throw new AdtSafetyError(
+      `SAP_BASIS 758 can fail saving ${name} because two method implementations start on line ${line}. Start each METHOD on a separate line and retry.`,
+    );
   }
 }
 
@@ -1291,74 +1356,6 @@ export function runPreWriteLint(
   } catch {
     // If lint itself fails, don't block the write
     return { blocked: false };
-  }
-}
-
-/** Types that carry source code that SAP's /checkruns endpoint can meaningfully compile.
- *  Metadata-write types (DOMA/DTEL/TABL/MSAG/DEVC/SKTD) have no /source/main artifact. */
-const SYNTAX_CHECKABLE_TYPES = new Set([
-  'PROG',
-  'CLAS',
-  'INTF',
-  'FUNC',
-  'FUGR',
-  'INCL',
-  'DDLS',
-  'DCLS',
-  'DDLX',
-  'BDEF',
-  'SRVD',
-]);
-
-/** Pre-write SAP server-side syntax check via /checkruns with inline <chkrun:content>.
- *  Sends the proposed source to SAP's compiler without writing. Surfaces errors AND
- *  warnings as informational text appended to the write's success message — never
- *  blocks the write. Rationale: multi-file edits have inter-object dependencies, so
- *  intermediate writes legitimately trip compile errors that resolve once the whole
- *  sequence lands. Real blocking is deferred to SAPActivate, which runs after all
- *  dependencies are in place. Best-effort: network/endpoint failures return ''. */
-export async function runPreWriteSyntaxCheck(
-  client: Pick<AdtClient, 'http' | 'safety'>,
-  type: string,
-  source: string,
-  objectUrl: string,
-  config: ServerConfig,
-  perCallOverride?: boolean,
-  requestOptions?: import('../adt/http.js').AdtRequestOptions,
-): Promise<string> {
-  const enabled = perCallOverride ?? config.checkBeforeWrite;
-  if (!enabled || !source) return '';
-  if (!SYNTAX_CHECKABLE_TYPES.has(type.toUpperCase())) return '';
-
-  try {
-    const result = await syntaxCheck(
-      client.http,
-      client.safety,
-      objectUrl,
-      { content: source, version: 'active' },
-      requestOptions,
-    );
-    // Object not created yet → SAP checked nothing. Silent: pre-write on a create is the normal case.
-    if (!result.checked || result.messages.length === 0) return '';
-
-    const errors = result.messages.filter((m) => m.severity === 'error');
-    const warnings = result.messages.filter((m) => m.severity === 'warning');
-    const parts: string[] = [];
-
-    if (errors.length > 0) {
-      const lines = errors.map((m) => `  Line ${m.line || '?'}${m.column ? `:${m.column}` : ''}: ${m.text}`).join('\n');
-      parts.push(
-        `Server syntax check errors (source was still written — activate to confirm whether these resolve once dependencies are in place):\n${lines}`,
-      );
-    }
-    if (warnings.length > 0) {
-      const lines = warnings.map((m) => `  Line ${m.line || '?'}: ${m.text}`).join('\n');
-      parts.push(`Server syntax check warnings:\n${lines}`);
-    }
-    return parts.join('\n\n');
-  } catch {
-    // Best-effort: never let a failing pre-check fail the write.
-    return '';
   }
 }
 

@@ -1,4 +1,11 @@
 import { extensionReadFields, validateExtensionReadInput } from './extension-input.js';
+import {
+  batchMessageClassFields,
+  messageClassFields,
+  messageLanguage,
+  validateMessageClassInput,
+} from './message-class-input.js';
+
 /**
  * Zod v4 input schemas for all 12 MCP tools.
  *
@@ -9,7 +16,6 @@ import { extensionReadFields, validateExtensionReadInput } from './extension-inp
  * see docs/research/2026-06-12-zod-to-jsonschema-spike.md. The two are kept in sync by schema-key-sync,
  * registry-sync, zod-jsonschema-parity, and tool-definitions-snapshot tests, not by generation.
  *
- * BTP variants exclude types not available on BTP ABAP Environment.
  * Numeric fields use z.coerce.number() for MCP client compatibility
  * (clients may send "100" as a string).
  */
@@ -22,6 +28,7 @@ import {
   ATC_BATCH_NAME_PATTERN,
   ATC_BATCH_TYPES,
 } from '../adt/atc-batch.js';
+import { ATC_MARKER_PATTERN, ATC_PROPOSAL_ACTION, ATC_WORKLIST_ID_PATTERN } from '../adt/atc-exemption-proposal.js';
 import { DTEL_MAX_LABEL_LENGTHS, TABLE_TYPE_DIMENSION_MAX } from '../adt/ddic-xml.js';
 import { isValidFmParameterDescription } from '../adt/fm-parameter-docs.js';
 import { DIRECT_PACKAGE_NAME, DIRECT_PACKAGE_TYPE } from '../adt/package-contents.js';
@@ -29,6 +36,7 @@ import { canonicalRevisionSourcePath, isCanonicalHostRelativeAdtPath } from '../
 import { isServerDrivenObjectType } from '../adt/server-driven.js';
 import { SYNTAX_BATCH_TYPES } from '../adt/syntax-batch.js';
 import { TEXT_ELEMENT_PARTS as SAPREAD_TEXT_ELEMENT_INCLUDES } from '../adt/text-elements.js';
+import { isTransactionName, TRANSACTION_DEFINITION_INCLUDE } from '../adt/transaction-definition.js';
 import { MAX_GREP_PATTERN_LENGTH } from '../context/grep.js';
 import { validateAtcResultActions } from './atc-results-input.js';
 import { type DataPreviewInput, validateDataPreviewInput } from './data-preview-input.js';
@@ -39,12 +47,13 @@ import {
   DIAGNOSE_OBJECT_NAME_SCHEMA,
 } from './diagnose-fields.js';
 import { dumpFilters, validateDumpFilterInputs } from './dump-filter-inputs.js';
-import { sourcePreconditionError } from './editable-source.js';
+import { resultHashError, sourcePreconditionError, supportsEditContent } from './editable-source.js';
 import { FUNCTION_PROCESSING_TYPES, FUNCTION_UPDATE_TASK_KINDS } from './function-processing.js';
 import { MANAGE_OBJECT_URI_SCHEMA } from './manage-fields.js';
-import { CLASS_WRITE_INCLUDES, KNOWN_BASE_TYPES } from './object-types.js';
+import { KNOWN_BASE_TYPES, SAPREAD_TYPE_INCLUDES, SAPWRITE_INCLUDES, sapWriteIncludeError } from './object-types.js';
 import { SAPQuerySchema, SAPQuerySchemaBtp } from './query-input.js';
 import { readMethodOptionError } from './read-method-options.js';
+import { readObjectNameIssue, SAPREAD_INPUT_CHECKS } from './read-object-input.js';
 import { LiveRelationsInput, relationNumber } from './relation-input.js';
 import { searchHelpInputIssue } from './search-help-input.js';
 import {
@@ -53,13 +62,15 @@ import {
   SAPCONTEXT_TYPES_ONPREM,
   SAPREAD_TYPES_BTP,
   SAPREAD_TYPES_ONPREM,
+  SAPWRITE_BATCH_TYPES,
   SAPWRITE_TYPES_BTP,
   SAPWRITE_TYPES_ONPREM,
 } from './tool-registry.js';
+import * as History from './transport-history-input.js';
+import * as Transport from './transport-input.js';
 import { BATCH_CREATE_MAX_OBJECTS } from './write/batch-results.js';
 
-// Re-exported so tests/unit/handlers/schemas.test.ts can assert the write-type matrix against
-// the single source of truth. The lists themselves live in tool-registry.ts.
+// Re-export the write-type matrix for schema consumers.
 export { SAPWRITE_TYPES_BTP, SAPWRITE_TYPES_ONPREM };
 
 /**
@@ -108,14 +119,43 @@ function validateSapReadInput(
     format?: string;
   },
   ctx: { addIssue: (issue: { code: 'custom'; path: string[]; message: string }) => void },
+  btp = false,
 ): void {
+  if (input.type === 'TRAN') {
+    if (input.include?.toLowerCase() === TRANSACTION_DEFINITION_INCLUDE) {
+      if (!isTransactionName(input.name ?? '')) {
+        ctx.addIssue({ code: 'custom', path: ['name'], message: 'A valid transaction code is required.' });
+      }
+      for (const [key, value] of Object.entries(input)) {
+        if (value !== undefined && !['type', 'name', 'include'].includes(key)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'A native transaction definition read takes only type, name, and include.',
+          });
+        }
+      }
+      return;
+    }
+    if (btp) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['include'],
+        message: 'On BTP, TRAN requires include=transaction_definition.',
+      });
+      return;
+    }
+  }
   const methodError = readMethodOptionError(input, input.type);
   if (methodError) ctx.addIssue({ code: 'custom', path: ['method'], message: methodError });
-  if (input.type === 'SHLP') {
-    const issue = searchHelpInputIssue(input);
+  const validateType = SAPREAD_INPUT_CHECKS.get(input.type ?? '');
+  if (validateType) {
+    const issue = validateType(input);
     if (issue) ctx.addIssue({ code: 'custom', path: [issue.key], message: issue.message });
     return;
   }
+  const nameIssue = readObjectNameIssue(input.type, input.name);
+  if (nameIssue) ctx.addIssue({ code: 'custom', path: [nameIssue.key], message: nameIssue.message });
   validateExtensionReadInput(input as Record<string, unknown>, ctx);
   if (input.packageScope !== undefined) {
     const allowed = new Set(['type', 'name', 'packageScope', 'objectType', 'maxResults', 'format']);
@@ -232,11 +272,13 @@ function validateSapReadInput(
       });
     }
 
-    if (input.type === 'DDLS' && !SAPREAD_DDLS_INCLUDES.includes(include as (typeof SAPREAD_DDLS_INCLUDES)[number])) {
+    const validIncludes: readonly string[] | undefined =
+      input.type === 'DDLS' ? SAPREAD_DDLS_INCLUDES : SAPREAD_TYPE_INCLUDES[input.type ?? ''];
+    if (validIncludes && !validIncludes.includes(include)) {
       ctx.addIssue({
         code: 'custom',
         path: ['include'],
-        message: `Invalid include value "${input.include}" for type DDLS. Valid values: ${SAPREAD_DDLS_INCLUDES.join(', ')}`,
+        message: `Invalid include value "${input.include}" for type ${input.type}. Valid values: ${validIncludes.join(', ')}`,
       });
     }
   }
@@ -270,7 +312,7 @@ const TableQueryWhereItemSchema = z.object({
   value: z.string().optional(),
 });
 
-export const SAPReadSchema = z
+const sapReadBase = z
   .object({
     type: z.enum(SAPREAD_TYPES_ONPREM),
     name: z.string().optional(),
@@ -294,7 +336,6 @@ export const SAPReadSchema = z
     /** 1-based, inclusive end line for a raw line-range read. Clamped to the source's last line. */
     lineEnd: z.coerce.number().int().positive().optional(),
     ...extensionReadFields,
-    expand_includes: looseOptionalBoolean,
     format: z.enum(['text', 'structured', 'editable']).optional(),
     // Keep omission observable: source handlers still default it to active, while DTEL/ENQU
     // use SAP's version-less developer view for read-after-write consistency.
@@ -315,54 +356,15 @@ export const SAPReadSchema = z
     /** For TABLE_QUERY: structured WHERE conditions ANDed together. */
     where: z.array(TableQueryWhereItemSchema).optional(),
   })
-  .strict()
+  .strict();
+
+export const SAPReadSchema = sapReadBase
+  .extend({ expand_includes: looseOptionalBoolean })
   .superRefine((input, ctx) => validateSapReadInput(input, ctx));
 
-export const SAPReadSchemaBtp = z
-  .object({
-    type: z.enum(SAPREAD_TYPES_BTP),
-    name: z.string().optional(),
-    /** Set to "diff" for a unified source diff between two versions (uses from/to). */
-    action: z.enum(['diff']).optional(),
-    /** For action="diff": OLD side — "active" (default), "inactive", a revision id, or a /sap/bc/adt/ URI. */
-    from: z.string().optional(),
-    /** For action="diff": NEW side — defaults to "inactive". Same accepted values as from. */
-    to: z.string().optional(),
-    /** For action="diff": optional display label for the OLD side. */
-    fromLabel: z.string().optional(),
-    /** For action="diff": optional display label for the NEW side. */
-    toLabel: z.string().optional(),
-    include: z.string().optional(),
-    group: z.string().optional(),
-    method: z.string().optional(),
-    methodView: z.enum(['signature']).optional(),
-    grep: z.string().max(MAX_GREP_PATTERN_LENGTH).optional(),
-    /** 1-based, inclusive start line for a raw line-range read. Requires lineEnd; mutually exclusive with grep. */
-    lineStart: z.coerce.number().int().positive().optional(),
-    /** 1-based, inclusive end line for a raw line-range read. Clamped to the source's last line. */
-    lineEnd: z.coerce.number().int().positive().optional(),
-    ...extensionReadFields,
-    format: z.enum(['text', 'structured', 'editable']).optional(),
-    // Keep this aligned with the on-prem schema; the handler owns the per-type default.
-    version: z.enum(['active', 'inactive', 'auto']).optional(),
-    force_refresh: looseOptionalBoolean,
-    maxRows: z.coerce.number().optional(),
-    /** For type=DEVC: max number of objects to list. Default 200, clamped to [1, 1000]. */
-    maxResults: z.coerce.number().optional(),
-    packageScope: z.enum(['direct']).optional(),
-    sqlFilter: z.string().optional(),
-    objectType: z.string().optional(),
-    source: z.string().optional(),
-    versionUri: z.string().optional(),
-    /** For type=FUNC: when true, response is JSON {source, signature: {importing, exporting, ...}}. */
-    includeSignature: looseOptionalBoolean,
-    /** For TABLE_QUERY: columns to select (default: all). */
-    columns: z.array(z.string()).optional(),
-    /** For TABLE_QUERY: structured WHERE conditions ANDed together. */
-    where: z.array(TableQueryWhereItemSchema).optional(),
-  })
-  .strict()
-  .superRefine((input, ctx) => validateSapReadInput(input, ctx));
+export const SAPReadSchemaBtp = sapReadBase
+  .extend({ type: z.enum(SAPREAD_TYPES_BTP) })
+  .superRefine((input, ctx) => validateSapReadInput(input, ctx, true));
 
 // ─── SAPSearch ──────────────────────────────────────────────────────
 
@@ -469,11 +471,9 @@ const ddicFixedValueSchema = z.object({
     .optional(),
 });
 
-const messageClassMessageSchema = z.object({
-  number: z.string(),
-  shortText: z.string(),
-});
-
+/** batch_create has no preview; a stripped item-level dryRun would otherwise create the object. */
+const batchItemDryRunUsage = 'batch_create has no dryRun preview; remove dryRun from objects[]. No write was made.';
+const batchItemDryRun = looseOptionalBoolean.refine((v) => v !== true, batchItemDryRunUsage);
 const functionProcessingTypeSchema = z.enum(FUNCTION_PROCESSING_TYPES);
 const functionUpdateTaskKindSchema = z.enum(FUNCTION_UPDATE_TASK_KINDS);
 const ktdShortTextSchema = z.object({
@@ -502,6 +502,10 @@ function validateSapWriteInput(
     processingType?: string;
     updateTaskKind?: string;
     shortTexts?: unknown[];
+    deleteMessages?: string[];
+    language?: string;
+    messages?: unknown[];
+    description?: string;
     oldContent?: string;
     newContent?: string;
     expectedSourceHash?: string;
@@ -509,8 +513,9 @@ function validateSapWriteInput(
     rowTypeLength?: number;
     rowTypeDecimals?: number;
   },
-  ctx: { addIssue: (issue: { code: 'custom'; path: string[]; message: string }) => void },
+  ctx: z.RefinementCtx,
 ): void {
+  validateMessageClassInput(input, ctx);
   if (input.type === 'TABL/DTT' && input.action !== 'update') {
     ctx.addIssue({
       code: 'custom',
@@ -520,7 +525,7 @@ function validateSapWriteInput(
   }
   if (input.action === 'edit_content') {
     const fail = (field: string, message: string) => ctx.addIssue({ code: 'custom', path: [field], message });
-    if (input.type !== 'PROG' && input.type !== 'INCL') fail('type', 'edit_content supports PROG or INCL only.');
+    if (!supportsEditContent(input.type ?? '')) fail('type', 'edit_content supports PROG, INCL, TABL or FUNC only.');
     if (!input.oldContent) fail('oldContent', 'oldContent must be non-empty exact source text.');
     if (input.newContent === undefined)
       fail('newContent', 'newContent is required; an empty string deletes the matched text.');
@@ -528,6 +533,8 @@ function validateSapWriteInput(
   }
   const preconditionError = sourcePreconditionError(input.type ?? '', input.action, input.expectedSourceHash);
   if (preconditionError) ctx.addIssue({ code: 'custom', path: ['expectedSourceHash'], message: preconditionError });
+  const resultError = resultHashError(input);
+  if (resultError) ctx.addIssue({ code: 'custom', path: ['expectedResultHash'], message: resultError });
   // Treat empty/whitespace include as "not provided" — some MCP clients serialize
   // an omitted optional string as "" and shouldn't trip the include validation.
   if (input.include && input.include.trim() !== '') {
@@ -540,12 +547,9 @@ function validateSapWriteInput(
       });
     }
 
-    if (input.type !== 'CLAS') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['include'],
-        message: 'SAPWrite include is only supported for type="CLAS".',
-      });
+    const includeError = sapWriteIncludeError(input.type, input.action, input.include);
+    if (includeError) {
+      ctx.addIssue({ code: 'custom', path: ['include'], message: includeError });
     }
   }
 
@@ -672,7 +676,7 @@ const tableTypeDimensionSchema = z
 
 const batchObjectSchemaOnprem = z
   .object({
-    type: z.enum(SAPWRITE_TYPES_ONPREM).exclude(['TABL/DTT']),
+    type: z.enum(SAPWRITE_BATCH_TYPES.onprem),
     name: z.string(),
     source: z.string().optional(),
     description: z.string().optional(),
@@ -709,7 +713,8 @@ const batchObjectSchemaOnprem = z
     defaultComponentName: z.string().optional(),
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
-    messages: z.array(messageClassMessageSchema).optional(),
+    ...batchMessageClassFields,
+    dryRun: batchItemDryRun,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),
@@ -729,7 +734,7 @@ const batchObjectSchemaOnprem = z
 
 const batchObjectSchemaBtp = z
   .object({
-    type: z.enum(SAPWRITE_TYPES_BTP).exclude(['TABL/DTT']),
+    type: z.enum(SAPWRITE_BATCH_TYPES.btp),
     name: z.string(),
     source: z.string().optional(),
     description: z.string().optional(),
@@ -765,7 +770,8 @@ const batchObjectSchemaBtp = z
     defaultComponentName: z.string().optional(),
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
-    messages: z.array(messageClassMessageSchema).optional(),
+    ...batchMessageClassFields,
+    dryRun: batchItemDryRun,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),
@@ -795,14 +801,16 @@ export const SAPWriteSchema = z
       'scaffold_rap_handlers',
       'generate_behavior_implementation',
       'edit_text_symbols',
+      'generate',
     ]),
     type: z.enum(SAPWRITE_TYPES_ONPREM).optional(),
     name: z.string().optional(),
     source: z.string().optional(),
     expectedSourceHash: z.string().optional(),
+    expectedResultHash: z.string().optional(),
     include: z.preprocess(
       (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-      z.enum(CLASS_WRITE_INCLUDES).optional(),
+      z.enum(SAPWRITE_INCLUDES).optional(),
     ),
     /** For action="edit_text_symbols": which textpool subobject to write. Defaults to symbols. */
     textPart: z.enum(SAPREAD_TEXT_ELEMENT_INCLUDES).optional(),
@@ -860,7 +868,8 @@ export const SAPWriteSchema = z
     defaultComponentName: z.string().optional(),
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
-    messages: z.array(messageClassMessageSchema).optional(),
+    ...messageClassFields,
+    language: messageLanguage,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),
@@ -887,6 +896,8 @@ export const SAPWriteSchema = z
      * loop and only the already-written subset is batch-activated. */
     activateAtEnd: looseOptionalBoolean,
     dryRun: looseOptionalBoolean,
+    /** For action="generate": SAP's RAP service or smbc generator (handlers/write/generate.ts). */
+    generator: z.enum(['ui-service', 'webapi-service', 'smbc']).optional(),
     /** FUNC structured signature parameters (issue #252). When provided, ARC-1 builds the
      * IMPORTING/EXPORTING/CHANGING/TABLES/EXCEPTIONS/RAISING clause from the array and
      * splices it into the FM source body. Backward-compatible: when omitted, the existing
@@ -913,14 +924,16 @@ export const SAPWriteSchemaBtp = z
       'scaffold_rap_handlers',
       'generate_behavior_implementation',
       'edit_text_symbols',
+      'generate',
     ]),
     type: z.enum(SAPWRITE_TYPES_BTP).optional(),
     name: z.string().optional(),
     source: z.string().optional(),
     expectedSourceHash: z.string().optional(),
+    expectedResultHash: z.string().optional(),
     include: z.preprocess(
       (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-      z.enum(CLASS_WRITE_INCLUDES).optional(),
+      z.enum(SAPWRITE_INCLUDES).optional(),
     ),
     textPart: z.enum(['symbols']).optional(),
     method: z.string().optional(),
@@ -967,7 +980,7 @@ export const SAPWriteSchemaBtp = z
     defaultComponentName: z.string().optional(),
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
-    messages: z.array(messageClassMessageSchema).optional(),
+    ...messageClassFields,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),
@@ -989,6 +1002,7 @@ export const SAPWriteSchemaBtp = z
      * pass. See SAPWriteSchema (on-prem) for the full contract. */
     activateAtEnd: looseOptionalBoolean,
     dryRun: looseOptionalBoolean,
+    generator: z.enum(['ui-service', 'webapi-service', 'smbc']).optional(),
     /** FUNC structured signature parameters — same shape as on-prem. Harmless on BTP since FUNC write
      * is on-prem-only. */
     parameters: z.array(fmParameterSchema).optional(),
@@ -1113,13 +1127,14 @@ const atcBatchObjectsSchema = (types: readonly string[]) =>
     .max(ATC_BATCH_MAX_OBJECTS)
     .optional();
 
-export const SAPDiagnoseSchema = z
+const sapDiagnoseInput = z
   .object({
     action: z.enum([
       'syntax',
       'unittest',
       'unittest_ci',
       'atc',
+      'atc_exemption_proposal',
       'atc_ci',
       'atc_variants',
       'atc_results',
@@ -1156,6 +1171,8 @@ export const SAPDiagnoseSchema = z
     proposalUserContent: z.string().optional(),
     proposalAffectedObjects: z.array(QuickfixAffectedObjectSchema).optional(),
     variant: z.string().optional(),
+    worklistId: z.string().regex(new RegExp(ATC_WORKLIST_ID_PATTERN)).optional(),
+    markerId: z.string().regex(new RegExp(ATC_MARKER_PATTERN)).optional(),
     id: DIAGNOSE_ADT_ID_SCHEMA.optional(),
     detailUrl: z.string().optional(),
     errorType: z.string().optional(),
@@ -1190,164 +1207,189 @@ export const SAPDiagnoseSchema = z
     includeReportXml: looseOptionalBoolean,
     atcResult: atcResultInputSchema(looseOptionalBoolean).optional(),
   })
-  .strict()
-  .superRefine((input, ctx) => {
-    validateDumpFilterInputs(input, ctx);
-    validateAtcResultActions(input, ctx);
-    if (input.action === 'syntax' && input.objects !== undefined) {
-      if (input.objects.some((object) => !(SYNTAX_BATCH_TYPES as readonly string[]).includes(object.type)))
+  .strict();
+
+function validateSapDiagnoseInput(input: z.output<typeof sapDiagnoseInput>, ctx: z.RefinementCtx): void {
+  const proposalKeys = ['worklistId', 'markerId'] as const;
+  if (input.action === ATC_PROPOSAL_ACTION) {
+    for (const key of proposalKeys) {
+      if (input[key] === undefined) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required.` });
+    }
+    for (const [key, value] of Object.entries(input)) {
+      if (
+        value !== undefined &&
+        key !== 'action' &&
+        !proposalKeys.some((field) => field === key) &&
+        !(key === 'includeSubpackages' && value === false)
+      ) {
         ctx.addIssue({
           code: 'custom',
-          path: ['objects'],
-          message: 'Syntax batches support CLAS, INTF, PROG and DDLS.',
+          path: [key],
+          message: `${key} is not supported for ATC proposal preparation.`,
         });
-      for (const [key, value] of Object.entries(input)) {
-        const filler =
-          value === false || (Array.isArray(value) && value.length === 0) || (key === 'maxResults' && value === 0);
-        if (value !== undefined && !['action', 'objects', 'version'].includes(key) && !filler)
-          ctx.addIssue({ code: 'custom', path: [key], message: `${key} is not supported for syntax batches.` });
       }
-      return;
     }
-
-    // These actions have a complete allowlist above, including harmless strict-client defaults.
-    if (input.action === 'feed_schema' || (input.action === 'dumps' && input.filters !== undefined)) return;
-    const ci = input.action === 'atc_ci' || input.action === 'unittest_ci';
-    if (ci) {
-      const count = (input.packages?.length ?? 0) + (input.packageTrees?.length ?? 0);
-      if (count < 1 || count > 50)
-        ctx.addIssue({
-          code: 'custom',
-          path: ['packages'],
-          message: 'CI actions require 1..50 packages or packageTrees in total.',
-        });
-      const allowed = new Set([
-        'action',
-        'packages',
-        'packageTrees',
-        'timeoutSeconds',
-        'includeReportXml',
-        ...(input.action === 'atc_ci' ? ['variant', 'configuration', 'failOnSeverity'] : []),
-      ]);
-      for (const [key, value] of Object.entries(input))
-        if (value !== undefined && !allowed.has(key) && !(key === 'includeSubpackages' && value === false))
-          ctx.addIssue({ code: 'custom', path: [key], message: `${key} is not supported for ${input.action}.` });
-      if (input.variant !== undefined && (input.variant.length === 0 || input.variant.length > 128))
-        ctx.addIssue({ code: 'custom', path: ['variant'], message: 'CI variant must contain 1..128 characters.' });
-    } else {
-      for (const key of ['packages', 'packageTrees', 'configuration', 'failOnSeverity', 'includeReportXml'] as const)
-        if (input[key] !== undefined)
-          ctx.addIssue({ code: 'custom', path: [key], message: `${key} is only supported for CI actions.` });
-    }
-
-    if (
-      input.objects !== undefined &&
-      (!['atc', 'atc_remote'].includes(input.action) ||
-        input.name !== undefined ||
-        input.type !== undefined ||
-        input.url !== undefined)
-    ) {
+    return;
+  }
+  for (const key of proposalKeys) {
+    if (input[key] !== undefined)
+      ctx.addIssue({
+        code: 'custom',
+        path: [key],
+        message: `${key} is only supported for ATC proposal preparation.`,
+      });
+  }
+  validateDumpFilterInputs(input, ctx);
+  validateAtcResultActions(input, ctx);
+  if (input.action === 'syntax' && input.objects !== undefined) {
+    if (input.objects.some((object) => !(SYNTAX_BATCH_TYPES as readonly string[]).includes(object.type)))
       ctx.addIssue({
         code: 'custom',
         path: ['objects'],
-        message: 'objects is only supported for atc/atc_remote and cannot be combined with name, type, or url.',
+        message: 'Syntax batches support CLAS, INTF, PROG and DDLS.',
       });
+    for (const [key, value] of Object.entries(input)) {
+      const filler =
+        value === false || (Array.isArray(value) && value.length === 0) || (key === 'maxResults' && value === 0);
+      if (value !== undefined && !['action', 'objects', 'version'].includes(key) && !filler)
+        ctx.addIssue({ code: 'custom', path: [key], message: `${key} is not supported for syntax batches.` });
     }
-    if (input.action === 'atc' && input.objects === undefined && input.url !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['url'],
-        message:
-          'SAPDiagnose action="atc" does not accept url. Select the object with type and name, or pass objects for a batch.',
-      });
-    }
-    if (input.action === 'unittest' && input.type !== undefined) {
-      const type = input.type.toUpperCase().split('/')[0];
-      if (!['CLAS', 'PROG', 'FUGR', 'DEVC'].includes(type ?? '')) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['type'],
-          message: 'SAPDiagnose action="unittest" supports CLAS, PROG, FUGR, and DEVC package targets.',
-        });
-      }
-    }
-    if (
-      input.includeSubpackages === true &&
-      (input.action !== 'unittest' || input.type?.toUpperCase().split('/')[0] !== 'DEVC')
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['includeSubpackages'],
-        message: 'SAPDiagnose includeSubpackages is only supported for action="unittest" with type="DEVC".',
-      });
-    }
-    if (
-      input.timeoutSeconds !== undefined &&
-      input.action !== 'unittest' &&
-      input.action !== 'atc' &&
-      input.action !== 'atc_remote' &&
-      input.action !== 'unittest_ci' &&
-      input.action !== 'atc_ci'
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['timeoutSeconds'],
-        message:
-          'SAPDiagnose timeoutSeconds is only supported for action="unittest", "atc", "atc_remote", "unittest_ci", or "atc_ci".',
-      });
-    }
-    if (input.resultFormat !== undefined) {
-      if (input.action === 'atc' && input.resultFormat === 'junit') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['resultFormat'],
-          message:
-            'SAPDiagnose action="atc" resultFormat must be "legacy" or "structured"; "junit" is only supported for action="unittest".',
-        });
-      } else if (input.action !== 'atc' && input.action !== 'unittest') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['resultFormat'],
-          message: 'SAPDiagnose resultFormat is only supported for action="unittest" or action="atc".',
-        });
-      }
-    }
+    return;
+  }
 
-    if (
-      input.action === 'gateway_errors' &&
-      input.detailUrl !== undefined &&
-      !isCanonicalHostRelativeAdtPath(input.detailUrl, '/sap/bc/adt/gw/errorlog/')
-    ) {
+  // These actions have a complete allowlist above, including harmless strict-client defaults.
+  if (input.action === 'feed_schema' || (input.action === 'dumps' && input.filters !== undefined)) return;
+  const ci = input.action === 'atc_ci' || input.action === 'unittest_ci';
+  if (ci) {
+    const count = (input.packages?.length ?? 0) + (input.packageTrees?.length ?? 0);
+    if (count < 1 || count > 50)
       ctx.addIssue({
         code: 'custom',
-        path: ['detailUrl'],
-        message: 'gateway_errors detailUrl must be a canonical host-relative gateway-error ADT path.',
+        path: ['packages'],
+        message: 'CI actions require 1..50 packages or packageTrees in total.',
+      });
+    const allowed = new Set([
+      'action',
+      'packages',
+      'packageTrees',
+      'timeoutSeconds',
+      'includeReportXml',
+      ...(input.action === 'atc_ci' ? ['variant', 'configuration', 'failOnSeverity'] : []),
+    ]);
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined && !allowed.has(key) && !(key === 'includeSubpackages' && value === false))
+        ctx.addIssue({ code: 'custom', path: [key], message: `${key} is not supported for ${input.action}.` });
+    if (input.variant !== undefined && (input.variant.length === 0 || input.variant.length > 128))
+      ctx.addIssue({ code: 'custom', path: ['variant'], message: 'CI variant must contain 1..128 characters.' });
+  } else {
+    for (const key of ['packages', 'packageTrees', 'configuration', 'failOnSeverity', 'includeReportXml'] as const)
+      if (input[key] !== undefined)
+        ctx.addIssue({ code: 'custom', path: [key], message: `${key} is only supported for CI actions.` });
+  }
+
+  if (
+    input.objects !== undefined &&
+    (!['atc', 'atc_remote'].includes(input.action) ||
+      input.name !== undefined ||
+      input.type !== undefined ||
+      input.url !== undefined)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['objects'],
+      message: 'objects is only supported for atc/atc_remote and cannot be combined with name, type, or url.',
+    });
+  }
+  if (input.action === 'atc' && input.objects === undefined && input.url !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['url'],
+      message:
+        'SAPDiagnose action="atc" does not accept url. Select the object with type and name, or pass objects for a batch.',
+    });
+  }
+  if (input.action === 'unittest' && input.type !== undefined) {
+    const type = input.type.toUpperCase().split('/')[0];
+    if (!['CLAS', 'PROG', 'FUGR', 'DEVC'].includes(type ?? '')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['type'],
+        message: 'SAPDiagnose action="unittest" supports CLAS, PROG, FUGR, and DEVC package targets.',
       });
     }
-  });
+  }
+  if (
+    input.includeSubpackages === true &&
+    (input.action !== 'unittest' || input.type?.toUpperCase().split('/')[0] !== 'DEVC')
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['includeSubpackages'],
+      message: 'SAPDiagnose includeSubpackages is only supported for action="unittest" with type="DEVC".',
+    });
+  }
+  if (
+    input.timeoutSeconds !== undefined &&
+    input.action !== 'unittest' &&
+    input.action !== 'atc' &&
+    input.action !== 'atc_remote' &&
+    input.action !== 'unittest_ci' &&
+    input.action !== 'atc_ci'
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['timeoutSeconds'],
+      message:
+        'SAPDiagnose timeoutSeconds is only supported for action="unittest", "atc", "atc_remote", "unittest_ci", or "atc_ci".',
+    });
+  }
+  if (input.resultFormat !== undefined) {
+    if (input.action === 'atc' && input.resultFormat === 'junit') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['resultFormat'],
+        message:
+          'SAPDiagnose action="atc" resultFormat must be "legacy" or "structured"; "junit" is only supported for action="unittest".',
+      });
+    } else if (input.action !== 'atc' && input.action !== 'unittest') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['resultFormat'],
+        message: 'SAPDiagnose resultFormat is only supported for action="unittest" or action="atc".',
+      });
+    }
+  }
 
-const SAPDiagnoseSchemaBtp = SAPDiagnoseSchema.safeExtend({ objects: atcBatchObjectsSchema(ATC_BATCH_TYPES_BTP) });
+  if (
+    input.action === 'gateway_errors' &&
+    input.detailUrl !== undefined &&
+    !isCanonicalHostRelativeAdtPath(input.detailUrl, '/sap/bc/adt/gw/errorlog/')
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['detailUrl'],
+      message: 'gateway_errors detailUrl must be a canonical host-relative gateway-error ADT path.',
+    });
+  }
+}
+
+export const SAPDiagnoseSchema = sapDiagnoseInput.superRefine(validateSapDiagnoseInput);
+const SAPDiagnoseSchemaBtp = sapDiagnoseInput
+  .omit({ worklistId: true, markerId: true })
+  .extend({
+    action: sapDiagnoseInput.shape.action.exclude([ATC_PROPOSAL_ACTION]),
+    objects: atcBatchObjectsSchema(ATC_BATCH_TYPES_BTP),
+  })
+  .superRefine(validateSapDiagnoseInput);
 
 // ─── SAPTransport ───────────────────────────────────────────────────
 
-export const SAPTransportSchema = z
+const transportBase = z
   .object({
     action: z.enum([
-      'list',
-      'get',
-      'diff',
-      'create',
-      'release',
-      'delete',
-      'remove_object',
-      'reassign',
-      'release_recursive',
-      'check',
-      'history',
-      'layers',
-      'targets',
-      'released_list',
-      'import_status',
+      ...Transport.transportReadActions,
+      ...Transport.transportWriteActions,
+      ...History.historyReadActions,
     ]),
     id: z.string().optional(),
     description: z.string().optional(),
@@ -1355,6 +1397,7 @@ export const SAPTransportSchema = z
     pgmid: z.string().optional(),
     package: z.string().optional(),
     target: z.string().optional(),
+    requestType: z.enum(['K', 'W']).optional(),
     transportLayer: z.string().optional(),
     user: z.string().optional(),
     status: z.string().optional(),
@@ -1375,68 +1418,54 @@ export const SAPTransportSchema = z
     // For diff: object-level paging (cap 40, matching SAP's own transport-diff pageSize ceiling).
     offset: z.coerce.number().optional(),
     limit: z.coerce.number().optional(),
-    // create: K (Workbench, default) or W (Customizing). released_list: filter by category.
-    requestType: z.enum(['K', 'W']).optional(),
-    // released_list: only these requests / exclude these (already processed) / release-time window.
-    ids: z.array(z.string()).optional(),
-    excludeIds: z.array(z.string()).optional(),
-    releasedFrom: z.string().optional(),
-    releasedTo: z.string().optional(),
-    source: z.enum(['adt', 'tables']).optional(),
+    ...History.historyFields,
   })
-  .strict()
-  .superRefine((input, ctx) => {
-    if (input.action === 'import_status') {
-      for (const key of [
-        'excludeIds',
-        'releasedFrom',
-        'releasedTo',
-        'source',
-        'offset',
-        'limit',
-        'maxResults',
-      ] as const) {
-        if (input[key] !== undefined) {
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: `SAPTransport ${key} is not supported for import_status.`,
-          });
-        }
-      }
-    } else if (input.action !== 'released_list') {
-      for (const key of ['ids', 'excludeIds', 'releasedFrom', 'releasedTo', 'source'] as const) {
-        if (input[key] !== undefined) {
-          ctx.addIssue({
-            code: 'custom',
-            path: [key],
-            message: `SAPTransport ${key} is only supported for released_list.`,
-          });
-        }
-      }
-    }
-    if (input.action === 'released_list' && input.limit !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['limit'],
-        message: 'SAPTransport released_list pages with offset and maxResults, not limit.',
-      });
-    }
-    if (input.requestType !== undefined && input.action !== 'create' && input.action !== 'released_list') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['requestType'],
-        message: 'SAPTransport requestType is only supported for create and released_list.',
-      });
-    }
-    if (input.timeoutSeconds !== undefined && input.action !== 'release' && input.action !== 'release_recursive') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['timeoutSeconds'],
-        message: 'SAPTransport timeoutSeconds is only supported for release and release_recursive.',
-      });
-    }
-  });
+  .strict();
+
+// The BTP schema excludes both the mutations and their fields. A strict schema
+// rejects misplaced attribute values before an unrelated CTS operation runs.
+const withAttributes = transportBase.extend({
+  action: z.enum([...transportBase.shape.action.options, ...Transport.attributeActions]),
+  ...Transport.attributeFields,
+});
+
+function validateTransport(input: z.infer<typeof withAttributes>, ctx: z.RefinementCtx) {
+  History.validateHistoryFields(input, ctx);
+  if (input.requestType !== undefined && input.action !== 'create' && input.action !== 'released_list') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['requestType'],
+      message: 'requestType is only supported for create and released_list.',
+    });
+  }
+  // `type` is the object type; a request category there would silently create a Workbench request.
+  if (input.action === 'create' && /^[KWT]$/i.test(input.type ?? '')) {
+    ctx.addIssue({ code: 'custom', path: ['type'], message: 'type is an object type. Use requestType (K or W).' });
+  }
+  if (
+    input.action === 'create' &&
+    input.requestType === 'W' &&
+    (input.package !== undefined || input.transportLayer !== undefined)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['requestType'],
+      message: 'package and transportLayer apply to Workbench requests only. Use target to set the destination.',
+    });
+  }
+  if (input.timeoutSeconds !== undefined && input.action !== 'release' && input.action !== 'release_recursive') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['timeoutSeconds'],
+      message: 'SAPTransport timeoutSeconds is only supported for release and release_recursive.',
+    });
+  }
+}
+
+export const SAPTransportSchema = withAttributes
+  .superRefine(validateTransport)
+  .superRefine(Transport.validateAttributeFields);
+const SAPTransportSchemaBtp = transportBase.superRefine(validateTransport);
 
 // ─── SAPGit ─────────────────────────────────────────────────────────
 
@@ -1645,7 +1674,7 @@ export function getToolSchema(toolName: string, isBtp: boolean, textSearchAvaila
     case 'SAPDiagnose':
       return isBtp ? SAPDiagnoseSchemaBtp : SAPDiagnoseSchema;
     case 'SAPTransport':
-      return SAPTransportSchema;
+      return isBtp ? SAPTransportSchemaBtp : SAPTransportSchema;
     case 'SAPGit':
       return SAPGitSchema;
     case 'SAPContext':

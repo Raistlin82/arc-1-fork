@@ -1,31 +1,35 @@
-import { readFile } from 'node:fs/promises';
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-interface WorkflowJob {
-  needs?: string | string[];
-  if?: string;
-}
+const UPSTREAM_ONLY = '$' + "{{ github.repository == 'arc-mcp/arc-1' }}";
+const STATUS_CHECK = /\b(?:always|cancelled|failure|success)\s*\(/i;
 
-const githubExpression = (expression: string): string => `\${{ ${expression} }}`;
-const needsOf = (job: WorkflowJob): string[] => (Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : []);
+it.each([
+  ['release', 'release-please'],
+  ['docker', 'build'],
+  ['pages', 'build'],
+])('runs every %s job only upstream, including manual dispatch', (workflow, root) => {
+  const { jobs } = parse(
+    readFileSync(join(import.meta.dirname, `../../../.github/workflows/${workflow}.yml`), 'utf8'),
+  ) as {
+    jobs: Record<string, { if?: string; needs?: string | string[] }>;
+  };
 
-// A fork has no upstream tags: release-please there proposes a wrong version and publishes it.
-describe('release workflow', () => {
-  it('runs only in the upstream repository, every publish job included', async () => {
-    const workflow = parse(await readFile('.github/workflows/release.yml', 'utf8')) as {
-      jobs: Record<string, WorkflowJob>;
-    };
-    expect(workflow.jobs['release-please'].if).toBe(githubExpression("github.repository == 'arc-mcp/arc-1'"));
+  function isUpstreamOnly(name: string, path: string[] = []): boolean {
+    expect(path, `cyclic workflow dependency at ${name}`).not.toContain(name);
+    const job = jobs[name];
+    expect(job, `missing workflow job ${name}`).toBeDefined();
+    if (job.if === UPSTREAM_ONLY) return true;
+    // Without an explicit status check, GitHub requires all dependencies to succeed.
+    if (!job.needs || STATUS_CHECK.test(job.if ?? '')) return false;
+    const needs = typeof job.needs === 'string' ? [job.needs] : job.needs;
+    return needs.some((dependency) => isUpstreamOnly(dependency, [...path, name]));
+  }
 
-    // every job reaches release-please through needs, and none forces itself past a skipped need
-    const reaches = (name: string, seen = new Set<string>()): boolean =>
-      name === 'release-please' ||
-      (!seen.has(name) && needsOf(workflow.jobs[name]).some((need) => reaches(need, seen.add(name))));
-    for (const [name, job] of Object.entries(workflow.jobs)) {
-      if (name === 'release-please') continue;
-      expect(reaches(name), name).toBe(true);
-      expect(job.if ?? '', name).not.toMatch(/\b(always|failure|cancelled)\(\)/);
-    }
-  });
+  expect(jobs[root].if).toBe(UPSTREAM_ONLY);
+  for (const name of Object.keys(jobs)) {
+    expect(isUpstreamOnly(name), `${name} must require the upstream repository`).toBe(true);
+  }
 });

@@ -4,6 +4,7 @@ import { AdtApiError, AdtSafetyError } from '../../../src/adt/errors.js';
 import type { AdtHttpClient } from '../../../src/adt/http.js';
 import { type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import {
+  affHeaderLanguageVersion,
   buildServerDrivenMetadataXml,
   createServerDrivenObject,
   deleteServerDrivenObject,
@@ -12,6 +13,7 @@ import {
   isServerDrivenObjectType,
   SDO_REGISTRY,
   SDO_TYPES,
+  serverDrivenCreateSchemaUrl,
   serverDrivenObjectUrl,
   serverDrivenSourceContentType,
   supportsServerDrivenObject,
@@ -69,6 +71,8 @@ const asObj = (v: unknown): Record<string, unknown> => v as Record<string, unkno
 /** Mock http whose get() returns a body chosen by the request path. */
 function mockHttp(resolve: (path: string) => { statusCode?: number; body: string }): AdtHttpClient {
   return {
+    hasDiscoveryData: () => false,
+    discoveryAcceptFor: () => undefined,
     get: vi.fn(async (path: string) => ({ statusCode: 200, headers: {}, ...resolve(path) })),
   } as unknown as AdtHttpClient;
 }
@@ -123,6 +127,20 @@ describe('SDO registry + gate', () => {
     );
     expect(buildServerDrivenMetadataXml('UIAD', 'ZTEST', '$TMP', 'Test')).not.toContain('abapLanguageVersion');
   });
+  it('honors the SFPF creation language version (the form reader only accepts cloudDevelopment forms)', () => {
+    expect(buildServerDrivenMetadataXml('SFPF', 'ZAF_TEST', '$TMP', 'Test', 'cloudDevelopment')).toContain(
+      'adtcore:abapLanguageVersion="cloudDevelopment"',
+    );
+    expect(buildServerDrivenMetadataXml('SFPF', 'ZAF_TEST', '$TMP', 'Test')).not.toContain('abapLanguageVersion');
+  });
+  it('reads a known header.abapLanguageVersion from AFF JSON and ignores anything else', () => {
+    expect(affHeaderLanguageVersion({ header: { abapLanguageVersion: 'cloudDevelopment' } })).toBe('cloudDevelopment');
+    expect(affHeaderLanguageVersion({ header: { abapLanguageVersion: 'standard' } })).toBe('standard');
+    expect(affHeaderLanguageVersion({ header: { abapLanguageVersion: 'evil" x="1' } })).toBeUndefined();
+    expect(affHeaderLanguageVersion({ header: {} })).toBeUndefined();
+    expect(affHeaderLanguageVersion(null)).toBeUndefined();
+    expect(affHeaderLanguageVersion(undefined)).toBeUndefined();
+  });
   it('preserves the PUT failure when unlock also fails', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     const { http } = mockWriteHttp({ putThrows: true, unlockThrows: true });
@@ -161,7 +179,11 @@ describe('SDO registry + gate', () => {
   });
 
   it('supportsServerDrivenObject: false when the collection is absent (758) or the code is unknown', () => {
-    const http = { hasDiscoveryData: () => true, discoveryAcceptFor: () => undefined } as unknown as AdtHttpClient;
+    const http = {
+      hasDiscoveryData: () => true,
+      discoveryAcceptFor: () => undefined,
+      hasDiscoveryCollection: () => false,
+    } as unknown as AdtHttpClient;
     expect(supportsServerDrivenObject(http, 'DESD')).toBe(false);
     expect(supportsServerDrivenObject(http, 'NOPE')).toBe(false);
   });
@@ -173,10 +195,13 @@ describe('SDO registry + gate', () => {
  */
 describe('ensureServerDrivenSupport', () => {
   /** `has` controls whether the served discovery doc advertises ddic/desd with the blues accept. */
-  function mockHttp(opts: { loaded: boolean; has?: boolean; getThrows?: boolean }) {
+  function mockHttp(opts: { loaded: boolean; has?: boolean; getThrows?: boolean; blank?: boolean }) {
     const doc =
       '<?xml version="1.0"?><app:service xmlns:app="http://www.w3.org/2007/app" ' +
       'xmlns:atom="http://www.w3.org/2005/Atom"><app:workspace><atom:title>W</atom:title>' +
+      (opts.blank
+        ? '<app:collection href="/sap/bc/adt/ddic/desd"><atom:title>D</atom:title><app:accept/></app:collection>'
+        : '') +
       (opts.has
         ? '<app:collection href="/sap/bc/adt/ddic/desd"><atom:title>D</atom:title>' +
           '<app:accept>application/vnd.sap.adt.blues.v1+xml</app:accept></app:collection>'
@@ -192,7 +217,10 @@ describe('ensureServerDrivenSupport', () => {
         get,
         hasDiscoveryData: () => opts.loaded,
         discoveryAcceptFor: (path: string) =>
-          opts.loaded && path === '/sap/bc/adt/ddic/desd' ? 'application/vnd.sap.adt.blues.v1+xml' : undefined,
+          opts.loaded && !opts.blank && path === '/sap/bc/adt/ddic/desd'
+            ? 'application/vnd.sap.adt.blues.v1+xml'
+            : undefined,
+        hasDiscoveryCollection: () => opts.loaded && !!opts.blank,
         setDiscoveryMap: vi.fn(),
       } as unknown as AdtHttpClient,
       get,
@@ -201,8 +229,44 @@ describe('ensureServerDrivenSupport', () => {
 
   it('uses the already-loaded map without fetching discovery', async () => {
     const { http, get } = mockHttp({ loaded: true });
-    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toBe(true);
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toMatchObject({
+      metadataContentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it("re-checks a negative cached answer against the caller's own discovery before refusing", async () => {
+    // The cached map came from another identity (e.g. a technical startup probe user) that SAP did not
+    // show the collection to; the caller's own discovery advertises it.
+    const { http, get } = mockHttp({ loaded: true, has: true });
+    (http as unknown as { discoveryAcceptFor: () => undefined }).discoveryAcceptFor = () => undefined;
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toMatchObject({
+      metadataContentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(http.setDiscoveryMap).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cached refusal when caller discovery is unavailable', async () => {
+    const { http, get } = mockHttp({ loaded: true, getThrows: true });
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DTDC')).resolves.toBe(false);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(http.setDiscoveryMap).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the caller's own discovery also lacks the collection", async () => {
+    const { http, get } = mockHttp({ loaded: true, has: false });
+    (http as unknown as { discoveryAcceptFor: () => undefined }).discoveryAcceptFor = () => undefined;
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toBe(false);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  // SAP 758/816 answer a user without create authorization with `<app:accept/>` (live: /sap/bc/adt/atc/items).
+  it.each([true, false])('proceeds when SAP lists the collection without media types (loaded=%s)', async (loaded) => {
+    const { http } = mockHttp({ loaded, blank: true });
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toMatchObject({
+      metadataContentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
   });
 
   it('fetches discovery when cold, then reports the type as unavailable on that release', async () => {
@@ -213,7 +277,9 @@ describe('ensureServerDrivenSupport', () => {
 
   it('fetches discovery when cold, then reports the type as available', async () => {
     const { http } = mockHttp({ loaded: false, has: true });
-    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toBe(true);
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toMatchObject({
+      metadataContentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
   });
 
   it('never stores the fetched map — server.ts re-injects per call, and sharing it would leak per-user capabilities', async () => {
@@ -224,7 +290,9 @@ describe('ensureServerDrivenSupport', () => {
 
   it('proceeds when discovery itself is unreachable — the gate is an error-message affordance, not a control', async () => {
     const { http } = mockHttp({ loaded: false, getThrows: true });
-    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toBe(true);
+    await expect(ensureServerDrivenSupport(http, unrestrictedSafetyConfig(), 'DESD')).resolves.toMatchObject({
+      metadataContentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
   });
 
   it('rejects an unknown code without paying for a discovery round-trip', async () => {
@@ -261,6 +329,34 @@ describe('getServerDrivenObject', () => {
     expect((asObj(r.source).events as unknown[]).length).toBeGreaterThan(0);
   });
 
+  it('uses the COTA collection media type for metadata reads, creates and delete confirmation', async () => {
+    const collection = '/sap/bc/adt/conn/commtargets';
+    const safety = unrestrictedSafetyConfig();
+    for (const version of [2, 1, undefined]) {
+      const { http } = mockWriteHttp();
+      const mime = `application/vnd.sap.adt.blues.v${version ?? 1}+xml`;
+      http.discoveryAcceptFor = (path) => (path === collection && version ? mime : undefined);
+      http.hasDiscoveryData = () => version !== undefined;
+      await getServerDrivenObject(http, safety, 'COTA', 'ZOBJ');
+      expect(http.get).toHaveBeenCalledWith(`${collection}/ZOBJ`, { Accept: mime });
+      await createServerDrivenObject(http, safety, 'COTA', 'ZOBJ', { package: '$TMP', description: 'Target' });
+      expect(http.post).toHaveBeenCalledWith(
+        collection,
+        expect.stringContaining('<blue:blueSource'),
+        mime,
+        undefined,
+        expect.anything(),
+      );
+      if (version === undefined) continue; // Missing discovery also prevents the separate deletion safety check.
+      await deleteServerDrivenObject(http, safety, 'COTA', 'ZOBJ');
+      expect(http.get).toHaveBeenCalledWith(
+        `${collection}/ZOBJ`,
+        { Accept: mime, 'Cache-Control': 'no-cache' },
+        expect.anything(),
+      );
+    }
+  });
+
   it('url-encodes the object name', async () => {
     const http = mockHttp(() => ({ body: '<blue:blueSource adtcore:name="X"/>' }));
     await getServerDrivenObject(http, unrestrictedSafetyConfig(), 'COTA', 'A/B C');
@@ -294,7 +390,8 @@ describe('SDO registry write metadata', () => {
   it('every entry carries a createType and a metadata content-type', () => {
     for (const e of Object.values(SDO_REGISTRY)) {
       // SAJC/SAJT report the bare code (no subtype) as adtcore:type — verified live on 816.
-      expect(e.createType).toMatch(/^[A-Z]{4}(\/[A-Z]+)?$/);
+      // Subtypes are letters except SFPF/5F (Adobe form; adtcore:type as SAP reports it on 816).
+      expect(e.createType).toMatch(/^[A-Z]{4}(\/[A-Z0-9]+)?$/);
       expect(e.metadataContentType).toMatch(/^application\/vnd\.sap\.adt\./);
     }
   });
@@ -584,5 +681,34 @@ describe('deleteServerDrivenObject', () => {
     const { http, calls } = mockWriteHttp();
     await expect(deleteServerDrivenObject(http, readOnlySafety(), 'CSNM', 'ZC')).rejects.toBeInstanceOf(AdtSafetyError);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('SMBC as a server-driven type', () => {
+  it('addresses SMBC in lower case like the other SAP clients', () => {
+    expect(serverDrivenObjectUrl('SMBC', '/NS/CONFIG')).toBe('/sap/bc/adt/bct/smbctyp/%2Fns%2Fconfig');
+    expect(serverDrivenObjectUrl('DESD', 'ZSCHEMA')).toBe('/sap/bc/adt/ddic/desd/ZSCHEMA');
+  });
+
+  it('POSTs an SMBC shell to the smbctyp collection with blues v1', async () => {
+    const { http, calls } = mockWriteHttp();
+    await createServerDrivenObject(http, unrestrictedSafetyConfig(), 'SMBC', 'ZCONFIG', {
+      package: 'ZLOCAL_CFG',
+      description: 'Config',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/sap/bc/adt/bct/smbctyp',
+      contentType: 'application/vnd.sap.adt.blues.v1+xml',
+    });
+    expect(calls[0].body).toContain('<blue:blueSource');
+    expect(calls[0].body).toContain('adtcore:type="SMBC/TYP"');
+    expect(calls[0].body).toContain('<adtcore:packageRef adtcore:name="ZLOCAL_CFG"/>');
+  });
+
+  it('uses the full source schema endpoint for each validated type', () => {
+    expect(serverDrivenCreateSchemaUrl('SMBC')).toBe('/sap/bc/adt/bct/smbctyp/$new/schema');
+    expect(serverDrivenCreateSchemaUrl('UIPG')).toBe('/sap/bc/adt/fiori/uipgtyp/$schema');
   });
 });

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   API_KEY_PROFILES,
@@ -43,6 +46,27 @@ describe('parseArgs', () => {
     expect(config.schemaNullableOptionals).toBe('auto');
     expect(config.multiTargetAllowBasicAuth).toBe(false);
     expect(config.verbose).toBe(false);
+  });
+
+  it('accepts exact plugin deny names from the environment and CLI with normal precedence', () => {
+    process.env.SAP_DENY_ACTIONS = 'SAPWrite.delete,Custom_LaunchReport';
+    expect(parseArgs([]).denyActions).toEqual(['SAPWrite.delete', 'Custom_LaunchReport']);
+    expect(parseArgs(['--deny-actions', 'Custom_OtherTool']).denyActions).toEqual(['Custom_OtherTool']);
+  });
+
+  it('accepts plugin deny names from a JSON file through either config source', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'arc1-deny-config-'));
+    const file = join(dir, 'deny.json');
+    const patterns = ['SAPWrite.delete', 'Custom_LaunchReport'];
+    try {
+      writeFileSync(file, JSON.stringify(patterns));
+      process.env.SAP_DENY_ACTIONS = file;
+      expect(parseArgs([]).denyActions).toEqual(patterns);
+      delete process.env.SAP_DENY_ACTIONS;
+      expect(parseArgs(['--deny-actions', file]).denyActions).toEqual(patterns);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('parses the default-off multi-target Basic authentication option and warns when it is inert', () => {
@@ -1476,6 +1500,21 @@ describe('validateConfig', () => {
     dcrSigningSecret: 'stable-test-secret',
     cacheMode: 'none' as const,
   };
+
+  it('rejects an unparsable proxy value only where a direct SAP_URL would use it', () => {
+    const direct = { ...DEFAULT_CONFIG, url: 'https://sap.example' };
+    for (const key of ['SAP_BTP_DESTINATION', 'http_proxy', 'https_proxy', 'HTTP_PROXY']) vi.stubEnv(key, undefined);
+    try {
+      vi.stubEnv('HTTPS_PROXY', 'proxy.corp:8080');
+      expect(() => validateConfig(direct)).toThrow(/Invalid HTTP_PROXY or HTTPS_PROXY value/);
+      expect(() => validateConfig({ ...direct, btpServiceKeyFile: '/key.json' })).not.toThrow();
+      expect(() => validateConfig({ ...direct, url: '' })).not.toThrow();
+      vi.stubEnv('HTTPS_PROXY', 'http://proxy.corp:8080');
+      expect(() => validateConfig(direct)).not.toThrow();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('accepts the conservative multi-target prerequisite set', () => {
     expect(() => validateConfig(validMultiTargetConfig)).not.toThrow();

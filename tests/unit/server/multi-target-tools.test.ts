@@ -112,6 +112,7 @@ describe('multi-target tool surface', () => {
     expect(property(transport, 'action').enum).toEqual(['list', 'get', 'diff', 'check', 'history']);
     expect(transport.inputSchema.properties).not.toHaveProperty('target');
     expect(transport.inputSchema.properties).not.toHaveProperty('transportLayer');
+    expect(transport.inputSchema.properties).not.toHaveProperty('requestType');
     expect(transport.inputSchema.properties).not.toHaveProperty('resultFormat');
     expect(transport.inputSchema.properties).toHaveProperty('offset');
     expect(transport.inputSchema.properties).toHaveProperty('limit');
@@ -217,7 +218,8 @@ describe('multi-target tool surface', () => {
     expect(multiTargetInvocationDecision('SAPLint', { action: 'lint' }, DEFAULT_CONFIG)).toBe('allowed');
     expect(multiTargetInvocationDecision('SAPLint', { action: 'format' }, DEFAULT_CONFIG)).toBe('forbidden');
     expect(multiTargetInvocationDecision('SAPTransport', { action: 'list' }, DEFAULT_CONFIG)).toBe('allowed');
-    expect(multiTargetInvocationDecision('SAPTransport', { action: 'create' }, DEFAULT_CONFIG)).toBe('forbidden');
+    for (const action of ['create', 'add_attribute', 'modify_attribute'])
+      expect(multiTargetInvocationDecision('SAPTransport', { action }, DEFAULT_CONFIG)).toBe('forbidden');
     expect(multiTargetInvocationDecision('SAPTransport', { action: 'layers' }, DEFAULT_CONFIG)).toBe('forbidden');
     expect(multiTargetInvocationDecision('SAPTransport', { action: 'import_status' }, DEFAULT_CONFIG)).toBe(
       'forbidden',

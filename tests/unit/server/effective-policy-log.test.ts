@@ -26,16 +26,29 @@ describe('logEffectivePolicy', () => {
         allowFreeSQL: false,
         allowTransportWrites: false,
         allowGitWrites: false,
+        allowPluginExecute: false,
+        allowPluginRawWrites: false,
         gzipDataPreviewBody: false,
         // Exact names never reach ordinary startup logs; count + fingerprint do.
         blockedDataSourcesEnabled: false,
         blockedDataSourcesCount: 0,
         blockedDataSourcesFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
         allowedPackages: ['Z*'],
+        userPackageMode: 'standard',
         allowedTransports: [],
         denyActionsCount: 0,
       }),
     );
+  });
+
+  it('keeps the per-user package mode readable through log redaction', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    logEffectivePolicy(makeConfig({ userPackageAuthorization: 'xsuaa-attribute' }), {}, new Logger('json', 'info'));
+    const structured = stderr.mock.calls
+      .map(([line]) => JSON.parse(String(line)))
+      .find((entry) => entry.msg === 'effective policy resolved' || entry.message === 'effective policy resolved');
+    stderr.mockRestore();
+    expect(JSON.stringify(structured)).toContain('"userPackageMode":"xsuaa-attribute"');
   });
 
   it('emits human-readable one-liner with YES/NO values', () => {
@@ -49,6 +62,7 @@ describe('logEffectivePolicy', () => {
         gzipDataPreviewBody: true,
         blockedDataSources: ['USR02'],
         allowTransportWrites: true,
+        allowPluginExecute: true,
         allowedPackages: ['$TMP', 'Z*'],
       }),
       {},
@@ -63,6 +77,8 @@ describe('logEffectivePolicy', () => {
     expect(humanLine).toContain('sql=NO');
     expect(humanLine).toContain('transports=YES');
     expect(humanLine).toContain('git=NO');
+    expect(humanLine).toContain('pluginExecute=YES');
+    expect(humanLine).toContain('pluginRawWrites=NO');
     expect(humanLine).toContain('gzipDataPreview=YES');
     expect(humanLine).toContain('blockedDataSources=1');
 
@@ -72,6 +88,7 @@ describe('logEffectivePolicy', () => {
     // A short fingerprint is shown so operators can spot configuration drift between deployments.
     expect(humanLine).toMatch(/blockedDataSources=1\/[0-9a-f]{12}/);
     expect(humanLine).toContain('packages=[$TMP,Z*]');
+    expect(humanLine).toContain('userPackages=standard');
     expect(humanLine).toContain('denyActions=0');
   });
 

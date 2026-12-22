@@ -1,73 +1,67 @@
-/**
- * SAP_DENY_ACTIONS may name a plugin tool (Custom_*). Plugins load after the config is parsed, so
- * createAndStartServer checks those names against the loaded plugin tools: a loaded one is accepted,
- * a mistyped or missing one still refuses startup.
- */
-
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { DEFAULT_CONFIG } from '../../../src/server/types.js';
 
 vi.mock('../../../src/server/http.js', () => ({
   startHttpServer: vi.fn(async () => ({ close: vi.fn() })),
 }));
-vi.mock('../../../src/server/shutdown.js', () => ({ registerShutdownHandlers: vi.fn(), closeHttpServer: vi.fn() }));
+vi.mock('../../../src/server/shutdown.js', () => ({ registerShutdownHandlers: vi.fn() }));
+vi.mock('undici', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('undici')>()),
+  fetch: vi.fn().mockRejectedValue(new Error('No SAP connection in this unit test')),
+}));
 
-const { createAndStartServer } = await import('../../../src/server/server.js');
-const { logger } = await import('../../../src/server/logger.js');
-
-const BASE: ServerConfig = {
+const CONFIG = {
   ...DEFAULT_CONFIG,
-  url: 'http://sap:8000',
+  url: 'http://sap.example.test',
   transport: 'http-streamable',
   cacheMode: 'none',
-};
+} as const;
 
-describe('SAP_DENY_ACTIONS with plugin tools at startup', () => {
-  let dir: string;
-  let manifest: string;
+beforeEach(() => {
+  vi.resetModules(); // Give each startup its own process-wide tool registry.
+  vi.clearAllMocks();
+});
 
-  beforeEach(() => {
-    vi.spyOn(logger, 'info').mockImplementation(() => {});
-    vi.spyOn(logger, 'warn').mockImplementation(() => {});
-    dir = mkdtempSync(join(tmpdir(), 'arc1-deny-plugin-'));
-    manifest = join(dir, 'Custom_DenyLaunchReport.tool.json');
+it.each(['Custom_LaunchReport', 'Custom_LaunchReprt'])('validates %s after loading a plugin', async (name) => {
+  const { createAndStartServer } = await import('../../../src/server/server.js');
+  const { startHttpServer } = await import('../../../src/server/http.js');
+  const dir = mkdtempSync(join(tmpdir(), 'arc1-deny-plugin-'));
+  const manifest = join(dir, 'launch-report.tool.json');
+  try {
     writeFileSync(
       manifest,
       JSON.stringify({
-        name: 'Custom_DenyLaunchReport',
-        description: 'manifest read tool',
+        name: 'Custom_LaunchReport',
+        description: 'read report information',
         scope: 'read',
         inputSchema: { type: 'object', additionalProperties: false, properties: {} },
         request: { method: 'GET', path: '/sap/bc/adt/discovery' },
       }),
     );
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+    const startup = createAndStartServer({ ...CONFIG, plugins: [manifest], denyActions: [name] });
+    if (name === 'Custom_LaunchReport') {
+      const server = await startup;
+      await server.close();
+      expect(startHttpServer).toHaveBeenCalledOnce();
+    } else {
+      await expect(startup).rejects.toThrow(
+        "unknown plugin tool 'Custom_LaunchReprt'. Loaded plugin tools: Custom_LaunchReport.",
+      );
+      expect(startHttpServer).not.toHaveBeenCalled();
+    }
+  } finally {
     rmSync(dir, { recursive: true, force: true });
-  });
+  }
+});
 
-  it('refuses startup when a denied plugin tool is not provided by any plugin', async () => {
-    await expect(
-      createAndStartServer({ ...BASE, denyActions: ['SAPDiagnose.odata_perf', 'Custom_NotLoaded'] }),
-    ).rejects.toThrow(/unknown plugin tool 'Custom_NotLoaded'.*ARC1_PLUGINS loads no plugin tool/);
-  });
-
-  it('starts when the denied plugin tool is loaded, and refuses a mistyped one', async () => {
-    const startup = await createAndStartServer({
-      ...BASE,
-      plugins: [manifest],
-      denyActions: ['SAPDiagnose.odata_perf', 'Custom_DenyLaunchReport'],
-    });
-    await startup.close();
-
-    // The registry is process-wide: the plugin is already registered, so the second start skips loading it.
-    await expect(createAndStartServer({ ...BASE, denyActions: ['Custom_DenyLaunchReprt'] })).rejects.toThrow(
-      /unknown plugin tool 'Custom_DenyLaunchReprt'.*Loaded plugin tools: Custom_DenyLaunchReport/,
-    );
-  });
+it('refuses a plugin deny rule at startup when no plugins are configured', async () => {
+  const { createAndStartServer } = await import('../../../src/server/server.js');
+  const { startHttpServer } = await import('../../../src/server/http.js');
+  await expect(createAndStartServer({ ...CONFIG, denyActions: ['Custom_LaunchReport'] })).rejects.toThrow(
+    "unknown plugin tool 'Custom_LaunchReport'. Loaded plugin tools: (none).",
+  );
+  expect(startHttpServer).not.toHaveBeenCalled();
 });
