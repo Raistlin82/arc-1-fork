@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { TOKEN_VARIABLE } from '../../../scripts/ci/nova-draft-release.mjs';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const TEXT = readFileSync(join(ROOT, '.sap_cid/config.yaml'), 'utf8');
@@ -21,6 +22,16 @@ const ALLOWED_KEYS = new Set([
   'stages.build.buildDescriptor',
   'stages.build.runFirst',
   'stages.build.runFirst.command',
+  'stages.build.runLast',
+  'stages.build.runLast.command',
+  'stages.release',
+  'stages.release._additional',
+  'stages.release._additional.credentialVariables',
+  'stages.release._additional.credentialVariables.0',
+  'stages.release._additional.credentialVariables.0.name',
+  'stages.release._additional.credentialVariables.0.valueSource',
+  'stages.release.runFirst',
+  'stages.release.runFirst.command',
   'stages.malwareScan',
   'stages.malwareScan.scan',
 ]);
@@ -48,7 +59,11 @@ describe('SAP Continuous Integration and Delivery job', () => {
   });
 
   it.each([
-    ['a transport node', '  release:\n    cloudTransportManagement:\n      nodeName: "X"\n', 'key stages.release'],
+    [
+      'a transport node',
+      '    cloudTransportManagement:\n      nodeName: "X"\n',
+      'key stages.release.cloudTransportManagement',
+    ],
     ['a deployment', '  acceptance:\n    cfDeploy:\n      space: "dev"\n', 'key stages.acceptance'],
     ['a secret in a comment', '# password: hunter2\n', 'secret'],
     ['a GitHub token', `# ${['ghp', 'abcdefghijkl'].join('_')}\n`, 'secret'],
@@ -85,6 +100,16 @@ describe('SAP Continuous Integration and Delivery job', () => {
     for (const step of steps.slice(1)) expect(PACKAGE.scripts).toHaveProperty([step.split(' ')[2]]);
   });
 
+  it('gives the token to the Release stage only, by the name of the credential', () => {
+    const { build, release } = parse(TEXT).stages;
+    expect(build).not.toHaveProperty('_additional');
+    expect(build.runLast.command).toBe('node scripts/ci/nova-draft-release.mjs prepare');
+    expect(release).toEqual({
+      _additional: { credentialVariables: [{ name: TOKEN_VARIABLE, valueSource: 'novaarc1release' }] },
+      runFirst: { command: 'node scripts/ci/nova-draft-release.mjs upload' },
+    });
+  });
+
   it('runs no command that needs .git, which the copy of the job does not have', () => {
     const usesGit = (command: string): boolean =>
       /(^|[\s;&|(])git\s/.test(command) ||
@@ -98,7 +123,8 @@ describe('SAP Continuous Integration and Delivery job', () => {
         );
       });
     expect(usesGit('npm run typecheck && npm run check:sizes')).toBe(true);
-    for (const command of [parse(TEXT).stages.build.runFirst.command]) {
+    const { build, release } = parse(TEXT).stages;
+    for (const command of [build.runFirst.command, build.runLast.command, release.runFirst.command]) {
       expect(usesGit(command), command).toBe(false);
     }
   });

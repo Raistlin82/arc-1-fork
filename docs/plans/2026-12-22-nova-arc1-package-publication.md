@@ -1,7 +1,8 @@
 # Nova ARC-1: dove si pubblica il pacchetto e come lo installa nova-install
 
-Studio del 22/12/2026, per il PO. Decisione già presa: build unica in SAP Continuous Integration and Delivery (CI/CD),
-niente TMS, niente deploy dalla pipeline. Questo foglio decide solo **dove sta il `.mtar`**. Il codice si scrive dopo la risposta.
+Studio del 22/12/2026, per il PO. Decisioni prese: build unica in SAP Continuous Integration and Delivery (CI/CD), niente
+TMS, niente deploy dalla pipeline; il 22/12 il PO ha scelto la **strada A** di questo foglio, scritta in
+`scripts/ci/nova-draft-release.mjs` e `.sap_cid/config.yaml`. Niente è stato ancora provato nel servizio SAP.
 
 ## Raccomandazione
 
@@ -27,8 +28,8 @@ interne). Quindi l'impronta vale per un file solo, e B non può «ritrovare» qu
 
 **Se il token viene rubato:** nova-install rifiuta comunque un pacchetto con un'impronta diversa da quella del catalogo.
 Per limitare il resto: `main` della copia protetto da un ruleset e *release immutability* accesa (dopo la pubblicazione
-file e tag non si cambiano; vale solo per le release future). Lo script che carica non lancia `npm` e sta in uno stage
-separato da quello che esegue le dipendenze, così queste non vedono il token.
+file e tag non si cambiano; vale solo per le release future). Lo script che carica non usa
+`npm` e sta in uno stage separato da quello che esegue le dipendenze.
 
 **Tag e mirror.** Il mirror porta nella copia solo `main` e i tag contenuti in `main`; non cancella e non forza. Un tag
 portato dal mirror non crea una release. Se però la release usasse un nome come `v1.13.0` e lo stesso tag arrivasse poi dal
@@ -38,7 +39,8 @@ non usa mai: `nova-arc1-1.13.0-<12 cifre del commit>`. Il commit serve anche per
 ## Disegno per nova-install
 
 1. **Catalogo di WOLF**, accanto a `fork.commit` in `runtime/src/arc1-actions.json`:
-   `fork.package = { version, commit, file, url, sha256, size }`. Una prova è rossa se `package.commit` è diverso da `fork.commit`.
+   `fork.package = { version, commit, sha256, size }`; l'indirizzo si ricava da questi, sempre nella copia aziendale. Una prova
+   è rossa se `package.commit` è diverso da `fork.commit`. Senza `package` tutto resta com'è oggi.
 2. **Scarico** senza credenziali (la copia è pubblica), con un limite di peso; poi sha256 del file **prima** di ogni `cf deploy`.
 3. **Esiti:**
 
@@ -56,12 +58,27 @@ Il tempo risparmiato è poco: qui installazione delle dipendenze e build durano 
 **Che cosa non cambia:** le librerie non sono nel pacchetto. Le scarica Cloud Foundry durante l'installazione, alle versioni
 del `package-lock.json` che sta nel pacchetto. L'impronta copre quindi il nostro codice e quell'elenco, non i file delle librerie.
 
+## Come passa il token (documentazione SAP)
+
+`credentialVariables` in uno stage mette il contenuto di una credenziale *Secret Text* in una variabile d'ambiente dei suoi
+comandi. Il token è chiesto solo nello stage *Release*. Attenzione: nei job configurati nel repository SAP passa **alla build
+tutte le credenziali del servizio**, se nel job non c'è una *Credential List*. La lista va quindi creata, in questo job e in
+quello di Nova WOLF. La credenziale si chiama `novaarc1release`: solo lettere minuscole e cifre, perché le pagine SAP danno
+regole diverse per i nomi.
+
+Nella copia su cui lavora il job manca `.git`: lo script trova il commit confrontando ogni file con gli ultimi 10 commit di
+`main` della copia. Se nessuno corrisponde, non crea la bozza.
+
 ## Da verificare al primo giro
 
-- Se lo stage *Release* accetta solo un comando aggiuntivo, senza deploy né TMS, e se vede il `.mtar` (SAP prevede la
-  cartella `cloudcitransfer` per passare file fra stage). Se no: strada B, dopo un nuovo sì del PO.
+SAP non documenta questi punti; la prima build si fa senza token, con la credenziale che contiene il testo `da-creare`.
+
+- Che cosa succede se la credenziale non esiste: per questo la si crea subito, con quel testo. Lo script lo riconosce, dice
+  «BOZZA NON CREATA» e resta verde.
+- Se lo stage *Release* parte anche senza deploy né TMS: nel log deve comparire quella frase.
+- Se il `.mtar` si vede alla fine dello stage *Build*: il log dice il suo peso e la sua impronta, oppure «ATTENZIONE».
 - Se il commit costruito non è più la cima di `main` e nel frattempo sono cambiati i workflow, GitHub chiede anche il permesso
-  *Workflows*. Si evita creando la release subito dopo la build; il permesso in più non si dà.
+  *Workflows* e la bozza fallisce. Si rilancia la build sulla cima; il permesso in più non si dà.
 
 ## Scansione malware: spenta
 
@@ -75,6 +92,7 @@ SAP: [dati e conservazione](https://help.sap.com/docs/CONTINUOUS_DELIVERY/99c721
 [esecuzione dei job](https://help.sap.com/docs/CONTINUOUS_DELIVERY/99c72101f7ee40d0b2deb4df72ba1ad3/db8521cc85924f78b7e92b1ea69fdf94.html),
 [job nel repository](https://github.com/SAP-docs/btp-continuous-integration-and-delivery/blob/main/docs/cicd/configure-a-cloud-foundry-environment-job-in-your-repository-bfe48a4.md),
 [comandi](https://github.com/SAP-docs/btp-continuous-integration-and-delivery/blob/main/docs/cicd/adding-additional-commands-to-stages-c05a252.md) e
-[credenziali aggiuntive](https://github.com/SAP-docs/btp-continuous-integration-and-delivery/blob/main/docs/cicd/adding-additional-credentials-to-stages-af2d1a2.md).
+[credenziali aggiuntive](https://github.com/SAP-docs/btp-continuous-integration-and-delivery/blob/main/docs/cicd/adding-additional-credentials-to-stages-af2d1a2.md),
+[elenco delle credenziali](https://github.com/SAP-docs/btp-continuous-integration-and-delivery/blob/main/docs/cicd/configure-a-credential-list-907b44a.md).
 GitHub: [release](https://docs.github.com/en/rest/releases/releases),
 [release immutabili](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases).
