@@ -33,6 +33,7 @@ mta_archives/
 *.jks
 *.keystore
 .github/
+.sap_cid/
 .husky/
 .cursor/
 .cursor-plugin/

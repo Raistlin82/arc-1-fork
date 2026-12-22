@@ -1535,6 +1535,10 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 `src/extensions/nova-object-writer/` (read/merge/write classic DDIC views), `docs/extensions/nova-object-writer/abap/` (sample, never installed), `docs_page/nova-object-writer.md`, `tests/unit/extensions/nova-object-writer*.test.ts`; core `ctx.gates` = `createPluginGates` in `src/server/safe-http-client.ts` — write kinds off twice (env + ABAP `c_verified_*`) until FEAT-107; `isObjectPackageAllowed` must throw, never answer "no", when undecidable
 
+### SAP CI/CD build of the MTA (fork)
+
+`.sap_cid/config.yaml`, `tests/unit/workflows/sap-cid.test.ts` — the SAP Continuous Integration and Delivery job only checks and builds the `.mtar`; the test refuses any key or command for a deployment, a transport node or a credential, and secret-shaped text. A new top-level path that is not runtime also goes into `ignore` in `mta.yaml`. Where the archive is published: `docs/plans/2026-12-22-nova-arc1-package-publication.md`.
+
 ### Agent skill / clean-core chain
 
 `skills/<name>/SKILL.md` + `skills/README.md`; chain: `skills/sap-erp-clean-core-refactor/{chain.json,WORKFLOW.md,runtime/}` — instructional `SAPTool(...)` refs are CI-validated against `tests/fixtures/tool-definitions` (`check:skill-refs`); changing the tool surface can fail skill-docs CI. A NEW tool action must also be either adopted by an `action-catalog.json` operation or classified in `scripts/ci/clean-core-tool-coverage.json`, else `check:clean-core-skills` fails. The Clean Core graph is not committed: it is downloaded from the pin in `skills/sap-erp-clean-core-refactor/knowledge/clean-core-extensibility/UPSTREAM.json`, sha256-verified — best effort in `npm run build`/`prepare` (never breaks the server install), fail closed in `npm run clean-core:graph-sync` (CI), `prepack` under pack/publish and the checks

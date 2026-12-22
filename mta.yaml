@@ -107,6 +107,12 @@ modules:
         - .mcp.json.example
         - .mcpbignore
         - .worktreeinclude
+        - .sap_cid/
+        - audit-ci.json
+        - certs/
+        - overrides/
+        - requirements-docs.txt
+        - sessions/
         - src/
         - tests/
         - docs/
@@ -142,7 +148,7 @@ modules:
         - mcp*.json
         - mkdocs.yml
         - mta.yaml
-        - mta-*.mtaext*
+        - "*.mtaext*"
         - release-please-config.json
         - .release-please-manifest.json
         - server.json
