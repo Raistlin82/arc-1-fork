@@ -62,7 +62,6 @@ del `package-lock.json` che sta nel pacchetto. L'impronta copre quindi il nostro
   cartella `cloudcitransfer` per passare file fra stage). Se no: strada B, dopo un nuovo sì del PO.
 - Se il commit costruito non è più la cima di `main` e nel frattempo sono cambiati i workflow, GitHub chiede anche il permesso
   *Workflows*. Si evita creando la release subito dopo la build; il permesso in più non si dà.
-- `check:sizes` usa `git`: se nell'ambiente di SAP manca la cartella `.git`, il job si ferma lì.
 
 ## Scansione malware: spenta
 

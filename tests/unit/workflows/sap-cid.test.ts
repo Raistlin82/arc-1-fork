@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 const ROOT = join(import.meta.dirname, '../../..');
@@ -74,9 +76,45 @@ describe('SAP Continuous Integration and Delivery job', () => {
 
   it('runs only the short checks, each a script that exists', () => {
     const steps = (parse(TEXT).stages.build.runFirst.command as string).split(' && ');
-    expect(steps[1]).toBe('npm ci --ignore-scripts --no-audit --no-fund');
-    const scripts = steps.slice(2).map((step) => step.replace(/^npm run /, ''));
-    expect(scripts).toEqual(['typecheck', 'lint', 'validate:policy', 'check:sizes']);
-    for (const script of scripts) expect(PACKAGE.scripts).toHaveProperty([script]);
+    expect(steps).toEqual([
+      'npm ci --ignore-scripts --no-audit --no-fund',
+      'npm run typecheck',
+      'npm run lint -- --vcs-enabled=false',
+      'npm run validate:policy',
+      'npm run check:sizes',
+    ]);
+    for (const step of steps.slice(1)) expect(PACKAGE.scripts).toHaveProperty([step.split(' ')[2]]);
+  });
+
+  describe('in the copy SAP hands to the job, without .git and .gitignore', () => {
+    let copy: string;
+    const run = (command: string, args: string[]) =>
+      spawnSync(process.execPath, [join(ROOT, command), ...args], { cwd: copy, encoding: 'utf8' });
+
+    beforeEach(() => {
+      copy = mkdtempSync(join(tmpdir(), 'arc1-sap-cid-'));
+      for (const path of ['src', 'tests', 'bin', 'scripts', 'biome.json']) {
+        cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+      }
+    });
+    afterEach(() => rmSync(copy, { recursive: true, force: true }));
+
+    it('checks the file sizes, and still refuses a file over its budget', () => {
+      const check = 'scripts/ci/check-file-sizes.mjs';
+      expect(run(check, [])).toMatchObject({ status: 0 });
+      writeFileSync(join(copy, 'src/too-long.ts'), 'export {};\n'.repeat(1501));
+      const refused = run(check, []);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('src/too-long.ts');
+    });
+
+    it('lints, and still refuses a finding', () => {
+      const lint = (...extra: string[]) =>
+        run('node_modules/@biomejs/biome/bin/biome', ['check', 'src/version.ts', ...extra]);
+      expect(lint('--vcs-enabled=false')).toMatchObject({ status: 0 });
+      expect(lint().status).not.toBe(0);
+      writeFileSync(join(copy, 'src/version.ts'), 'debugger;\n');
+      expect(lint('--vcs-enabled=false').status).not.toBe(0);
+    });
   });
 });
