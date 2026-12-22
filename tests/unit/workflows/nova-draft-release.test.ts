@@ -25,14 +25,21 @@ type Release = {
   draft: boolean;
   assets: { name: string; state: string }[];
 };
-type Options = { releases?: Release[]; tag?: boolean; fail?: string; digest?: string; draft?: boolean };
+type Options = {
+  releases?: Release[];
+  tag?: boolean;
+  fail?: string;
+  digest?: string;
+  draft?: boolean;
+  head?: Record<string, string>;
+};
 
 let root: string;
 let lines: string[];
 const log = (line: string) => lines.push(line);
 
 /** A GitHub that knows two commits of main: the job was built from the second, main has moved on since. */
-function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true }: Options = {}) {
+function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true, head }: Options = {}) {
   const calls: { method: string; url: string; body?: unknown; authorization?: string; redirect?: string }[] = [];
   const answer = (status: number, value: unknown) => new Response(JSON.stringify(value), { status });
   const fetchImpl = async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -48,7 +55,8 @@ function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true }: 
       );
     }
     if (url.includes('/git/trees/')) {
-      const files = url.includes(HEAD) ? { ...SOURCES, 'src/new.ts': 'x' } : { ...SOURCES, '.gitignore': 'dist/\n' };
+      const atHead = head ?? { ...SOURCES, 'src/new.ts': 'x' };
+      const files = url.includes(HEAD) ? atHead : { ...SOURCES, '.gitignore': 'dist/\n' };
       const tree = Object.entries(files).map(([path, text]) => ({ path, type: 'blob', sha: blob(text) }));
       return answer(200, { truncated: false, tree: [{ path: 'src', type: 'tree', sha: 'x' }, ...tree] });
     }
@@ -144,6 +152,13 @@ describe('upload', () => {
     const github = fakeGitHub();
     await expect(run(github)).rejects.toThrow(/ultimi 10 commit/);
     expect(github.writes()).toEqual([]);
+  });
+
+  it('PP-1: does not take the newer commit of main that only deletes a file the job still has', async () => {
+    const { 'src/è.ts': _deleted, ...rest } = SOURCES;
+    const github = fakeGitHub({ head: rest });
+    const result = await run(github).catch((error: Error) => ({ error: error.message }));
+    expect(result).not.toMatchObject({ commit: HEAD });
   });
 
   it.each([true, false])('never touches a release that exists (draft: %s)', async (draft) => {
