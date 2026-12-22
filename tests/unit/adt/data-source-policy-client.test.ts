@@ -653,3 +653,50 @@ describe('750 classic UNION graph negotiation', () => {
     expect(appPosts()).toHaveLength(0);
   });
 });
+
+describe.each([
+  ['ZV_SCMON_USAGE', 'SCMON'],
+  ['ZV_SUSG_USAGE', 'SUSG'],
+] as const)('UP-3: SAP_BLOCKED_DATA_SOURCES holds behind a CDS view entity (%s over %s)', (view, table) => {
+  beforeEach(() => {
+    const fallback = mockFetch.getMockImplementation()!;
+    catalogBody = catalog.replaceAll('SCARR', table);
+    activeDdlBody = `define view entity ${view} as select from ${table} { key * }`;
+    const viewGraph = fixture('cds-dependency-graph-758-view-entity')
+      .replaceAll('DEMO_CDS_SPFLI_ENTITY', view)
+      .replaceAll('demo_cds_spfli_entity', view.toLowerCase())
+      .replaceAll('SPFLI', table)
+      .replaceAll('spfli', table.toLowerCase());
+    mockFetch.mockImplementation(async (url: string, opts: RequestInit) => {
+      if (String(url).includes('/repository/informationsystem/search')) {
+        const uri = `/sap/bc/adt/ddic/ddl/sources/${view.toLowerCase()}`;
+        return mockResponse(
+          200,
+          `<adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core">` +
+            `<adtcore:objectReference adtcore:uri="${uri}/source/main#name=${view.toLowerCase()}" adtcore:type="STOB/DO" adtcore:name="${view}"/>` +
+            `<adtcore:objectReference adtcore:uri="${uri}" adtcore:type="DDLS/DF" adtcore:name="${view}"/>` +
+            `</adtcore:objectReferences>`,
+        );
+      }
+      if (String(url).includes('/graphdata')) return mockResponse(200, viewGraph);
+      return fallback(url, opts);
+    });
+  });
+
+  it.each([
+    ['SAPQuery', (c: InstanceType<typeof AdtClient>) => c.runQuery(`SELECT * FROM ${view}`, 1)],
+    ['TABLE_QUERY', (c: InstanceType<typeof AdtClient>) => c.runTableQuery(view, { maxRows: 1 })],
+    ['TABLE_CONTENTS', (c: InstanceType<typeof AdtClient>) => c.getTableContents(view, 1)],
+  ] as const)('denies %s through the view before any application POST', async (_, call) => {
+    await expect(call(client(['SCMON', 'SUSG']))).rejects.toMatchObject({
+      code: 'DATA_SOURCE_BLOCKED',
+      matchedSource: table,
+    });
+    expect(appPosts()).toHaveLength(0);
+  });
+
+  it('still allows the same view when its table is not blocked (control)', async () => {
+    await expect(client(['USR02']).runQuery(`SELECT * FROM ${view}`, 1)).resolves.toBeDefined();
+    expect(appPosts()).toHaveLength(1);
+  });
+});
