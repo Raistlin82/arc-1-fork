@@ -11,9 +11,10 @@ stages:
     buildToolVersion: "MBTJ21N22"
     buildDescriptor: "mta.yaml"
     # Short checks before the build, on SAP's Node 22 image. The unit tests stay out: over 3 minutes on 4 cores.
-    # SAP hands this stage a copy without .git and .gitignore: Biome must not look for the ignore file there.
+    # SAP hands this stage a copy without .git and .gitignore: check:sizes (git ls-files) stays with the GitHub CI
+    # and the pre-push hook, and Biome must not look for the ignore file.
     runFirst:
-      command: "npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run lint -- --vcs-enabled=false && npm run validate:policy && npm run check:sizes"
+      command: "npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run lint -- --vcs-enabled=false && npm run validate:policy"
   malwareScan:
     # Off: the archive holds only this repository's compiled code (no node_modules), and a scan that times out
     # uses up the 10 build hours per 30 days of the free plan.

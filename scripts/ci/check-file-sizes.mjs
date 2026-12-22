@@ -14,7 +14,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * Explicit per-file budgets. Seeded at "current size + headroom" for files that are legitimately
@@ -128,30 +128,11 @@ function countLines(path) {
 // core.quotePath would wrap "tests/.../zäh.ts" in quotes, and a naive .endsWith('.ts') would
 // then silently skip it — voiding the ratchet for that file).
 // Include the maintained relation-validation entry points, not unrelated research scripts.
-const ROOTS = [
-  'src',
-  'tests',
-  'bin',
-  'scripts/smoke-live-relations.ts',
-  'scripts/bench-context-parsing.ts',
-  'scripts/spikes/pr677-target-authorization',
-  'scripts/ci/check-target-authorization-mta.mjs',
-];
-
-/** Every file under a root, as `git ls-files` names it. */
-function walk(root) {
-  if (statSync(root).isFile()) return [root];
-  return readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => `${entry.parentPath}/${entry.name}`.replaceAll('\\', '/'));
-}
-
-// SAP CI/CD hands the job a copy of the sources without .git: there the files on disk are the tracked
-// ones. In a checkout git stays the only source, and a git failure still fails the check.
-const listed = existsSync('.git')
-  ? execSync(`git ls-files -z ${ROOTS.join(' ')}`, { encoding: 'utf8' }).split('\0')
-  : ROOTS.flatMap(walk);
-const files = listed.filter((f) => f.endsWith('.ts') || f.endsWith('.mjs'));
+const files = execSync('git ls-files -z src tests bin scripts/smoke-live-relations.ts scripts/bench-context-parsing.ts scripts/spikes/pr677-target-authorization scripts/ci/check-target-authorization-mta.mjs', {
+  encoding: 'utf8',
+})
+  .split('\0')
+  .filter((f) => f.endsWith('.ts') || f.endsWith('.mjs'));
 
 // A BUDGETS key that no longer names a tracked file is a silent loosening: the renamed/deleted
 // file's successor falls back to the (much larger) default budget while the tight entry sits dead.

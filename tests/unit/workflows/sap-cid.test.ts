@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as 
   scripts: Record<string, string>;
 };
 
-/** Every key the job may have. Deployment, transport, credential and variable keys are absent, so they are refused. */
+/** Every key the job may have. Deployment, transport and any other credential key are absent, so they are refused. */
 const ALLOWED_KEYS = new Set([
   'stages',
   'stages.build',
@@ -43,7 +43,7 @@ function problems(text: string): string[] {
 }
 
 describe('SAP Continuous Integration and Delivery job', () => {
-  it('names no transport node, deployment, credential or secret value', () => {
+  it('names no transport node, deployment or secret value', () => {
     expect(problems(TEXT)).toEqual([]);
   });
 
@@ -62,7 +62,7 @@ describe('SAP Continuous Integration and Delivery job', () => {
       '    _additional:\n      credentialVariables: []\n    runFirst:\n',
     );
     expect(problems(variable)).toContain('key stages.build._additional');
-    const deploy = TEXT.replace('npm run check:sizes"', 'npm run check:sizes && npm run btp:deploy"');
+    const deploy = TEXT.replace('npm run validate:policy"', 'npm run validate:policy && npm run btp:deploy"');
     expect(problems(deploy)).toContain('value of stages.build.runFirst.command');
   });
 
@@ -81,9 +81,26 @@ describe('SAP Continuous Integration and Delivery job', () => {
       'npm run typecheck',
       'npm run lint -- --vcs-enabled=false',
       'npm run validate:policy',
-      'npm run check:sizes',
     ]);
     for (const step of steps.slice(1)) expect(PACKAGE.scripts).toHaveProperty([step.split(' ')[2]]);
+  });
+
+  it('runs no command that needs .git, which the copy of the job does not have', () => {
+    const usesGit = (command: string): boolean =>
+      /(^|[\s;&|(])git\s/.test(command) ||
+      command.split(/&&|;|\|\|/).some((part) => {
+        const script = /npm run (\S+)/.exec(part)?.[1];
+        if (script) return usesGit(PACKAGE.scripts[script] ?? '');
+        const file = /\b(scripts\/\S+\.(?:mjs|ts))/.exec(part)?.[1];
+        return (
+          file !== undefined &&
+          /exec\w*\(\s*[`'"]git\b|spawn\w*\(\s*['"]git['"]/.test(readFileSync(join(ROOT, file), 'utf8'))
+        );
+      });
+    expect(usesGit('npm run typecheck && npm run check:sizes')).toBe(true);
+    for (const command of [parse(TEXT).stages.build.runFirst.command]) {
+      expect(usesGit(command), command).toBe(false);
+    }
   });
 
   describe('in the copy SAP hands to the job, without .git and .gitignore', () => {
@@ -93,20 +110,10 @@ describe('SAP Continuous Integration and Delivery job', () => {
 
     beforeEach(() => {
       copy = mkdtempSync(join(tmpdir(), 'arc1-sap-cid-'));
-      for (const path of ['src', 'tests', 'bin', 'scripts', 'biome.json', 'AGENTS.md']) {
-        cpSync(join(ROOT, path), join(copy, path), { recursive: true });
-      }
+      mkdirSync(join(copy, 'src'));
+      for (const path of ['src/version.ts', 'biome.json']) cpSync(join(ROOT, path), join(copy, path));
     });
     afterEach(() => rmSync(copy, { recursive: true, force: true }));
-
-    it('checks the file sizes, and still refuses a file over its budget', () => {
-      const check = 'scripts/ci/check-file-sizes.mjs';
-      expect(run(check, [])).toMatchObject({ status: 0 });
-      writeFileSync(join(copy, 'src/too-long.ts'), 'export {};\n'.repeat(1501));
-      const refused = run(check, []);
-      expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain('src/too-long.ts');
-    });
 
     it('lints, and still refuses a finding', () => {
       const lint = (...extra: string[]) =>
