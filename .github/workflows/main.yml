@@ -1,6 +1,6 @@
 name: Mirror verso Account Aziendale
 
-# Keeps the company copy (grendina-key2/nova-arc-1) aligned with main of this repository and with the tags contained in
+# Keeps the company copy (its address is in `copy` below) aligned with main of this repository and with the tags contained in
 # main. Only forward: no mirror option, no force, no deletions. If main of the copy has commits of its own, the push is
 # rejected and the job fails: look at it, do not rewrite it. A moved tag is rejected the same way.
 # Credential: an SSH deploy key with write access to the copy only, a separate key for this repository (secret
@@ -42,7 +42,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Push main and its tags to grendina-key2/nova-arc-1
+      - name: Push main and its tags to the company copy
         env:
           MIRROR_DEPLOY_KEY: ${{ secrets.MIRROR_DEPLOY_KEY }}
         run: |

@@ -18,6 +18,8 @@ const TEXT = readFileSync(join(import.meta.dirname, '../../../.github/workflows/
 const WORKFLOW = parse(TEXT) as Workflow;
 const STEPS = WORKFLOW.jobs.mirror.steps;
 const PUSH_SCRIPT = STEPS.find((step) => /\bpush\b/.test(step.run ?? ''))?.run ?? '';
+// taken from the step, so that this file names the copy only once (fork-pin-spec.mjs)
+const COPY_SSH = /^\s*copy=(\S+)$/m.exec(PUSH_SCRIPT)?.[1] ?? '';
 
 describe('mirror workflow', () => {
   it('keeps the path and name under which GitHub has it disabled', () => {
@@ -97,9 +99,9 @@ describe('mirror push step', () => {
         GIT_ALLOW_PROTOCOL: 'file',
         GIT_CONFIG_COUNT: '2',
         GIT_CONFIG_KEY_0: `url.${copy}.insteadOf`,
-        GIT_CONFIG_VALUE_0: 'git@github.com:grendina-key2/nova-arc-1.git',
+        GIT_CONFIG_VALUE_0: COPY_SSH,
         GIT_CONFIG_KEY_1: `url.${copy}.insteadOf`,
-        GIT_CONFIG_VALUE_1: 'https://github.com/grendina-key2/nova-arc-1.git',
+        GIT_CONFIG_VALUE_1: COPY_SSH.replace('git@github.com:', 'https://github.com/'),
       },
     });
     return {
