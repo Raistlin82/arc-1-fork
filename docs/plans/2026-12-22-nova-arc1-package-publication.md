@@ -66,8 +66,10 @@ tutte le credenziali del servizio**, se nel job non c'è una *Credential List*. 
 quello di Nova WOLF. La credenziale si chiama `novaarc1release`: solo lettere minuscole e cifre, perché le pagine SAP danno
 regole diverse per i nomi.
 
-Nella copia su cui lavora il job manca `.git`: lo script trova il commit confrontando ogni file con gli ultimi 10 commit di
-`main` della copia. Se nessuno corrisponde, non crea la bozza.
+Nella copia su cui lavora il job manca `.git`: lo script trova il commit confrontando i file, nei due versi, con gli ultimi 10
+commit di `main` della copia. Non contano i file che crea la build e quelli che Jenkins toglie (`.gitignore` e simili). Se nessun
+commit corrisponde, o se più commit con contenuto diverso non si distinguono, non crea la bozza. Due commit con gli stessi
+identici file (una fusione che non cambia niente) valgono come uno: prende il più nuovo.
 
 ## Da verificare al primo giro
 
@@ -76,6 +78,9 @@ SAP non documenta questi punti; la prima build si fa senza token, con la credenz
 - Che cosa succede se la credenziale non esiste: per questo la si crea subito, con quel testo. Lo script lo riconosce, dice
   «BOZZA NON CREATA» e resta verde.
 - Se lo stage *Release* parte anche senza deploy né TMS: nel log deve comparire quella frase.
+- Che cosa vede lo stage *Release*: lo script lo dice anche senza token (pacchetto, `package.json`, sorgenti, nomi nella
+  cartella). **Se vede `node_modules` o `dist`, la cartella dello stage *Build* arriva fin lì** e il codice delle dipendenze potrebbe
+  aver cambiato lo script che riceve il token: in quel caso il token non si crea finché non è stato valutato.
 - Se il `.mtar` si vede alla fine dello stage *Build*: il log dice il suo peso e la sua impronta, oppure «ATTENZIONE».
 - Se il commit costruito non è più la cima di `main` e nel frattempo sono cambiati i workflow, GitHub chiede anche il permesso
   *Workflows* e la bozza fallisce. Si rilancia la build sulla cima; il permesso in più non si dà.

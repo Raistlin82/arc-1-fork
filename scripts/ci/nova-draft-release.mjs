@@ -6,8 +6,9 @@
  * It never publishes and never changes a release, a tag or an asset that exists: a person checks the draft and publishes it.
  * The messages are in Italian because the product owner reads them in the build log.
  *
- * The job works on a copy without .git, so the commit is not known there. `upload` finds it by comparing every file with
- * the last commits of main in the company copy (git blob hashes); no commit that matches, no draft.
+ * The job works on a copy without .git, so the commit is not known there. `upload` finds it by comparing the files, both
+ * ways, with the last commits of main in the company copy (git blob hashes): none that matches, or more than one that the
+ * copy cannot tell apart, no draft.
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -25,6 +26,10 @@ const MAX_BYTES = 50 * 1024 * 1024;
 const COMMITS = 10;
 /** Files the stash of the job leaves out (default excludes of Jenkins). */
 const NOT_IN_STASH = new Set(['.gitignore', '.gitattributes', '.gitmodules']);
+/** What the job itself writes next to the sources; no file of the repository may match (nova-draft-release.test.ts). */
+const GENERATED =
+  /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
+export const isGenerated = (path) => GENERATED.test(path);
 
 const digest = (algorithm, ...parts) => {
   const hash = createHash(algorithm);
@@ -57,19 +62,50 @@ export function prepare(root, log = console.error) {
   log(`Pacchetto ${basename(path)}: ${bytes.length} byte, sha256 ${digest('sha256', bytes)}`);
 }
 
-/** Whether the files in `root` are those of a commit, given its tree as the GitHub API lists it. */
-function sameFiles(root, tree) {
-  return tree
-    .filter((entry) => entry.type === 'blob' && !NOT_IN_STASH.has(basename(entry.path)))
-    .every((entry) => {
-      const path = join(root, entry.path);
-      if (!existsSync(path) || !lstatSync(path).isFile()) return false;
-      const bytes = readFileSync(path);
-      return digest('sha1', `blob ${bytes.length}\0`, bytes) === entry.sha;
-    });
+/** The files of the job that are not generated, each with its git blob hash. */
+function sources(root) {
+  const found = new Map();
+  const visit = (dir) => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const path = dir ? `${dir}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!isGenerated(`${path}/`)) visit(path);
+      } else if (!isGenerated(path) && !NOT_IN_STASH.has(entry.name)) {
+        const bytes = entry.isFile() ? readFileSync(join(root, path)) : undefined;
+        found.set(path, bytes ? digest('sha1', `blob ${bytes.length}\0`, bytes) : 'not a file');
+      }
+    }
+  };
+  visit('');
+  return found;
+}
+
+/** The paths that differ between the files of the job and those of a commit, in either direction. */
+function differences(local, tree) {
+  const committed = new Map(
+    tree.filter((entry) => entry.type !== 'tree' && !NOT_IN_STASH.has(basename(entry.path))).map((e) => [e.path, e.sha]),
+  );
+  return [...new Set([...committed.keys(), ...local.keys()])].filter((path) => committed.get(path) !== local.get(path));
+}
+
+/** Says what the Release stage sees, with or without a token: SAP does not document it. */
+function describe(root, path, log) {
+  const top = readdirSync(root).sort();
+  log(path ? `Lo stage Release vede il pacchetto ${basename(path)}: ${lstatSync(path).size} byte` : 'ATTENZIONE: lo stage Release non vede il .mtar');
+  log(top.includes('package.json') ? 'Vede package.json' : 'ATTENZIONE: lo stage Release non vede package.json');
+  log(top.includes('src') ? `Vede i sorgenti: ${sources(root).size} file` : 'ATTENZIONE: lo stage Release non vede i sorgenti');
+  const build = ['node_modules', 'dist'].filter((name) => top.includes(name));
+  log(
+    build.length > 0
+      ? `ATTENZIONE: vede anche ${build.join(' e ')}, cioè la cartella dello stage Build. Non creare il token finché non è stato valutato`
+      : 'Non vede node_modules né dist: la cartella dello stage Build non arriva qui',
+  );
+  log(`Nomi nella cartella: ${top.join(' ')}`);
 }
 
 export async function upload(root, { env = process.env, fetchImpl = fetch, log = console.error } = {}) {
+  const path = archives(root);
+  describe(root, path, log);
   const token = (env[TOKEN_VARIABLE] ?? '').trim();
   if (token === '' || token === PLACEHOLDER) {
     log('BOZZA NON CREATA: la credenziale con il token GitHub non c’è ancora. La build è comunque valida.');
@@ -106,24 +142,36 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
     return response.json();
   };
 
-  const path = archives(root);
   if (!path) throw new Error('il .mtar non è arrivato allo stage Release: bozza non creata');
   const bytes = readFileSync(path);
   if (bytes.length === 0 || bytes.length > MAX_BYTES) throw new Error(`peso del .mtar inatteso: ${bytes.length} byte`);
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('versione di package.json inattesa');
 
-  let commit;
+  // newest first; commits with the same tree have the same files, so the newest of them stands for all (a merge that
+  // changes nothing); different trees the copy cannot tell apart differ in what the stash leaves out
+  const local = sources(root);
+  const matching = new Map();
+  let nearest;
   for (const candidate of await call(`${API}/commits?sha=main&per_page=${COMMITS}`)) {
-    const { tree, truncated } = await call(`${API}/git/trees/${candidate.commit.tree.sha}?recursive=1`);
+    const treeSha = candidate.commit.tree.sha;
+    if (matching.has(treeSha)) continue;
+    const { tree, truncated } = await call(`${API}/git/trees/${treeSha}?recursive=1`);
     if (truncated) throw new Error('GitHub ha troncato l’elenco dei file: il commit non si può controllare');
-    if (tree.length > 0 && sameFiles(root, tree)) {
-      commit = candidate.sha;
-      break;
-    }
+    const different = differences(local, tree);
+    if (tree.length > 0 && different.length === 0) matching.set(treeSha, candidate.sha);
+    else if (!nearest || different.length < nearest.different.length) nearest = { sha: candidate.sha, different };
   }
+  if (matching.size > 1) {
+    const commits = [...matching.values()].map((sha) => sha.slice(0, 12)).join(', ');
+    throw new Error(`i sorgenti del job sono uguali a quelli di più commit (${commits}): bozza non creata`);
+  }
+  const [commit] = matching.values();
   if (!/^[0-9a-f]{40}$/.test(commit ?? '')) {
-    throw new Error(`i sorgenti del job non sono quelli di uno degli ultimi ${COMMITS} commit di main: bozza non creata`);
+    const near = nearest
+      ? `. Il più vicino è ${nearest.sha.slice(0, 12)}, con ${nearest.different.length} file diversi: ${nearest.different.slice(0, 10).join(', ')}`
+      : '';
+    throw new Error(`i sorgenti del job non sono quelli di uno degli ultimi ${COMMITS} commit di main: bozza non creata${near}`);
   }
 
   const name = `nova-arc1-${version}-${commit.slice(0, 12)}`;
@@ -131,18 +179,25 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
   const sha256 = digest('sha256', bytes);
 
   // drafts are only in the list, not under /releases/tags
-  for (let page = 1; ; page++) {
-    const releases = await call(`${API}/releases?per_page=100&page=${page}`);
-    const existing = releases.find((release) => release.tag_name === name || release.name === name);
-    if (existing) {
-      const complete = [file, `${file}.sha256`].every((asset) =>
-        existing.assets?.some((a) => a.name === asset && a.state === 'uploaded'),
-      );
-      if (!complete) throw new Error(`la release ${name} esiste già ma è incompleta: una persona la guarda e la cancella`);
-      log(`La release ${name} esiste già (${existing.draft ? 'bozza' : 'pubblicata'}): non è stata toccata.`);
-      return { created: false, name };
+  const sameName = async () => {
+    const found = [];
+    for (let page = 1; ; page++) {
+      const releases = await call(`${API}/releases?per_page=100&page=${page}`);
+      found.push(...releases.filter((release) => release.tag_name === name || release.name === name));
+      if (releases.length < 100) return found;
     }
-    if (releases.length < 100) break;
+  };
+  const double = (count) =>
+    new Error(`ci sono ${count} release o bozze con il nome ${name}: non pubblicarne nessuna, cancellare le bozze e rilanciare il job`);
+  const existing = await sameName();
+  if (existing.length > 1) throw double(existing.length);
+  if (existing.length === 1) {
+    const complete = [file, `${file}.sha256`].every((asset) =>
+      existing[0].assets?.some((a) => a.name === asset && a.state === 'uploaded'),
+    );
+    if (!complete) throw new Error(`la release ${name} esiste già ma è incompleta: una persona la guarda e la cancella`);
+    log(`La release ${name} esiste già (${existing[0].draft ? 'bozza' : 'pubblicata'}): non è stata toccata.`);
+    return { created: false, name };
   }
   if (await call(`${API}/git/ref/tags/${name}`, { missing: true })) {
     throw new Error(`il tag ${name} esiste già senza una release: bozza non creata`);
@@ -161,6 +216,10 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
     body: JSON.stringify({ tag_name: name, target_commitish: commit, name, body, draft: true, prerelease: false }),
   });
   if (draft.draft !== true || !Number.isInteger(draft.id)) throw new Error('GitHub non ha creato una bozza: controllare subito');
+
+  // two builds of the same commit at once: neither goes on, before any file is uploaded
+  const now = await sameName();
+  if (now.length > 1) throw double(now.length);
 
   try {
     const add = (asset, content) =>

@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { prepare, TOKEN_VARIABLE, upload } from '../../../scripts/ci/nova-draft-release.mjs';
+import { isGenerated, prepare, TOKEN_VARIABLE, upload } from '../../../scripts/ci/nova-draft-release.mjs';
 
 const TOKEN = ['github', 'pat', 'notARealToken'].join('_');
 const HEAD = 'a'.repeat(40);
@@ -25,14 +25,33 @@ type Release = {
   draft: boolean;
   assets: { name: string; state: string }[];
 };
-type Options = { releases?: Release[]; tag?: boolean; fail?: string; digest?: string; draft?: boolean };
+type Options = {
+  releases?: Release[];
+  tag?: boolean;
+  fail?: string;
+  digest?: string;
+  draft?: boolean;
+  head?: Record<string, string>;
+  sameTree?: boolean;
+  concurrent?: boolean;
+};
 
 let root: string;
 let lines: string[];
 const log = (line: string) => lines.push(line);
 
 /** A GitHub that knows two commits of main: the job was built from the second, main has moved on since. */
-function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true }: Options = {}) {
+function fakeGitHub({
+  releases = [],
+  tag = false,
+  fail,
+  digest,
+  draft = true,
+  head,
+  sameTree,
+  concurrent,
+}: Options = {}) {
+  let created = false;
   const calls: { method: string; url: string; body?: unknown; authorization?: string; redirect?: string }[] = [];
   const answer = (status: number, value: unknown) => new Response(JSON.stringify(value), { status });
   const fetchImpl = async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -44,11 +63,12 @@ function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true }: 
     if (url.includes('/commits?')) {
       return answer(
         200,
-        [HEAD, BUILT].map((sha) => ({ sha, commit: { tree: { sha: `t${sha}` } } })),
+        [HEAD, BUILT].map((sha) => ({ sha, commit: { tree: { sha: `t${sameTree ? BUILT : sha}` } } })),
       );
     }
     if (url.includes('/git/trees/')) {
-      const files = url.includes(HEAD) ? { ...SOURCES, 'src/new.ts': 'x' } : { ...SOURCES, '.gitignore': 'dist/\n' };
+      const atHead = head ?? { ...SOURCES, 'src/new.ts': 'x' };
+      const files = url.includes(HEAD) ? atHead : { ...SOURCES, '.gitignore': 'dist/\n' };
       const tree = Object.entries(files).map(([path, text]) => ({ path, type: 'blob', sha: blob(text) }));
       return answer(200, { truncated: false, tree: [{ path: 'src', type: 'tree', sha: 'x' }, ...tree] });
     }
@@ -57,8 +77,18 @@ function fakeGitHub({ releases = [], tag = false, fail, digest, draft = true }: 
       const size = Buffer.byteLength(init.body as Buffer);
       return answer(201, { size, digest: digest ?? null, state: 'uploaded' });
     }
-    if (method === 'POST' && url.endsWith('/releases')) return answer(201, { id: 7, draft });
-    if (url.includes('/releases?')) return answer(200, releases);
+    if (method === 'POST' && url.endsWith('/releases')) {
+      created = true;
+      return answer(201, { id: 7, draft });
+    }
+    if (url.includes('/releases?')) {
+      const own = { id: 7, tag_name: NAME, name: NAME, draft: true, assets: [] };
+      return answer(200, [
+        ...releases,
+        ...(created ? [own] : []),
+        ...(created && concurrent ? [{ ...own, id: 8 }] : []),
+      ]);
+    }
     throw new Error(`unexpected ${method} ${url}`);
   };
   return { calls, fetchImpl, writes: () => calls.filter((call) => call.method !== 'GET') };
@@ -144,6 +174,67 @@ describe('upload', () => {
     const github = fakeGitHub();
     await expect(run(github)).rejects.toThrow(/ultimi 10 commit/);
     expect(github.writes()).toEqual([]);
+  });
+
+  it('PP-1: does not take the newer commit of main that only deletes a file the job still has', async () => {
+    const { 'src/è.ts': _deleted, ...rest } = SOURCES;
+    const github = fakeGitHub({ head: rest });
+    const result = await run(github).catch((error: Error) => ({ error: error.message }));
+    expect(result).not.toMatchObject({ commit: HEAD });
+    expect(result).toMatchObject({ created: true, commit: BUILT });
+  });
+
+  it('refuses a file no commit has, and names it; what the build writes does not count', async () => {
+    for (const path of ['node_modules/x', 'btp/approuter/node_modules/x', 'dist', '.pipeline', '.arc1_mta_build_tmp']) {
+      mkdirSync(join(root, path), { recursive: true });
+      writeFileSync(join(root, path, 'made.js'), 'x');
+    }
+    expect(await run(fakeGitHub())).toMatchObject({ created: true, commit: BUILT });
+    writeFileSync(join(root, 'src/left-over.ts'), 'x');
+    const github = fakeGitHub();
+    await expect(run(github)).rejects.toThrow(/1 file diversi: src\/left-over\.ts/);
+    expect(github.writes()).toEqual([]);
+  });
+
+  it('counts no file of the repository as generated', () => {
+    const tracked = execFileSync('git', ['ls-files', '-z'], {
+      cwd: join(import.meta.dirname, '../../..'),
+      encoding: 'utf8',
+    });
+    expect(tracked.split('\0').filter(isGenerated)).toEqual([]);
+  });
+
+  it('takes the newest of the commits with the same tree, and none when different trees cannot be told apart', async () => {
+    expect(await run(fakeGitHub({ sameTree: true }))).toMatchObject({ created: true, commit: HEAD });
+    const github = fakeGitHub({ head: { ...SOURCES, '.gitignore': 'other\n' } });
+    await expect(run(github)).rejects.toThrow(/uguali a quelli di più commit \(aaaaaaaaaaaa, bbbbbbbbbbbb\)/);
+    expect(github.writes()).toEqual([]);
+  });
+
+  it('says clearly that there are two drafts with the same name, before and after creating its own', async () => {
+    const draft = { id: 3, tag_name: NAME, name: NAME, draft: true, assets: [] };
+    const before = fakeGitHub({ releases: [draft, { ...draft, id: 4 }] });
+    await expect(run(before)).rejects.toThrow(/ci sono 2 release o bozze.*non pubblicarne nessuna/);
+    expect(before.writes()).toEqual([]);
+    const during = fakeGitHub({ concurrent: true });
+    await expect(run(during)).rejects.toThrow(/ci sono 2 release o bozze.*non pubblicarne nessuna/);
+    expect(during.writes()).toHaveLength(1);
+  });
+
+  it('says what the Release stage sees even without a token, and warns when it sees the folder of the build', async () => {
+    const say = async () => {
+      lines = [];
+      await upload(root, { env: {}, log });
+      return lines.join('\n');
+    };
+    const clean = await say();
+    expect(clean).toMatch(/vede il pacchetto arc1-mcp_1\.2\.3\.mtar: 13 byte/);
+    expect(clean).toMatch(/Vede package\.json[\s\S]*Vede i sorgenti: 2 file[\s\S]*Non vede node_modules né dist/);
+    expect(clean).not.toContain('ATTENZIONE');
+    mkdirSync(join(root, 'node_modules'));
+    expect(await say()).toMatch(/ATTENZIONE: vede anche node_modules/);
+    for (const path of ['mta_archives', 'src', 'package.json']) rmSync(join(root, path), { recursive: true });
+    expect(await say()).toMatch(/non vede il \.mtar[\s\S]*non vede package\.json[\s\S]*non vede i sorgenti/);
   });
 
   it.each([true, false])('never touches a release that exists (draft: %s)', async (draft) => {
