@@ -138,7 +138,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "github:Raistlin82/arc-1-fork#4556c9090f3e"
+        "github:grendina-key2/nova-arc-1#4556c9090f3e"
       ],
       "env": {
         "SAP_URL": "${user_config.sap_url}",

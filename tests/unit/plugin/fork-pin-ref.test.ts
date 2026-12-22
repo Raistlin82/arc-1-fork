@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readPin, shadowingRefs } from '../../../scripts/ci/check-fork-pin-ref.mjs';
+import { installedRemote, readPin, shadowingRefs } from '../../../scripts/ci/check-fork-pin-ref.mjs';
 
 const ROOT = join(__dirname, '..', '..', '..');
 
@@ -12,6 +12,14 @@ describe('check-fork-pin-ref', () => {
 
   it('refuses an unpinned mcp.json', () => {
     expect(() => readPin('{"mcpServers":{"arc-1":{"args":["-y","github:x/y"]}}}')).toThrow(/12-character/);
+  });
+
+  it('looks for refs where the client configs install from', () => {
+    const copy = ['grendina-key2', 'nova-arc-1'].join('/');
+    expect(installedRemote(readFileSync(join(ROOT, 'mcp.json'), 'utf8'))).toBe(`https://github.com/${copy}.git`);
+    expect(() => installedRemote('{"mcpServers":{"arc-1":{"args":["-y","arc-1@latest"]}}}')).toThrow(/GitHub/);
+    const workflow = readFileSync(join(ROOT, '.github/workflows/test.yml'), 'utf8');
+    expect(workflow).toContain('node scripts/ci/check-fork-pin-ref.mjs --installed');
   });
 
   it('finds a branch or tag (peeled too) named like the pin, ignores everything else', () => {

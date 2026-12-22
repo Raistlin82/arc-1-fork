@@ -1,5 +1,5 @@
 /**
- * Finds places in a text that would start the fork, or its company copy (from which Nova will install ARC-1),
+ * Finds places in a text that would start the fork, or its company copy (from which the client configs and Nova install ARC-1),
  * without a pinned commit (supply chain).
  * npm starts the fork from many spellings: `github:<owner>/<repo>`, the bare `<owner>/<repo>` shorthand,
  * `git+https://` / `git+ssh://` URLs, tarball URLs; GitHub owner names are case-insensitive. So every

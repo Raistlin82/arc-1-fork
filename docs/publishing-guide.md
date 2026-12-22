@@ -366,8 +366,10 @@ Validate locally with `claude plugin validate .`. Guard: `tests/unit/plugin/plug
 ### Fork: the pinned commit (refresh on every round on `main`)
 
 In this fork the three client configs — `mcp.json`, `.cursor-plugin/mcp.json` and the inline
-`mcpServers` of `.claude-plugin/plugin.json` — start `npx -y github:Raistlin82/arc-1-fork#<commit>`,
-never the moving tip of the default branch. A file cannot contain its own commit, so the pin always
+`mcpServers` of `.claude-plugin/plugin.json` — start `npx -y github:grendina-key2/nova-arc-1#<commit>`,
+the public company copy that the mirror workflow (`.github/workflows/main.yml`) keeps equal to `main`,
+never the moving tip of the default branch. The pinned commit must have reached the copy: until the copy
+is public and holds that commit, these configs cannot start the server. A file cannot contain its own commit, so the pin always
 names an **earlier** commit that is already on `main`. After each merge round on `main`:
 
 1. Take the new tip: `git fetch origin main && git rev-parse --short=12 origin/main` (12 characters:
@@ -390,9 +392,11 @@ pinned the same way as an exact devDependency; `tests/unit/server/mbt-pin.test.t
 tries it as a commit. A tag or branch named exactly like the 12 characters of the pin (for example
 `4556c9090f3e`) therefore overrides the pin for every new client start, without any change to the
 three files and without review. The full 40-character commit is not an escape: npm 10's `npx` rejects
-it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). Never create a
-tag or branch whose name is hexadecimal; when you bump the pin, check that no ref carries its name
-(`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0; the `test` CI job runs it too). That CI check only
+it for GitHub specs ("GitFetcher requires an Arborist constructor to pack a tarball"). The ref that
+counts is one in the company copy: whoever can write there can create it. Never create a
+tag or branch whose name is hexadecimal, here or there; when you bump the pin, check that no ref carries its name
+(`node scripts/ci/check-fork-pin-ref.mjs origin` must exit 0, and `--installed` checks the company copy, where
+npm resolves the pin; the `test` CI job runs both, with only a warning when the copy cannot be read). That CI check only
 flags such a ref after the fact; it does not prevent its creation, and it runs only on pull requests
 to `main` and on manual dispatch of the `Test` workflow — not on pushes to `main`, not on a schedule,
 not when a tag is created. A ref created between two such runs stays unnoticed until the next one.

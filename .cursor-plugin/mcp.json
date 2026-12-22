@@ -2,7 +2,7 @@
   "mcpServers": {
     "arc-1": {
       "command": "npx",
-      "args": ["-y", "github:Raistlin82/arc-1-fork#4556c9090f3e"],
+      "args": ["-y", "github:grendina-key2/nova-arc-1#4556c9090f3e"],
       "env": {
         "SAP_URL": "${env:SAP_URL}",
         "SAP_USER": "${env:SAP_USER}",

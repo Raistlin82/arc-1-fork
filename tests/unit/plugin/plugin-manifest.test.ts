@@ -31,8 +31,9 @@ function readYaml(rel: string): Record<string, any> {
 }
 
 // the fork runs itself, built from git by `prepare`: never the upstream npm package, and never the moving tip of the
-// default branch: every client config pins one commit (supply chain), and the three configs pin the same one
-const FORK_PIN = /^github:Raistlin82\/arc-1-fork#[0-9a-f]{12}$/;
+// default branch: every client config pins one commit (supply chain), and the three configs pin the same one. They start
+// it from the public company copy, kept equal to main by the mirror workflow
+const FORK_PIN = /^github:grendina-key2\/nova-arc-1#[0-9a-f]{12}$/;
 
 function placeholder(name: string): string {
   return `\${${name}}`;
@@ -83,7 +84,7 @@ describe('Agent Plugins 1.0 portable package', () => {
     });
   });
 
-  it('pins the fork to one commit, never the moving tip, the same in every client config', () => {
+  it('starts the company copy pinned to one commit, never the moving tip, the same in every client config', () => {
     expect(FORK).toMatch(FORK_PIN);
     const cursorMcp = readJson('.cursor-plugin/mcp.json');
     expect(cursorMcp.mcpServers['arc-1'].args).toEqual(['-y', FORK]);
@@ -118,7 +119,7 @@ describe('Claude Code plugin.json', () => {
     expect(typeof plugin.version).toBe('string');
   });
 
-  it('declares the ARC-1 MCP server inline as npx of this fork', () => {
+  it('declares the ARC-1 MCP server inline as npx of the company copy of this fork', () => {
     const server = plugin.mcpServers?.['arc-1'];
     expect(server).toBeTruthy();
     expect(server.command).toBe('npx');
