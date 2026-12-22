@@ -1,7 +1,8 @@
 ---
 # Job of SAP Continuous Integration and Delivery for Nova ARC-1 (pipeline "Cloud Foundry Environment" 3.0,
-# configuration mode "Source Repository"). It checks and builds the .mtar, nothing else: this file must never
-# name a deployment, a transport node or a credential (tests/unit/workflows/sap-cid.test.ts).
+# configuration mode "Source Repository"). It checks and builds the .mtar and leaves it as a DRAFT release of the
+# company copy, which a person checks and publishes. No deployment and no transport node, and of a credential only
+# its name (tests/unit/workflows/sap-cid.test.ts).
 # Study and decisions: docs/plans/2026-12-22-nova-arc1-package-publication.md.
 stages:
   build:
@@ -14,7 +15,17 @@ stages:
     # SAP hands this stage a copy without .git and .gitignore: Biome must not look for the ignore file there.
     runFirst:
       command: "npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run lint -- --vcs-enabled=false && npm run validate:policy && npm run check:sizes"
+    runLast:
+      command: "node scripts/ci/nova-draft-release.mjs prepare"
   malwareScan:
     # Off: the archive holds only this repository's compiled code (no node_modules), and a scan that times out
     # uses up the 10 build hours per 30 days of the free plan.
     scan: false
+  release:
+    # The token is asked for here and not in the build stage, where npm runs the code of the dependencies.
+    _additional:
+      credentialVariables:
+        - name: "NOVA_ARC1_RELEASE_TOKEN"
+          valueSource: "novaarc1release"
+    runFirst:
+      command: "node scripts/ci/nova-draft-release.mjs upload"

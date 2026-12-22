@@ -110,6 +110,7 @@ modules:
         - .sap_cid/
         - audit-ci.json
         - certs/
+        - cloudcitransfer/
         - overrides/
         - requirements-docs.txt
         - sessions/

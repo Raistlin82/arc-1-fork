@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { TOKEN_VARIABLE } from '../../../scripts/ci/nova-draft-release.mjs';
 
 const ROOT = join(import.meta.dirname, '../../..');
 const TEXT = readFileSync(join(ROOT, '.sap_cid/config.yaml'), 'utf8');
@@ -12,7 +13,7 @@ const PACKAGE = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as 
   scripts: Record<string, string>;
 };
 
-/** Every key the job may have. Deployment, transport, credential and variable keys are absent, so they are refused. */
+/** Every key the job may have. Deployment, transport and any other credential key are absent, so they are refused. */
 const ALLOWED_KEYS = new Set([
   'stages',
   'stages.build',
@@ -21,6 +22,16 @@ const ALLOWED_KEYS = new Set([
   'stages.build.buildDescriptor',
   'stages.build.runFirst',
   'stages.build.runFirst.command',
+  'stages.build.runLast',
+  'stages.build.runLast.command',
+  'stages.release',
+  'stages.release._additional',
+  'stages.release._additional.credentialVariables',
+  'stages.release._additional.credentialVariables.0',
+  'stages.release._additional.credentialVariables.0.name',
+  'stages.release._additional.credentialVariables.0.valueSource',
+  'stages.release.runFirst',
+  'stages.release.runFirst.command',
   'stages.malwareScan',
   'stages.malwareScan.scan',
 ]);
@@ -43,12 +54,16 @@ function problems(text: string): string[] {
 }
 
 describe('SAP Continuous Integration and Delivery job', () => {
-  it('names no transport node, deployment, credential or secret value', () => {
+  it('names no transport node, deployment or secret value', () => {
     expect(problems(TEXT)).toEqual([]);
   });
 
   it.each([
-    ['a transport node', '  release:\n    cloudTransportManagement:\n      nodeName: "X"\n', 'key stages.release'],
+    [
+      'a transport node',
+      '    cloudTransportManagement:\n      nodeName: "X"\n',
+      'key stages.release.cloudTransportManagement',
+    ],
     ['a deployment', '  acceptance:\n    cfDeploy:\n      space: "dev"\n', 'key stages.acceptance'],
     ['a secret in a comment', '# password: hunter2\n', 'secret'],
     ['a GitHub token', `# ${['ghp', 'abcdefghijkl'].join('_')}\n`, 'secret'],
@@ -84,6 +99,16 @@ describe('SAP Continuous Integration and Delivery job', () => {
       'npm run check:sizes',
     ]);
     for (const step of steps.slice(1)) expect(PACKAGE.scripts).toHaveProperty([step.split(' ')[2]]);
+  });
+
+  it('gives the token to the Release stage only, by the name of the credential', () => {
+    const { build, release } = parse(TEXT).stages;
+    expect(build).not.toHaveProperty('_additional');
+    expect(build.runLast.command).toBe('node scripts/ci/nova-draft-release.mjs prepare');
+    expect(release).toEqual({
+      _additional: { credentialVariables: [{ name: TOKEN_VARIABLE, valueSource: 'novaarc1release' }] },
+      runFirst: { command: 'node scripts/ci/nova-draft-release.mjs upload' },
+    });
   });
 
   describe('in the copy SAP hands to the job, without .git and .gitignore', () => {

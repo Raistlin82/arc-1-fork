@@ -1537,7 +1537,7 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 ### SAP CI/CD build of the MTA (fork)
 
-`.sap_cid/config.yaml`, `tests/unit/workflows/sap-cid.test.ts` — the SAP Continuous Integration and Delivery job only checks and builds the `.mtar`; the test refuses any key or command for a deployment, a transport node or a credential, and secret-shaped text. A new top-level path that is not runtime also goes into `ignore` in `mta.yaml`. Where the archive is published: `docs/plans/2026-12-22-nova-arc1-package-publication.md`.
+`.sap_cid/config.yaml`, `scripts/ci/nova-draft-release.mjs`, `tests/unit/workflows/{sap-cid,nova-draft-release}.test.ts` — the SAP Continuous Integration and Delivery job checks and builds the `.mtar` and leaves it as a draft release of the company copy; it never publishes, deploys or names a transport node. The job works on a copy without `.git` and `.gitignore`: every command there must work without them. A new top-level path that is not runtime also goes into `ignore` in `mta.yaml`. Decision and open points: `docs/plans/2026-12-22-nova-arc1-package-publication.md`.
 
 ### Agent skill / clean-core chain
 
