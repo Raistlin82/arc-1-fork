@@ -99,6 +99,31 @@ describe('extension surfaces', () => {
   });
 
   it.each([
+    '/sap/opu/odata/sap/ZSVC/Items',
+    '/sap/bc/znova_sap_notes/status',
+    'https://evil.example/sap/bc/adt/oo/classes/ZCL_X',
+    '//evil.example/sap/bc/adt/x',
+    '/sap/bc/adt/oo/classes/ZCL_X%2F..%2F..',
+  ])('ctx.client reads by address refuse %s before any request', async (url) => {
+    const client = readOnly();
+    mockFetch.mockReset();
+    await expect(client.getObjectMetadata(url)).rejects.toThrow('canonical host-relative ADT path');
+    await expect(client.getSourceAtObjectUrl(url)).rejects.toThrow('canonical host-relative ADT path');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('ctx.client reads by address keep a namespaced object and a version', async () => {
+    const client = readOnly();
+    mockFetch.mockReset();
+    mockFetch.mockImplementation(async () => mockResponse(200, '<x/>'));
+    await client.getObjectMetadata('/sap/bc/adt/oo/classes/%2FDMO%2FZCL_X?version=inactive');
+    await client.getSourceAtObjectUrl('/sap/bc/adt/oo/classes/%2FDMO%2FZCL_X', { version: 'inactive' });
+    const urls = mockFetch.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes('/oo/classes/%2FDMO%2FZCL_X?version=inactive'))).toBe(true);
+    expect(urls.some((url) => url.includes('/oo/classes/%2FDMO%2FZCL_X/source/main?version=inactive'))).toBe(true);
+  });
+
+  it.each([
     '/sap/bc/znova_sap_notes/../adt/oo/classes/ZCL_X',
     '/sap/bc/znova_sap_notes/%2e%2e/adt/oo/classes/ZCL_X',
     '/sap/bc/znova_sap_notes/.\t./adt/oo/classes/ZCL_X',

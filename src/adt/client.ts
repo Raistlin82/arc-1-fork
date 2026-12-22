@@ -35,7 +35,7 @@ import { readObjectPackage } from './object-package.js';
 import { getDirectPackageContents } from './package-browser.js';
 import { requirePackageFilteredSearch } from './package-contents.js';
 import { AdtPackageHierarchyResolver, fetchSuperPackage, type PackageHierarchyResolver } from './package-hierarchy.js';
-import { canonicalRevisionSourcePath } from './path-safety.js';
+import { assertCanonicalAdtObjectUri, canonicalRevisionSourcePath } from './path-safety.js';
 import { readRepositoryObjectUri } from './repository-object-uri.js';
 import { clampUrlLimit } from './result-limits.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
@@ -386,7 +386,7 @@ export class AdtClient {
    *  objects), sidestepping the backend's read-after-activate consistency lag. */
   async getSourceAtObjectUrl(objectBaseUrl: string, opts?: SourceReadOptions): Promise<SourceReadResult> {
     checkOperation(this.safety, OperationType.Read, 'GetSource');
-    return this.fetchSource(`${objectBaseUrl}/source/main`, opts);
+    return this.fetchSource(assertCanonicalAdtObjectUri(`${objectBaseUrl}/source/main`), opts);
   }
 
   /** Get class source code (main include by default) */
@@ -1605,7 +1605,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
    */
   async getObjectMetadata(objectUrl: string): Promise<AdtResponse> {
     checkOperation(this.safety, OperationType.Read, 'GetObjectMetadata');
-    return this.http.get(objectUrl);
+    return this.http.get(assertCanonicalAdtObjectUri(objectUrl));
   }
 
   /** Resolve the package of an existing object for the write allowlist. */

@@ -81,6 +81,36 @@ describe('createSafeHttpClient — gated non-ADT writes (SAP_ALLOW_PLUGIN_RAW_WR
     expect(u.post).not.toHaveBeenCalled();
   });
 
+  it('refuses a write whose encoded separators hide a dot segment (%2F is not proven harmless on ECC)', async () => {
+    const u = fakeUnderlying();
+    const c = createSafeHttpClient(as(u), unrestrictedSafetyConfig(), 'Custom_W', 'write', true);
+    for (const p of [
+      '/sap/bc/zsvc%2F..%2Fadt/oo/classes/zcl_x',
+      '/sap/bc/zsvc%2f%2e%2e%2fadt/oo/classes/zcl_x',
+      '/sap/bc/zsvc%5C..%5Cadt/oo/classes/zcl_x',
+      '/sap/bc/zsvc%252F..%252Fadt/oo/classes/zcl_x', // double-encoded
+      '/sap/bc%2F.%2Fadt/oo/classes/zcl_x',
+      '/sap/bc/zsvc/..%2Fadt/oo/classes/zcl_x',
+      `/sap/bc/zsvc%${'25'.repeat(9)}2F..`, // still changing after eight decodings: undecidable
+    ]) {
+      await expect(c.post(p, 'body'), p).rejects.toBeInstanceOf(AdtSafetyError);
+      await expect(c.put(p, 'body'), p).rejects.toBeInstanceOf(AdtSafetyError);
+      await expect(c.delete(p), p).rejects.toBeInstanceOf(AdtSafetyError);
+    }
+    expect(u.post).not.toHaveBeenCalled();
+    expect(u.put).not.toHaveBeenCalled();
+    expect(u.delete).not.toHaveBeenCalled();
+  });
+
+  it('keeps writes with an encoded slash or dots inside a key, and dots in the query', async () => {
+    const u = fakeUnderlying();
+    const c = createSafeHttpClient(as(u), unrestrictedSafetyConfig(), 'Custom_W', 'write', true);
+    for (const p of [`${ODATA}('A%2FB')`, `${ODATA}('..%2FB')`, `${ODATA}('1..2')`, `${ICF}?path=..%2Fx`]) {
+      await expect(c.post(p, 'body'), p).resolves.toBeTruthy();
+    }
+    expect(u.post).toHaveBeenCalledTimes(4);
+  });
+
   it('does NOT over-refuse a non-ADT path that merely contains the substring later', async () => {
     const u = fakeUnderlying();
     const c = createSafeHttpClient(as(u), unrestrictedSafetyConfig(), 'Custom_W', 'write', true);

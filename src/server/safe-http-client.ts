@@ -56,27 +56,37 @@ export interface SafeHttpClient {
  * Fail-closed: an unparseable path or malformed `%`-encoding is treated as ADT (refused).
  */
 function isAdtPath(path: string): boolean {
-  let pathname: string;
+  const decoded = decodedRequestPath(path);
+  return (
+    decoded === null ||
+    decoded
+      .toLowerCase()
+      .replace(/\/{2,}/g, '/')
+      .startsWith('/sap/bc/adt/')
+  );
+}
+
+/** The path as SAP could read it: resolved by `new URL`, then fully percent-decoded; null = undecidable. */
+function decodedRequestPath(path: string): string | null {
   try {
-    pathname = new URL(`http://h${path.startsWith('/') ? path : `/${path}`}`).pathname;
-  } catch {
-    return true; // unparseable → refuse (fail-closed)
-  }
-  let decoded = pathname;
-  for (let i = 0; i < 5; i++) {
-    let next: string;
-    try {
-      next = decodeURIComponent(decoded);
-    } catch {
-      return true; // malformed %-encoding → refuse (fail-closed)
+    let decoded = new URL(`http://h${path.startsWith('/') ? path : `/${path}`}`).pathname;
+    for (let i = 0; i < 8; i++) {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) return decoded;
+      decoded = next;
     }
-    if (next === decoded) break;
-    decoded = next;
+  } catch {
+    // unparseable path or malformed %-encoding
   }
-  return decoded
-    .toLowerCase()
-    .replace(/\/{2,}/g, '/')
-    .startsWith('/sap/bc/adt/');
+  return null;
+}
+
+/**
+ * Dot segments that only appear once `%2F`/`%5C` are decoded (`x%2F..%2Fadt`). `new URL` has already
+ * resolved the literal ones. Whether SAP decodes an encoded separator is not proven on every release.
+ */
+function hasEncodedDotSegment(path: string): boolean {
+  return (decodedRequestPath(path) ?? '').split(/[/\\]/).some((segment) => segment === '.' || segment === '..');
 }
 
 /** Services and ABAP execution may commit before an error response; callers must apply their gates first. */
@@ -137,6 +147,11 @@ export function createSafeHttpClient(
       throw new AdtSafetyError(
         `Extension tool '${opLabel}' may not write to an ADT path ('${path}') — SAP_ALLOWED_PACKAGES can't be enforced on a raw write. ` +
           'Use a non-ADT (OData/ICF) path; ADT object writes are a v2 ctx.write feature.',
+      );
+    }
+    if (hasEncodedDotSegment(path)) {
+      throw new AdtSafetyError(
+        `Extension tool '${opLabel}' may not write to '${path}': the path hides a dot segment behind an encoded separator.`,
       );
     }
     // The server safety ceiling — POST/PUT/DELETE are mutating, so this requires allowWrites=true.

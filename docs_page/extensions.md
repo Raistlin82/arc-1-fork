@@ -192,6 +192,7 @@ Refused with an `AdtSafetyError` unless **all** hold:
 | `SAP_ALLOW_WRITES=true` | the server write ceiling (`checkOperation`) |
 | tool declares `scope: 'write'` | POST→Create / PUT→Update / DELETE→Delete all require `write` |
 | path is **not** under `/sap/bc/adt/` | ADT object writes need package enforcement → always refused; use the (v2) `ctx.write` vocabulary for those |
+| no dot segment behind an encoded separator (`x%2F..%2Fadt`) | such a write is refused: whether SAP decodes `%2F` there is not proven on every release. An encoded slash inside a key, `Set('A%2FB')`, stays allowed |
 
 !!! note "What `SAP_ALLOWED_PACKAGES` does and doesn't cover here"
     The package allowlist gates **ADT object** writes. It does **not** apply to OData/ICF paths (there

@@ -2188,6 +2188,14 @@ describe('SAPContextSchemaBtp', () => {
 });
 
 describe('SAPManageSchema', () => {
+  it('accepts surrounding blanks in objectUri and checks the trimmed value', () => {
+    const parse = (objectUri: string) => SAPManageSchema.safeParse({ action: 'set_api_state', objectUri });
+    expect(parse('  /sap/bc/adt/oo/classes/ZCL_X\n').data?.objectUri).toBe('/sap/bc/adt/oo/classes/ZCL_X');
+    expect(parse('   ').success).toBe(true); // not given: the handler falls back to name
+    expect(parse('  /sap/opu/odata/sap/X ').success).toBe(false);
+    expect(parse(' /sap/bc/adt/oo/classes/.. ').success).toBe(false);
+  });
+
   it('requires caller objectUri to stay inside canonical ADT paths', () => {
     expect(
       SAPManageSchema.safeParse({ action: 'set_api_state', objectUri: '/sap/bc/adt/oo/classes/%2FDMO%2FZCL_X' })
