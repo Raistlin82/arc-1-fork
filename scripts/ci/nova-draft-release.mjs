@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 const COPY = ['grendina-key2', 'nova-arc-1'].join('/');
 const API = `https://api.github.com/repos/${COPY}`;
@@ -22,13 +23,20 @@ const TRANSFER = 'cloudcitransfer';
 export const TOKEN_VARIABLE = 'NOVA_ARC1_RELEASE_TOKEN';
 /** What the credential holds until the product owner pastes the token (SAP does not say what a missing credential does). */
 const PLACEHOLDER = 'da-creare';
-const MAX_BYTES = 50 * 1024 * 1024;
+/** Four times the archive of 23/12/2026 (2.5 MB): room to grow, and far below one with a binary of the job (40 MB). */
+const MAX_BYTES = 10 * 1024 * 1024;
+const SERVER = 'arc1-mcp-server/data.zip';
+const OUTER = new Set(['META-INF/MANIFEST.MF', 'META-INF/mtad.yaml', 'xs-security.json', SERVER]);
+const NEEDED = ['bin/start-cf.sh', 'dist/index.js', 'package.json', 'package-lock.json'];
+/** The files of the server: compiled code, launchers and package data. Anything else stops the job. */
+const ALLOWED = /^(LICENSE|package\.json|package-lock\.json|plugin\.json|prepare\.mjs|bin\/[\w-]+\.(js|sh)|dist\/.+)$/;
+const PRIVATE = /(^|\/)\.|service-key|\.(key|pem|p12|pfx|pse|jks|keystore|mtaext)$/i;
 const COMMITS = 10;
 /** Files the stash of the job leaves out (default excludes of Jenkins). */
 const NOT_IN_STASH = new Set(['.gitignore', '.gitattributes', '.gitmodules']);
 /** What the job itself writes next to the sources; no file of the repository may match (nova-draft-release.test.ts). */
 const GENERATED =
-  /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
+  /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^(\.mvn|output\.json|piper|telemetry)(\/|$)|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
 export const isGenerated = (path) => GENERATED.test(path);
 
 const digest = (algorithm, ...parts) => {
@@ -49,6 +57,49 @@ function archives(root) {
   return undefined;
 }
 
+/** The files of a ZIP, name to content, from its central directory. mbt writes neither ZIP64 nor encryption. */
+function unzip(bytes) {
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+  if (end < 0) throw new Error('il file non è un archivio');
+  const files = new Map();
+  let at = bytes.readUInt32LE(end + 16);
+  for (let left = bytes.readUInt16LE(end + 10); left > 0; left--) {
+    if (bytes.readUInt32LE(at) !== 0x02014b50) throw new Error('il file non è un archivio intero');
+    const method = bytes.readUInt16LE(at + 10);
+    const size = bytes.readUInt32LE(at + 20);
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const local = bytes.readUInt32LE(at + 42);
+    const name = bytes.toString('utf8', at + 46, at + 46 + nameLength);
+    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const data = bytes.subarray(start, start + size);
+    if (files.has(name)) throw new Error(`nell’archivio c’è due volte ${name}`);
+    if (!name.endsWith('/')) {
+      files.set(name, () => (method === 0 ? data : inflateRawSync(data, { maxOutputLength: 200 * 1024 * 1024 })));
+    }
+    at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+  }
+  return files;
+}
+
+/** Stops on an archive that holds anything but the server: mta.yaml excludes by name, so a new file would slip in. */
+function checkContent(bytes) {
+  if (bytes.length === 0 || bytes.length > MAX_BYTES) {
+    throw new Error(`peso del .mtar inatteso: ${bytes.length} byte (massimo ${MAX_BYTES})`);
+  }
+  const outer = unzip(bytes);
+  const refuse = (names) => {
+    if (names.length === 0) return;
+    const more = names.length > 10 ? ` e altri ${names.length - 10}` : '';
+    throw new Error(`nel pacchetto ci sono file che non devono esserci: ${names.slice(0, 10).join(', ')}${more}`);
+  };
+  refuse([...outer.keys()].filter((name) => !OUTER.has(name)));
+  for (const name of OUTER) if (!outer.has(name)) throw new Error(`nel pacchetto manca ${name}`);
+  const server = unzip(outer.get(SERVER)());
+  refuse([...server.keys()].filter((name) => !ALLOWED.test(name) || PRIVATE.test(name)));
+  for (const name of NEEDED) if (!server.has(name)) throw new Error(`nel pacchetto manca ${name}`);
+  return server.size;
+}
+
 export function prepare(root, log = console.error) {
   const path = archives(root);
   if (!path) {
@@ -56,10 +107,11 @@ export function prepare(root, log = console.error) {
     return;
   }
   const bytes = readFileSync(path);
+  const count = checkContent(bytes);
   mkdirSync(join(root, TRANSFER), { recursive: true });
   const target = join(root, TRANSFER, basename(path));
   if (target !== path) copyFileSync(path, target);
-  log(`Pacchetto ${basename(path)}: ${bytes.length} byte, sha256 ${digest('sha256', bytes)}`);
+  log(`Pacchetto ${basename(path)}: ${bytes.length} byte, sha256 ${digest('sha256', bytes)}, ${count} file controllati`);
 }
 
 /** The files of the job that are not generated, each with its git blob hash. */
@@ -94,11 +146,11 @@ function describe(root, path, log) {
   log(path ? `Lo stage Release vede il pacchetto ${basename(path)}: ${lstatSync(path).size} byte` : 'ATTENZIONE: lo stage Release non vede il .mtar');
   log(top.includes('package.json') ? 'Vede package.json' : 'ATTENZIONE: lo stage Release non vede package.json');
   log(top.includes('src') ? `Vede i sorgenti: ${sources(root).size} file` : 'ATTENZIONE: lo stage Release non vede i sorgenti');
-  const build = ['node_modules', 'dist'].filter((name) => top.includes(name));
+  // `dist` is expected: SAP hands the result of the build to the later stages, and nothing here reads it
   log(
-    build.length > 0
-      ? `ATTENZIONE: vede anche ${build.join(' e ')}, cioè la cartella dello stage Build. Non creare il token finché non è stato valutato`
-      : 'Non vede node_modules né dist: la cartella dello stage Build non arriva qui',
+    top.includes('node_modules')
+      ? 'ATTENZIONE: vede node_modules, cioè la cartella dello stage Build. Non creare il token finché non è stato valutato'
+      : 'Non vede node_modules: la cartella dello stage Build non arriva qui',
   );
   log(`Nomi nella cartella: ${top.join(' ')}`);
 }
@@ -144,7 +196,7 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
 
   if (!path) throw new Error('il .mtar non è arrivato allo stage Release: bozza non creata');
   const bytes = readFileSync(path);
-  if (bytes.length === 0 || bytes.length > MAX_BYTES) throw new Error(`peso del .mtar inatteso: ${bytes.length} byte`);
+  checkContent(bytes);
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('versione di package.json inattesa');
 

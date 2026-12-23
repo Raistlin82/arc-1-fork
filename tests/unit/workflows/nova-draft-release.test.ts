@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isGenerated, prepare, TOKEN_VARIABLE, upload } from '../../../scripts/ci/nova-draft-release.mjs';
 
@@ -10,7 +11,51 @@ const TOKEN = ['github', 'pat', 'notARealToken'].join('_');
 const HEAD = 'a'.repeat(40);
 const BUILT = 'b'.repeat(40);
 const NAME = `nova-arc1-1.2.3-${BUILT.slice(0, 12)}`;
-const MTAR = Buffer.from('archive bytes');
+
+/** A ZIP as mbt writes it, small and complete enough for the reader of the script. */
+function zip(files: Record<string, string | Buffer>, deflate = true) {
+  const parts: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of Object.entries(files)) {
+    const raw = Buffer.from(content);
+    const data = deflate ? deflateRawSync(raw) : raw;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(Buffer.byteLength(name), 26);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(deflate ? 8 : 0, 10);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(raw.length, 24);
+    entry.writeUInt16LE(Buffer.byteLength(name), 28);
+    entry.writeUInt32LE(offset, 42);
+    parts.push(local, Buffer.from(name), data);
+    directory.push(entry, Buffer.from(name));
+    offset += 30 + Buffer.byteLength(name) + data.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, ...directory, end]);
+}
+const SERVER = {
+  'bin/': '',
+  'bin/arc1.js': 'x',
+  'bin/start-cf.sh': 'x',
+  'dist/index.js': 'x',
+  LICENSE: 'x',
+  'package.json': '{}',
+  'package-lock.json': '{}',
+  'plugin.json': '{}',
+  'prepare.mjs': 'x',
+};
+const OUTER = { 'META-INF/MANIFEST.MF': 'x', 'META-INF/mtad.yaml': 'x', 'xs-security.json': '{}' };
+const archive = (server: Record<string, string> = SERVER, outer: Record<string, string> = OUTER, deflate = true) =>
+  zip({ ...outer, 'arc1-mcp-server/data.zip': zip(server, deflate) }, deflate);
+const MTAR = archive();
 const SHA256 = createHash('sha256').update(MTAR).digest('hex');
 const blob = (text: string) =>
   createHash('sha1')
@@ -128,6 +173,55 @@ describe('prepare', () => {
   });
 });
 
+describe('the content of the archive', () => {
+  const put = (bytes: Buffer) => writeFileSync(join(root, 'mta_archives/arc1-mcp_1.2.3.mtar'), bytes);
+
+  it('accepts what mbt builds, compressed or not', () => {
+    for (const deflate of [true, false]) {
+      put(archive(SERVER, OUTER, deflate));
+      expect(() => prepare(root, log)).not.toThrow();
+    }
+  });
+
+  // build #3 of 23/12/2026: the binary of the job made an archive of 40 MB
+  it.each([
+    'piper',
+    'output.json',
+    'telemetry',
+    '.mvn/maven.config',
+    '.pipeline/x.json',
+    'bin/.env',
+    'bin/a.key',
+    'dist/.env',
+    'dist/my.pem',
+    'src/a.ts',
+    'node_modules/a/index.js',
+  ])('stops the build when %s is in it, and hands nothing on', (name) => {
+    put(archive({ ...SERVER, [name]: 'x' }));
+    expect(() => prepare(root, log)).toThrow(`file che non devono esserci: ${name}`);
+    expect(existsSync(join(root, 'cloudcitransfer'))).toBe(false);
+  });
+
+  it('stops on another module, a missing file, a file that is not an archive and one far too big', () => {
+    put(archive(SERVER, { ...OUTER, 'arc1-ui-router/data.zip': 'x' }));
+    expect(() => prepare(root, log)).toThrow(/arc1-ui-router/);
+    const { 'dist/index.js': _missing, ...rest } = SERVER;
+    put(archive(rest));
+    expect(() => prepare(root, log)).toThrow(/manca dist\/index\.js/);
+    put(Buffer.from('not an archive'));
+    expect(() => prepare(root, log)).toThrow(/non è un archivio/);
+    put(Buffer.alloc(10 * 1024 * 1024 + 1));
+    expect(() => prepare(root, log)).toThrow(/10485761 byte/);
+  });
+
+  it('is checked again before the draft', async () => {
+    put(archive({ ...SERVER, piper: 'x' }));
+    const github = fakeGitHub();
+    await expect(run(github)).rejects.toThrow(/piper/);
+    expect(github.calls).toEqual([]);
+  });
+});
+
 describe('upload', () => {
   it.each([undefined, '', ' ', 'da-creare'])(
     'without a token (%j) calls nothing, says so and stays green',
@@ -196,6 +290,15 @@ describe('upload', () => {
     expect(github.writes()).toEqual([]);
   });
 
+  it('does not count the files the SAP job writes in the root, by their exact name and only there', async () => {
+    mkdirSync(join(root, '.mvn'));
+    for (const path of ['.mvn/maven.config', 'output.json', 'piper', 'telemetry']) writeFileSync(join(root, path), 'x');
+    expect(await run(fakeGitHub())).toMatchObject({ created: true, commit: BUILT });
+    for (const path of ['src/piper', 'src/output.json', 'piper2', 'output.json.ts', 'telemetry.ts', '.mvnrc']) {
+      expect(isGenerated(path), path).toBe(false);
+    }
+  });
+
   it('counts no file of the repository as generated', () => {
     const tracked = execFileSync('git', ['ls-files', '-z'], {
       cwd: join(import.meta.dirname, '../../..'),
@@ -221,18 +324,20 @@ describe('upload', () => {
     expect(during.writes()).toHaveLength(1);
   });
 
-  it('says what the Release stage sees even without a token, and warns when it sees the folder of the build', async () => {
+  it('says what the Release stage sees even without a token, and warns when it sees node_modules', async () => {
     const say = async () => {
       lines = [];
       await upload(root, { env: {}, log });
       return lines.join('\n');
     };
     const clean = await say();
-    expect(clean).toMatch(/vede il pacchetto arc1-mcp_1\.2\.3\.mtar: 13 byte/);
-    expect(clean).toMatch(/Vede package\.json[\s\S]*Vede i sorgenti: 2 file[\s\S]*Non vede node_modules né dist/);
-    expect(clean).not.toContain('ATTENZIONE');
+    expect(clean).toMatch(/vede il pacchetto arc1-mcp_1\.2\.3\.mtar: \d+ byte/);
+    expect(clean).toMatch(/Vede package\.json[\s\S]*Vede i sorgenti: 2 file[\s\S]*Non vede node_modules/);
+    // SAP hands the later stages the result of the build: expected
+    mkdirSync(join(root, 'dist'));
+    expect(await say()).not.toContain('ATTENZIONE');
     mkdirSync(join(root, 'node_modules'));
-    expect(await say()).toMatch(/ATTENZIONE: vede anche node_modules/);
+    expect(await say()).toMatch(/ATTENZIONE: vede node_modules/);
     for (const path of ['mta_archives', 'src', 'package.json']) rmSync(join(root, path), { recursive: true });
     expect(await say()).toMatch(/non vede il \.mtar[\s\S]*non vede package\.json[\s\S]*non vede i sorgenti/);
   });

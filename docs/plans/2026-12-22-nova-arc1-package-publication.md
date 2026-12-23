@@ -2,7 +2,7 @@
 
 Studio del 22/12/2026, per il PO. Decisioni prese: build unica in SAP Continuous Integration and Delivery (CI/CD), niente
 TMS, niente deploy dalla pipeline; il 22/12 il PO ha scelto la **strada A** di questo foglio, scritta in
-`scripts/ci/nova-draft-release.mjs` e `.sap_cid/config.yaml`. Niente è stato ancora provato nel servizio SAP.
+`scripts/ci/nova-draft-release.mjs` e `.sap_cid/config.yaml`. La bozza vera, con il token, non è ancora stata provata.
 
 ## Raccomandazione
 
@@ -71,17 +71,29 @@ commit di `main` della copia. Non contano i file che crea la build e quelli che 
 commit corrisponde, o se più commit con contenuto diverso non si distinguono, non crea la bozza. Due commit con gli stessi
 identici file (una fusione che non cambia niente) valgono come uno: prende il più nuovo.
 
-## Da verificare al primo giro
+## Che cosa ha detto la build #3 (23/12/2026, senza token)
 
-SAP non documenta questi punti; la prima build si fa senza token, con la credenziale che contiene il testo `da-creare`.
+Dal log della build, letto dalla coordinatrice: verde, e lo stage *Release* parte anche senza deploy né TMS. Tre cose da
+sistemare, corrette dopo:
 
-- Che cosa succede se la credenziale non esiste: per questo la si crea subito, con quel testo. Lo script lo riconosce, dice
-  «BOZZA NON CREATA» e resta verde.
-- Se lo stage *Release* parte anche senza deploy né TMS: nel log deve comparire quella frase.
-- Che cosa vede lo stage *Release*: lo script lo dice anche senza token (pacchetto, `package.json`, sorgenti, nomi nella
-  cartella). **Se vede `node_modules` o `dist`, la cartella dello stage *Build* arriva fin lì** e il codice delle dipendenze potrebbe
-  aver cambiato lo script che riceve il token: in quel caso il token non si crea finché non è stato valutato.
-- Se il `.mtar` si vede alla fine dello stage *Build*: il log dice il suo peso e la sua impronta, oppure «ATTENZIONE».
+- **Il pacchetto pesava 40 MB.** Il job scrive nella cartella in cui lavora `mbt` i suoi file: `piper` (il suo programma),
+  `.mvn`, `.pipeline`, `output.json`, `telemetry`. Ora `mta.yaml` li esclude e il pacchetto torna a 2,5 MB. Le esclusioni sono per
+  nome, quindi un file nuovo di SAP rientrerebbe: `prepare`, alla fine di *Build*, apre il pacchetto e si ferma se contiene altro
+  che `bin/`, `dist/` e i pochi file previsti, o se supera 10 MiB (quattro volte il peso di oggi). `upload` lo ricontrolla.
+- **La bozza non sarebbe nata:** quattro di quei nomi restano nella cartella di *Release* e non sono in nessun commit. Lo script
+  ora non li conta, solo nella radice e con quel nome esatto.
+- **Lo stage *Release* vede `dist`.** È atteso: SAP passa agli stage successivi il risultato della build. Lo script non legge
+  `dist` e usa solo moduli di Node. `node_modules` invece non arriva; se un giorno comparisse, il log avvisa e il token va rivisto.
+
+**Lo script che riceve il token è quello del commit:** il comando ne controlla l'impronta sha256, scritta in `.sap_cid/config.yaml`,
+prima di avviarlo. Così non conta in che ordine SAP riapre le cartelle degli stage precedenti. Chi cambia lo script aggiorna
+l'impronta; una prova lo ricorda. **Che cosa resta fuori:** il pacchetto nasce nello stage *Build*, dove girano le dipendenze di
+sviluppo; il controllo guarda quali file contiene, non se il loro codice è stato alterato lì.
+
+## Da verificare ancora
+
+- Che cosa succede se la credenziale non esiste. Finché contiene il testo `da-creare` lo script dice «BOZZA NON CREATA» e la build
+  resta verde.
 - Se il commit costruito non è più la cima di `main` e nel frattempo sono cambiati i workflow, GitHub chiede anche il permesso
   *Workflows* e la bozza fallisce. Si rilancia la build sulla cima; il permesso in più non si dà.
 

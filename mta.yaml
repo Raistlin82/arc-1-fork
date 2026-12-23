@@ -108,6 +108,12 @@ modules:
         - .mcpbignore
         - .worktreeinclude
         - .sap_cid/
+        # Written by the SAP CI/CD job in the folder where mbt runs; `piper` alone is over 37 MB.
+        - .mvn/
+        - .pipeline/
+        - output.json
+        - piper
+        - telemetry
         - audit-ci.json
         - certs/
         - cloudcitransfer/

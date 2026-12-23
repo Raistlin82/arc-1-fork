@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -101,13 +102,20 @@ describe('SAP Continuous Integration and Delivery job', () => {
     for (const step of steps.slice(1)) expect(PACKAGE.scripts).toHaveProperty([step.split(' ')[2]]);
   });
 
-  it('gives the token to the Release stage only, by the name of the credential', () => {
+  it('gives the token to the Release stage only, by the name of the credential, and only to the script of the commit', () => {
+    // after a change of the script: sha256sum scripts/ci/nova-draft-release.mjs, and the new value in config.yaml
+    const script = 'scripts/ci/nova-draft-release.mjs';
+    const sha256 = createHash('sha256')
+      .update(readFileSync(join(ROOT, script)))
+      .digest('hex');
     const { build, release } = parse(TEXT).stages;
     expect(build).not.toHaveProperty('_additional');
     expect(build.runLast.command).toBe('node scripts/ci/nova-draft-release.mjs prepare');
     expect(release).toEqual({
       _additional: { credentialVariables: [{ name: TOKEN_VARIABLE, valueSource: 'novaarc1release' }] },
-      runFirst: { command: 'node scripts/ci/nova-draft-release.mjs upload' },
+      runFirst: {
+        command: `echo '${sha256}  ${script}' | sha256sum -c - && node ${script} upload`,
+      },
     });
   });
 
