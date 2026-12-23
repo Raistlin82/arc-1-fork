@@ -78,8 +78,12 @@ modules:
       command: exec sh ./bin/start-cf.sh
     build-parameters:
       builder: custom
-      commands: []
-      # Root-level only: MBT does not match these in subfolders (an allowlist build-result would).
+      # A closed list: the script copies only the files of the app into the folder that is packed, so nothing else in
+      # the working folder can enter the archive, whatever its name.
+      commands:
+        - node scripts/ci/stage-mta-server.mjs
+      build-result: mta_archives/server
+      # Second barrier, on the packed folder. Root-level only: MBT does not match these in subfolders.
       ignore:
         - .env*
         - .npmrc
@@ -108,12 +112,6 @@ modules:
         - .mcpbignore
         - .worktreeinclude
         - .sap_cid/
-        # Written by the SAP CI/CD job in the folder where mbt runs; `piper` alone is over 37 MB.
-        - .mvn/
-        - .pipeline/
-        - output.json
-        - piper
-        - telemetry
         - audit-ci.json
         - certs/
         - cloudcitransfer/

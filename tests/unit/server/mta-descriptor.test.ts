@@ -17,11 +17,13 @@
  * overrides operators actually write.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
+import { STAGED, stage } from '../../../scripts/ci/stage-mta-server.mjs';
 import { parseArgs } from '../../../src/server/config.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -166,6 +168,43 @@ describe('shipped mta.yaml resolves through the config parser', () => {
     expect(appModuleDescriptor().parameters?.instances).toBe(1);
   });
 
+  it('packs a closed list of files, whatever else is in the working folder', () => {
+    expect(appModuleDescriptor()['build-parameters']).toMatchObject({
+      builder: 'custom',
+      commands: ['node scripts/ci/stage-mta-server.mjs'],
+      'build-result': STAGED,
+    });
+    const root = mkdtempSync(join(tmpdir(), 'arc1-stage-'));
+    const put = (path: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), 'x');
+    };
+    const wanted = ['LICENSE', 'bin/arc1.js', 'bin/start-cf.sh', 'dist/index.js', 'dist/ui/a.css', 'package-lock.json'];
+    wanted.push('package.json', 'plugin.json', 'prepare.mjs');
+    const foreign = [
+      'url-log.json',
+      'sbom-gen/bom-mta.xml',
+      'never-seen.bin',
+      'piper',
+      '.env',
+      'bin/.env',
+      'bin/a.key',
+      'x.js',
+    ];
+    try {
+      for (const path of [...wanted, ...foreign, `${STAGED}/left-over`]) put(path);
+      stage(root);
+      const staged = readdirSync(join(root, STAGED), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(join(root, STAGED), join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
+      expect(staged.sort()).toEqual(wanted.sort());
+      rmSync(join(root, 'dist'), { recursive: true });
+      expect(() => stage(root)).toThrow(/npm run build/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('excludes local agent credentials and generated documentation from the deployable module', () => {
     const ignored = appModuleDescriptor()['build-parameters']?.ignore as string[] | undefined;
 
@@ -191,11 +230,6 @@ describe('shipped mta.yaml resolves through the config parser', () => {
         '.cfignore',
         '.cursorignore',
         '.sap_cid/',
-        '.mvn/',
-        '.pipeline/',
-        'output.json',
-        'piper',
-        'telemetry',
         '*.mtaext*',
         'certs/',
         'sessions/',

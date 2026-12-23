@@ -79,6 +79,7 @@ type Options = {
   head?: Record<string, string>;
   sameTree?: boolean;
   concurrent?: boolean;
+  everInMain?: string[];
 };
 
 let root: string;
@@ -95,6 +96,7 @@ function fakeGitHub({
   head,
   sameTree,
   concurrent,
+  everInMain = [],
 }: Options = {}) {
   let created = false;
   const calls: { method: string; url: string; body?: unknown; authorization?: string; redirect?: string }[] = [];
@@ -105,6 +107,14 @@ function fakeGitHub({
     const authorization = new Headers(init.headers).get('authorization') ?? undefined;
     calls.push({ method, url, body: init.body, authorization, redirect: init.redirect });
     if (fail && url.includes(fail)) return answer(500, { message: `echo ${TOKEN}` });
+    const asked = new URL(url).searchParams.get('path');
+    if (asked !== null)
+      return answer(
+        200,
+        [...Object.keys(SOURCES).map((path) => path.split('/')[0]), ...everInMain].includes(asked)
+          ? [{ sha: HEAD }]
+          : [],
+      );
     if (url.includes('/commits?')) {
       return answer(
         200,
@@ -298,6 +308,31 @@ describe('upload', () => {
       expect(isGenerated(path), path).toBe(false);
     }
   });
+
+  // build #4 of 23/12/2026: url-log.json, and sbom-gen seen in its log
+  it('goes on past what the job writes in the root under a name main never had, and names it', async () => {
+    mkdirSync(join(root, 'sbom-gen'));
+    for (const path of ['url-log.json', 'sbom-gen/bom-mta.xml', 'never-seen.bin']) writeFileSync(join(root, path), 'x');
+    expect(await run(fakeGitHub())).toMatchObject({ created: true, commit: BUILT });
+    expect(lines.join('\n')).toMatch(/mai stati in main: (?=.*url-log\.json)(?=.*sbom-gen)(?=.*never-seen\.bin)/);
+  });
+
+  it('PP-1 in the root: a file that main once had tells the commits apart, or stops the draft', async () => {
+    writeFileSync(join(root, 'old.json'), 'x');
+    const github = fakeGitHub({ everInMain: ['old.json'] });
+    await expect(run(github)).rejects.toThrow(/1 file diversi: old\.json/);
+    expect(github.writes()).toEqual([]);
+  });
+
+  it.each(['.npmrc', 'npm-shrinkwrap.json', 'binding.gyp', 'tsconfig.extra.json', 'x.mtaext', 'src/extra.ts'])(
+    'still refuses %s, which could change the archive',
+    async (path) => {
+      writeFileSync(join(root, path), 'x');
+      const github = fakeGitHub();
+      await expect(run(github)).rejects.toThrow(`1 file diversi: ${path}`);
+      expect(github.writes()).toEqual([]);
+    },
+  );
 
   it('counts no file of the repository as generated', () => {
     const tracked = execFileSync('git', ['ls-files', '-z'], {

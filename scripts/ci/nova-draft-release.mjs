@@ -32,12 +32,16 @@ const NEEDED = ['bin/start-cf.sh', 'dist/index.js', 'package.json', 'package-loc
 const ALLOWED = /^(LICENSE|package\.json|package-lock\.json|plugin\.json|prepare\.mjs|bin\/[\w-]+\.(js|sh)|dist\/.+)$/;
 const PRIVATE = /(^|\/)\.|service-key|\.(key|pem|p12|pfx|pse|jks|keystore|mtaext)$/i;
 const COMMITS = 10;
+/** Names in the root that no commit has: each costs one call. */
+const MAX_FOREIGN = 20;
 /** Files the stash of the job leaves out (default excludes of Jenkins). */
 const NOT_IN_STASH = new Set(['.gitignore', '.gitattributes', '.gitmodules']);
 /** What the job itself writes next to the sources; no file of the repository may match (nova-draft-release.test.ts). */
 const GENERATED =
   /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^(\.mvn|output\.json|piper|telemetry)(\/|$)|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
 export const isGenerated = (path) => GENERATED.test(path);
+/** Files npm, tsc or mbt read by themselves from the root: one that the commit does not have could change the archive. */
+const BUILD_INPUT = /^(\.npmrc|npm-shrinkwrap\.json|node_modules|tsconfig.*|mta.*\.yaml|makefile|.*\.(gypi?|mtaext.*))$/i;
 
 const digest = (algorithm, ...parts) => {
   const hash = createHash(algorithm);
@@ -81,7 +85,7 @@ function unzip(bytes) {
   return files;
 }
 
-/** Stops on an archive that holds anything but the server: mta.yaml excludes by name, so a new file would slip in. */
+/** Stops on an archive that holds anything but the server, however it came in (scripts/ci/stage-mta-server.mjs). */
 function checkContent(bytes) {
   if (bytes.length === 0 || bytes.length > MAX_BYTES) {
     throw new Error(`peso del .mtar inatteso: ${bytes.length} byte (massimo ${MAX_BYTES})`);
@@ -132,12 +136,26 @@ function sources(root) {
   return found;
 }
 
-/** The paths that differ between the files of the job and those of a commit, in either direction. */
-function differences(local, tree) {
+/**
+ * The paths that differ between the files of the job and those of a commit, in either direction. A file or folder in the
+ * root that SAP's job wrote there is not a difference: its name is none of the commit's, nothing of the build reads it and
+ * main never had it (`everInMain`), so it says nothing about the commit; the archive takes a closed list of files anyway.
+ */
+async function differences(local, tree, everInMain) {
   const committed = new Map(
     tree.filter((entry) => entry.type !== 'tree' && !NOT_IN_STASH.has(basename(entry.path))).map((e) => [e.path, e.sha]),
   );
-  return [...new Set([...committed.keys(), ...local.keys()])].filter((path) => committed.get(path) !== local.get(path));
+  const top = (path) => path.split('/')[0];
+  const ownNames = new Set([...committed.keys()].map(top));
+  const different = [];
+  const foreign = new Set();
+  for (const path of new Set([...committed.keys(), ...local.keys()])) {
+    if (committed.get(path) === local.get(path)) continue;
+    const name = top(path);
+    if (ownNames.has(name) || BUILD_INPUT.test(name) || (await everInMain(name))) different.push(path);
+    else foreign.add(name);
+  }
+  return { different, foreign };
 }
 
 /** Says what the Release stage sees, with or without a token: SAP does not document it. */
@@ -203,6 +221,16 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
   // newest first; commits with the same tree have the same files, so the newest of them stands for all (a merge that
   // changes nothing); different trees the copy cannot tell apart differ in what the stash leaves out
   const local = sources(root);
+  const known = new Map();
+  const everInMain = async (name) => {
+    if (!known.has(name)) {
+      if (known.size >= MAX_FOREIGN) throw new Error(`troppi nomi estranei nella cartella del job: ${[...known.keys()].join(', ')}`);
+      const query = `sha=main&per_page=1&path=${encodeURIComponent(name)}`;
+      known.set(name, (await call(`${API}/commits?${query}`)).length > 0);
+    }
+    return known.get(name);
+  };
+  const extra = new Set();
   const matching = new Map();
   let nearest;
   for (const candidate of await call(`${API}/commits?sha=main&per_page=${COMMITS}`)) {
@@ -210,9 +238,11 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
     if (matching.has(treeSha)) continue;
     const { tree, truncated } = await call(`${API}/git/trees/${treeSha}?recursive=1`);
     if (truncated) throw new Error('GitHub ha troncato l’elenco dei file: il commit non si può controllare');
-    const different = differences(local, tree);
-    if (tree.length > 0 && different.length === 0) matching.set(treeSha, candidate.sha);
-    else if (!nearest || different.length < nearest.different.length) nearest = { sha: candidate.sha, different };
+    const { different, foreign } = await differences(local, tree, everInMain);
+    if (tree.length > 0 && different.length === 0) {
+      matching.set(treeSha, candidate.sha);
+      for (const name of foreign) extra.add(name);
+    } else if (!nearest || different.length < nearest.different.length) nearest = { sha: candidate.sha, different };
   }
   if (matching.size > 1) {
     const commits = [...matching.values()].map((sha) => sha.slice(0, 12)).join(', ');
@@ -225,6 +255,8 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
       : '';
     throw new Error(`i sorgenti del job non sono quelli di uno degli ultimi ${COMMITS} commit di main: bozza non creata${near}`);
   }
+
+  if (extra.size > 0) log(`Ignorati, scritti dal job e mai stati in main: ${[...extra].join(', ')}`);
 
   const name = `nova-arc1-${version}-${commit.slice(0, 12)}`;
   const file = `${name}.mtar`;

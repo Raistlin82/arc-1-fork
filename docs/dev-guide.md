@@ -1537,7 +1537,7 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 ### SAP CI/CD build of the MTA (fork)
 
-`.sap_cid/config.yaml`, `scripts/ci/nova-draft-release.mjs`, `tests/unit/workflows/{sap-cid,nova-draft-release}.test.ts` — the SAP Continuous Integration and Delivery job checks and builds the `.mtar` and leaves it as a draft release of the company copy; it never publishes, deploys or names a transport node. The job works on a copy without `.git` and `.gitignore`: every command there must work without them. A new top-level path that is not runtime also goes into `ignore` in `mta.yaml`. After a change of the script, put its new sha256 in `config.yaml`. A new kind of file in the archive must be allowed in the script (`ALLOWED`). Decision and open points: `docs/plans/2026-12-22-nova-arc1-package-publication.md`.
+`.sap_cid/config.yaml`, `scripts/ci/{nova-draft-release,stage-mta-server}.mjs`, `tests/unit/workflows/{sap-cid,nova-draft-release}.test.ts` — the SAP Continuous Integration and Delivery job checks and builds the `.mtar` and leaves it as a draft release of the company copy; it never publishes, deploys or names a transport node. The job works on a copy without `.git` and `.gitignore`: every command there must work without them. The archive packs only what `scripts/ci/stage-mta-server.mjs` copies: a new runtime file must be added there. After a change of the script, put its new sha256 in `config.yaml`. A new kind of file in the archive must be allowed in the script (`ALLOWED`). Decision and open points: `docs/plans/2026-12-22-nova-arc1-package-publication.md`.
 
 ### Agent skill / clean-core chain
 

@@ -30,4 +30,4 @@ stages:
     # The script runs only if it is the one of this commit: earlier stages can leave files in the folder. After a change of
     # the script, `sha256sum scripts/ci/nova-draft-release.mjs` gives the new value (checked by the test).
     runFirst:
-      command: "echo '2e79268b927f3a67099616bbb7b5c28529de0caac922c3b4e188b60ce0a391b9  scripts/ci/nova-draft-release.mjs' | sha256sum -c - && node scripts/ci/nova-draft-release.mjs upload"
+      command: "echo 'c212e13ace24671217b777f0c8b24aaf362f08b3479f64ebc1d71ca24012051e  scripts/ci/nova-draft-release.mjs' | sha256sum -c - && node scripts/ci/nova-draft-release.mjs upload"

@@ -93,6 +93,22 @@ prima che parta *Build* (16:56:38). *Release* parte in un container nuovo e riap
 dell'impronta resta. Chi cambia lo script aggiorna l'impronta; una prova lo ricorda. **Che cosa resta fuori:** il pacchetto nasce nello stage *Build*, dove girano le dipendenze di
 sviluppo; il controllo guarda quali file contiene, non se il loro codice è stato alterato lì.
 
+## Che cosa ha detto la build #4 (23/12/2026, senza token)
+
+Rossa alla fine di *Build*: il controllo ha trovato nel pacchetto `url-log.json`, un altro file scritto dal job e mai visto prima.
+Il controllo ha fatto il suo lavoro, ma escludere un nome alla volta costa una build per ogni nome. Ora:
+
+- **Nel pacchetto entra solo un elenco chiuso.** `scripts/ci/stage-mta-server.mjs`, che `mbt` lancia da solo, copia in
+  `mta_archives/server` i file dell'app (`dist/`, gli script di `bin/` e cinque file) e `mta.yaml` impacchetta quella cartella
+  (`build-result`). Un file estraneo, qualunque nome abbia, resta fuori. Vale uguale per il deploy a mano e per GitHub Actions:
+  i comandi non cambiano. Chi aggiunge un file che serve all'app lo aggiunge lì e, se serve, nel controllo (`ALLOWED`).
+- **Il controllo di `prepare` resta**, come seconda barriera.
+- **Nello stage *Release*** un file o una cartella che il job scrive nella radice non ferma più la bozza, se sono vere tre cose:
+  il nome non è nel commit; non è un file che `npm`, `tsc` o `mbt` leggono da soli (`.npmrc`, `npm-shrinkwrap.json`,
+  `binding.gyp`, `tsconfig*`, `*.mtaext`…); `main` non l'ha mai avuto, chiesto alla storia su GitHub. Il log ne scrive i nomi. Un
+  file in più dentro una cartella del repository, o uno che `main` ha avuto e cancellato, resta un errore: così un commit non
+  si scambia per un altro.
+
 ## Da verificare ancora
 
 - Che cosa succede se la credenziale non esiste. Finché contiene il testo `da-creare` lo script dice «BOZZA NON CREATA» e la build
