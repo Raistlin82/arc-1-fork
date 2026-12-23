@@ -24,6 +24,9 @@ cookie
 *SESSION-SUMMARY*
 sessions/
 
+# Staged MTA payload
+mta-server/
+
 # Test & coverage
 coverage.out
 coverage.html

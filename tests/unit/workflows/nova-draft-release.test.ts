@@ -289,7 +289,14 @@ describe('upload', () => {
   });
 
   it('refuses a file no commit has, and names it; what the build writes does not count', async () => {
-    for (const path of ['node_modules/x', 'btp/approuter/node_modules/x', 'dist', '.pipeline', '.arc1_mta_build_tmp']) {
+    for (const path of [
+      'node_modules/x',
+      'btp/approuter/node_modules/x',
+      'dist',
+      '.pipeline',
+      '.arc1_mta_build_tmp',
+      'mta-server/bin',
+    ]) {
       mkdirSync(join(root, path), { recursive: true });
       writeFileSync(join(root, path, 'made.js'), 'x');
     }

@@ -38,7 +38,7 @@ const MAX_FOREIGN = 20;
 const NOT_IN_STASH = new Set(['.gitignore', '.gitattributes', '.gitmodules']);
 /** What the job itself writes next to the sources; no file of the repository may match (nova-draft-release.test.ts). */
 const GENERATED =
-  /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^(\.mvn|output\.json|piper|telemetry)(\/|$)|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
+  /(^|\/)node_modules\/|^(\.git|\.pipeline|cloudcitransfer|dist|mta_archives|\.husky\/_|\.[^/]*_mta_build_tmp)\/|^mta-server\/(?!README\.md$).|^(\.mvn|output\.json|piper|telemetry)(\/|$)|^skills\/sap-erp-clean-core-refactor\/knowledge\/clean-core-extensibility\/graphify-out\/|^[^/]+\.mtar$|^Makefile_[^/]*\.mta$/;
 export const isGenerated = (path) => GENERATED.test(path);
 /** Files npm, tsc or mbt read by themselves from the root: one that the commit does not have could change the archive. */
 const BUILD_INPUT = /^(\.npmrc|npm-shrinkwrap\.json|node_modules|tsconfig.*|mta.*\.yaml|makefile|.*\.(gypi?|mtaext.*))$/i;

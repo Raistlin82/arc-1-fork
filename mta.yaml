@@ -51,11 +51,14 @@ build-parameters:
       commands:
         - npm ci
         - npm run build
+        # A closed list: only the files of the app reach the folder that is packed, so nothing else in the working folder
+        # can enter the archive, whatever its name.
+        - node scripts/ci/stage-mta-server.mjs
 
 modules:
   - name: arc1-mcp-server
     type: nodejs
-    path: .
+    path: mta-server
     parameters:
       memory: 512M
       disk-quota: 1024M
@@ -78,11 +81,7 @@ modules:
       command: exec sh ./bin/start-cf.sh
     build-parameters:
       builder: custom
-      # A closed list: the script copies only the files of the app into the folder that is packed, so nothing else in
-      # the working folder can enter the archive, whatever its name.
-      commands:
-        - node scripts/ci/stage-mta-server.mjs
-      build-result: mta_archives/server
+      commands: []
       # Second barrier, on the packed folder. Root-level only: MBT does not match these in subfolders.
       ignore:
         - .env*

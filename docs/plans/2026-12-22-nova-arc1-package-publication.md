@@ -98,9 +98,9 @@ sviluppo; il controllo guarda quali file contiene, non se il loro codice è stat
 Rossa alla fine di *Build*: il controllo ha trovato nel pacchetto `url-log.json`, un altro file scritto dal job e mai visto prima.
 Il controllo ha fatto il suo lavoro, ma escludere un nome alla volta costa una build per ogni nome. Ora:
 
-- **Nel pacchetto entra solo un elenco chiuso.** `scripts/ci/stage-mta-server.mjs`, che `mbt` lancia da solo, copia in
-  `mta_archives/server` i file dell'app (`dist/`, gli script di `bin/` e cinque file) e `mta.yaml` impacchetta quella cartella
-  (`build-result`). Un file estraneo, qualunque nome abbia, resta fuori. Vale uguale per il deploy a mano e per GitHub Actions:
+- **Nel pacchetto entra solo un elenco chiuso.** `scripts/ci/stage-mta-server.mjs`, che `mbt` lancia da solo dopo la build, copia
+  nella cartella `mta-server` i file dell'app (`dist/`, gli script di `bin/` e cinque file) e `mta.yaml` impacchetta solo quella
+  (`path`). Un file estraneo, qualunque nome abbia, resta fuori. Vale uguale per il deploy a mano e per GitHub Actions:
   i comandi non cambiano. Chi aggiunge un file che serve all'app lo aggiunge lì e, se serve, nel controllo (`ALLOWED`).
 - **Il controllo di `prepare` resta**, come seconda barriera.
 - **Nello stage *Release*** un file o una cartella che il job scrive nella radice non ferma più la bozza, se sono vere tre cose:

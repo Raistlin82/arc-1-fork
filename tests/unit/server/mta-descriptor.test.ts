@@ -169,11 +169,18 @@ describe('shipped mta.yaml resolves through the config parser', () => {
   });
 
   it('packs a closed list of files, whatever else is in the working folder', () => {
-    expect(appModuleDescriptor()['build-parameters']).toMatchObject({
-      builder: 'custom',
-      commands: ['node scripts/ci/stage-mta-server.mjs'],
-      'build-result': STAGED,
+    expect(appModuleDescriptor()).toMatchObject({
+      path: STAGED,
+      'build-parameters': { builder: 'custom', commands: [] },
     });
+    const mta = parse(readFileSync(join(ROOT, 'mta.yaml'), 'utf8')) as Record<string, any>;
+    expect(mta['build-parameters']['before-all'][0].commands).toEqual([
+      'npm ci',
+      'npm run build',
+      'node scripts/ci/stage-mta-server.mjs',
+    ]);
+    // mbt validate wants the folder of the module, before any build too
+    expect(existsSync(join(ROOT, STAGED, 'README.md'))).toBe(true);
     const root = mkdtempSync(join(tmpdir(), 'arc1-stage-'));
     const put = (path: string) => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -192,12 +199,12 @@ describe('shipped mta.yaml resolves through the config parser', () => {
       'x.js',
     ];
     try {
-      for (const path of [...wanted, ...foreign, `${STAGED}/left-over`]) put(path);
+      for (const path of [...wanted, ...foreign, `${STAGED}/left-over`, `${STAGED}/README.md`]) put(path);
       stage(root);
       const staged = readdirSync(join(root, STAGED), { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile())
         .map((entry) => relative(join(root, STAGED), join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
-      expect(staged.sort()).toEqual(wanted.sort());
+      expect(staged.sort()).toEqual([...wanted, 'README.md'].sort());
       rmSync(join(root, 'dist'), { recursive: true });
       expect(() => stage(root)).toThrow(/npm run build/);
     } finally {

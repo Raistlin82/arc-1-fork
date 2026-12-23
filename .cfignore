@@ -19,6 +19,7 @@ site/
 coverage/
 test-results/
 mta_archives/
+mta-server/
 *.mtaext*
 
 # Dev config
