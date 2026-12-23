@@ -86,8 +86,11 @@ sistemare, corrette dopo:
   `dist` e usa solo moduli di Node. `node_modules` invece non arriva; se un giorno comparisse, il log avvisa e il token va rivisto.
 
 **Lo script che riceve il token è quello del commit:** il comando ne controlla l'impronta sha256, scritta in `.sap_cid/config.yaml`,
-prima di avviarlo. Così non conta in che ordine SAP riapre le cartelle degli stage precedenti. Chi cambia lo script aggiorna
-l'impronta; una prova lo ricorda. **Che cosa resta fuori:** il pacchetto nasce nello stage *Build*, dove girano le dipendenze di
+prima di avviarlo. Il log della build #3, letto dalla coordinatrice, mostra che anche il comando è quello del commit: SAP
+legge `.sap_cid/config.yaml` dal checkout (16:55:49) e mette da parte i sorgenti una volta sola, nello stage *Init* (16:56:37),
+prima che parta *Build* (16:56:38). *Release* parte in un container nuovo e riapre, in quest'ordine, `buildDescriptor`,
+`buildResult`, `deployDescriptor`, `source` e `cloudcitransfer`. SAP non documenta questo ordine: se cambiasse, il controllo
+dell'impronta resta. Chi cambia lo script aggiorna l'impronta; una prova lo ricorda. **Che cosa resta fuori:** il pacchetto nasce nello stage *Build*, dove girano le dipendenze di
 sviluppo; il controllo guarda quali file contiene, non se il loro codice è stato alterato lì.
 
 ## Da verificare ancora
