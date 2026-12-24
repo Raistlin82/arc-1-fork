@@ -24,7 +24,7 @@ them to the server's, but dispatch read only the server's list.
 ## Consequences
 
 - An operator can give people and agents a read-only role on an instance where only the writer key writes.
-- An empty `SAP_ALLOWED_PACKAGES` leaves the writer without a package limit: set it on an instance with a writer key.
+- The writer writes only in `SAP_ALLOWED_PACKAGES`. Empty keeps the `$TMP` default, so customer packages are refused until the operator lists them; only `*` opens every package.
 - Plugin tools (`Custom_*`) that write stay available to the writer: enable only the plugins the product needs.
 - Whoever can read the environment of the app reads the keys: access to its space is access to the writer.
 - `developer-packages` is unchanged, and so is every existing key.
