@@ -1472,7 +1472,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
     checkOperation(this.safety, OperationType.Read, 'GetSystemInfo');
     const resp = await this.http.get('/sap/bc/adt/core/discovery');
     const info = parseSystemInfo(resp.body, await this.getEffectiveUser());
-    return JSON.stringify(info);
+    return JSON.stringify({ ...info, ...this.http.sessionSystem() });
   }
 
   /** Get installed SAP components */

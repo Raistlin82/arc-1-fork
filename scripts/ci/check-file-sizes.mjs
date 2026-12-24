@@ -96,7 +96,7 @@ const BUDGETS = {
   // +5: arc-1/embed requestHeadersProvider, applied at the doFetch choke point.
   // +1: the same-cookie logoff also ends arc-1/embed logins, without the host's headers.
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
-  'src/adt/http.ts': 1677, // Safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1683, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.

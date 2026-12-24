@@ -40,6 +40,7 @@ import { fetchWithAttemptBudget } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
 import { hasSecuritySessionCookie, SecuritySessionGate } from './security-session-gate.js';
 import type { Semaphore } from './semaphore.js';
+import { type SessionSystem, sessionSystemOf } from './session-system.js';
 import { resolveSapUserAgent } from './user-agent.js';
 
 export type { AdtRequestOptions } from './http-deadline.js';
@@ -1402,6 +1403,11 @@ export class AdtHttpClient {
     if (cookie) headers.Cookie = cookie;
     else delete headers.Cookie;
     if (isModifyingMethod(method)) headers['X-CSRF-Token'] = this.csrfToken;
+  }
+
+  /** SID and client of the live session, from the cookies SAP itself set (never the configured ones). */
+  sessionSystem(): SessionSystem | undefined {
+    return sessionSystemOf(this.cookieJar.keys());
   }
 
   private storeCookies(response: Response): void {
