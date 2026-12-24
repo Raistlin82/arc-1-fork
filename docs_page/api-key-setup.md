@@ -151,6 +151,8 @@ curl -X POST -H "Authorization: Bearer $DEV_KEY" \
 | `viewer-sql`      | `read`, `data`, `sql`                                   | + freestyle SQL                          |
 | `developer`       | `read`, `write`, `transports`, `git`                    | Full developer (write + CTS + Git)       |
 | `developer-packages` | `read`, `write`, `transports`, `git`                 | Developer in `SAP_ALLOWED_PACKAGES`, no `$TMP` cap |
+| `unattended-reader` | `read`, `data` | Batch reads, ATC and named table reads for a product; no free SQL, OData performance probe or authorization trace |
+| `unattended-writer` | `read`, `write`, `transports` | Writes in `SAP_ALLOWED_PACKAGES` for a product; no git or data; never releases or reassigns a request, never writes launchpad content |
 | `developer-data`  | `read`, `write`, `data`, `transports`, `git`            | Developer + data preview                 |
 | `developer-sql`   | `read`, `write`, `data`, `sql`, `transports`, `git`     | Developer + data + SQL                   |
 | `admin`           | all 7 scopes                                            | Admin — implies everything at runtime    |

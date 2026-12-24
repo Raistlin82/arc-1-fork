@@ -18,7 +18,6 @@
 
 import { parseBlockedDataSourcesCsv } from '../adt/data-source-name.js';
 import { createForwardProxyDispatcher } from '../adt/forward-proxy.js';
-import type { SafetyConfig } from '../adt/safety.js';
 import { resolveSapUserAgent } from '../adt/user-agent.js';
 import { assertClientIpAllowlistPlatform, parseAllowedClientIps } from './client-ip-allowlist.js';
 import { parseDenyActions, validateDenyActions } from './deny-actions.js';
@@ -33,6 +32,7 @@ import type {
   UiMode,
 } from './types.js';
 import { DEFAULT_CONFIG, MAX_HTTP_REQUEST_BYTES } from './types.js';
+import { type ApiKeyProfile, UNATTENDED_PROFILES } from './unattended-profiles.js';
 
 /**
  * Parse metadata for configuration flags accepted by the CLI.
@@ -265,12 +265,6 @@ function assertRegisteredCliConfigOption(name: string): void {
  * For BTP/XSUAA deployments, the equivalent concept is role templates in
  * xs-security.json. The two stay conceptually aligned.
  */
-export interface ApiKeyProfile {
-  scopes: string[];
-  /** Partial SafetyConfig — intersected with the server ceiling at request time. */
-  safety: Partial<SafetyConfig>;
-}
-
 export const API_KEY_PROFILES: Record<string, ApiKeyProfile> = {
   viewer: {
     scopes: ['read'],
@@ -328,6 +322,7 @@ export const API_KEY_PROFILES: Record<string, ApiKeyProfile> = {
       allowedPackages: [],
     },
   },
+  ...UNATTENDED_PROFILES,
   'developer-data': {
     scopes: ['read', 'write', 'data', 'transports', 'git'],
     safety: {
@@ -438,7 +433,7 @@ const LEGACY_ENV_VARS: Record<string, string> = {
   ARC1_PROFILE:
     'Server-side profile presets were removed. Set individual SAP_ALLOW_* flags (see .env.example for recipes).',
   ARC1_API_KEY:
-    'Single API-key mode was removed. Use ARC1_API_KEYS="key:profile" with a profile name (valid: viewer, viewer-data, viewer-sql, developer, developer-packages, developer-data, developer-sql, admin).',
+    'Single API-key mode was removed. Use ARC1_API_KEYS="key:profile" with a profile name (valid: viewer, viewer-data, viewer-sql, developer, developer-packages, unattended-reader, unattended-writer, developer-data, developer-sql, admin).',
 };
 
 const LEGACY_CLI_FLAGS: Record<string, string> = {

@@ -497,6 +497,8 @@ Profiles are fixed names built into ARC-1. `ARC1_API_KEYS` only selects one of t
 | `viewer-sql` | `read`, `data`, `sql` | No writes, no transports, no Git |
 | `developer` | `read`, `write`, `transports`, `git` | Writes capped to `$TMP`, no data preview, no SQL |
 | `developer-packages` | `read`, `write`, `transports`, `git` | No profile package cap: writes in `SAP_ALLOWED_PACKAGES` only; no data preview, no SQL |
+| `unattended-reader` | `read`, `data` | Data preview on; denies `SAPQuery`, `SAPDiagnose.odata_perf`, `SAPDiagnose.authorization_trace` for this key alone |
+| `unattended-writer` | `read`, `write`, `transports` | No profile package cap; denies release, reassign and launchpad writes for this key alone |
 | `developer-data` | `read`, `write`, `data`, `transports`, `git` | Writes capped to `$TMP`, no SQL |
 | `developer-sql` | `read`, `write`, `data`, `sql`, `transports`, `git` | Writes capped to `$TMP` |
 | `admin` | all 7 scopes | No profile package cap; server ceiling still applies |
@@ -504,6 +506,7 @@ Profiles are fixed names built into ARC-1. `ARC1_API_KEYS` only selects one of t
 Key implications:
 
 - A `developer` key can write only to `$TMP`, even if the server allows `Z*`.
+- The `unattended-*` profiles carry their own denied actions, added to `SAP_DENY_ACTIONS` for that key only: they let one instance serve people with read-only roles and one unattended writer ([ADR-0018](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/adr/0018-unattended-keys-sharing-one-instance.md)).
 - A `developer-packages` key writes in the packages the server allows (`SAP_ALLOWED_PACKAGES`) and in no other: it is the profile for an unattended key that must write in transportable packages.
 - Because API-key profiles are fixed, there is no `key:developer:Z*` syntax.
 - To give an API key transportable-package write access, use a `developer-packages` key on a server whose `SAP_ALLOWED_PACKAGES` is restricted (never `*`), or use OIDC/XSUAA for real per-user roles. Keep `admin` keys for administration.

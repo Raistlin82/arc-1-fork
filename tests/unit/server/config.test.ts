@@ -1286,13 +1286,15 @@ describe('parseArgs', () => {
 
   // --- API_KEY_PROFILES ---
 
-  it('API_KEY_PROFILES contains all 8 expected profiles', () => {
+  it('API_KEY_PROFILES contains all the expected profiles', () => {
     expect(Object.keys(API_KEY_PROFILES).sort()).toEqual([
       'admin',
       'developer',
       'developer-data',
       'developer-packages',
       'developer-sql',
+      'unattended-reader',
+      'unattended-writer',
       'viewer',
       'viewer-data',
       'viewer-sql',
