@@ -18,11 +18,13 @@ them to the server's, but dispatch read only the server's list.
 1. Dispatch denies an action when the server list **or** the list of the calling client denies it. A profile can only add denials.
 2. Two fixed profiles: `unattended-reader` (read, data; no free SQL, no OData performance probe, no authorization trace) and
    `unattended-writer` (read, write, transports; no git, no data; never releases or reassigns a change request, never writes
-   launchpad content). Both stay inside the server ceiling, `SAP_ALLOWED_PACKAGES` included.
+   launchpad content, deletes a package, or changes formatter settings and traces, which belong to the whole system). Both stay inside the server ceiling, `SAP_ALLOWED_PACKAGES` included.
 3. No free syntax for per-key limits.
 
 ## Consequences
 
 - An operator can give people and agents a read-only role on an instance where only the writer key writes.
+- An empty `SAP_ALLOWED_PACKAGES` leaves the writer without a package limit: set it on an instance with a writer key.
+- Plugin tools (`Custom_*`) that write stay available to the writer: enable only the plugins the product needs.
 - Whoever can read the environment of the app reads the keys: access to its space is access to the writer.
 - `developer-packages` is unchanged, and so is every existing key.

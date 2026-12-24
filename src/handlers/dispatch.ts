@@ -1132,7 +1132,9 @@ export async function handleToolCall(
   // Server-level denyActions (SAP_DENY_ACTIONS) — blocks before any per-user scope allows it.
   const { isActionDenied } = await import('../server/deny-actions.js');
   // An API-key profile may deny more, for its key alone: the client carries the union (deriveUserSafetyFromProfile).
-  if (isActionDenied(toolName, actionOrType, [...(config.denyActions ?? []), ...(client.safety?.denyActions ?? [])])) {
+  const deniedByServer = isActionDenied(toolName, actionOrType, config.denyActions ?? []);
+  if (deniedByServer || isActionDenied(toolName, actionOrType, client.safety?.denyActions ?? [])) {
+    const deniedBy = deniedByServer ? 'SAP_DENY_ACTIONS' : 'the profile of this API key';
     logger.emitAudit({
       timestamp: new Date().toISOString(),
       level: 'warn',
@@ -1144,10 +1146,10 @@ export async function handleToolCall(
       target: config.targetId,
       identity,
       operation: `${toolName}${actionOrType ? `.${actionOrType}` : ''}`,
-      reason: 'Action denied by SAP_DENY_ACTIONS',
+      reason: `Action denied by ${deniedBy}`,
     });
     return errorResult(
-      `Action '${toolName}${actionOrType ? `.${actionOrType}` : ''}' is denied by server policy (SAP_DENY_ACTIONS).`,
+      `Action '${toolName}${actionOrType ? `.${actionOrType}` : ''}' is denied by server policy (${deniedBy}).`,
     );
   }
 
