@@ -42,6 +42,7 @@ import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { Semaphore } from './semaphore.js';
 import { readSource } from './source-read.js';
 import { assertFreestyleSqlLength, assertSqlBatchWithinLimit } from './sql-batch-limits.js';
+import { getReachedSystem } from './system-information.js';
 import { searchTablSubtype } from './tabl-subtype.js';
 import {
   buildTableQuerySql,
@@ -1472,7 +1473,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
     checkOperation(this.safety, OperationType.Read, 'GetSystemInfo');
     const resp = await this.http.get('/sap/bc/adt/core/discovery');
     const info = parseSystemInfo(resp.body, await this.getEffectiveUser());
-    return JSON.stringify({ ...info, ...this.http.sessionSystem() });
+    return JSON.stringify({ ...info, ...(await getReachedSystem(this.http, this.safety)) });
   }
 
   /** Get installed SAP components */

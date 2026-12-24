@@ -51,4 +51,46 @@ describe('SAPRead SYSTEM names the SAP system of the live session', () => {
     expect(parsed).not.toHaveProperty('sid');
     expect(parsed).not.toHaveProperty('client');
   });
+
+  // SAP that sets no such cookie: the system-information resource, read on the same session
+  const asked = async (answer: ReturnType<typeof mockResponse>, cookies: string[] = []) => {
+    mockFetch.mockImplementation(async (url: string | URL) =>
+      String(url).includes('/core/http/systeminformation') ? answer : mockResponse(200, '<service/>', {}, cookies),
+    );
+    return JSON.parse(
+      await new AdtClient({
+        baseUrl: 'https://sap.example.test',
+        username: 'user',
+        password: 'secret',
+        client: '100',
+      }).getSystemInfo(),
+    );
+  };
+  const askedUrls = () => mockFetch.mock.calls.filter(([url]) => String(url).includes('systeminformation')).length;
+
+  it('asks SAP when there is no such cookie, or two that disagree', async () => {
+    const said = () => mockResponse(200, JSON.stringify({ systemID: 'A4H', client: '200', userName: 'X' }));
+    expect(await asked(said())).toMatchObject({ user: 'user', sid: 'A4H', client: '200' });
+    expect(await asked(said(), ['SAP_SESSIONID_A4H_200=a', 'SAP_SESSIONID_B4H_200=b'])).toMatchObject({ sid: 'A4H' });
+  });
+
+  it('does not ask when the cookie says it', async () => {
+    await asked(mockResponse(200, '{}'), ['SAP_SESSIONID_A4H_200=a']);
+    expect(askedUrls()).toBe(0);
+  });
+
+  it.each([
+    ['the resource is not there', mockResponse(404, 'not found')],
+    ['it is refused', mockResponse(403, 'no authorization')],
+    ['the answer is not JSON', mockResponse(200, '<html/>')],
+    ['the SID is missing', mockResponse(200, JSON.stringify({ client: '200' }))],
+    ['the client is not a client', mockResponse(200, JSON.stringify({ systemID: 'A4H', client: 'DEV' }))],
+    ['the SID is a logical system', mockResponse(200, JSON.stringify({ systemID: 'A4HCLNT200', client: '200' }))],
+  ])('leaves both out, without failing, when %s', async (_label, answer) => {
+    const parsed = await asked(answer);
+    expect(askedUrls()).toBe(1);
+    expect(parsed).toMatchObject({ user: 'user' });
+    expect(parsed).not.toHaveProperty('sid');
+    expect(parsed).not.toHaveProperty('client');
+  });
 });

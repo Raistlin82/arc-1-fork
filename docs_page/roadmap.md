@@ -710,7 +710,8 @@ destination's configured `sap-sysid` and `sap-client` for routing and request co
 It checks the resolved destination against its descriptor. No check compares those configured
 values with an identity reported by the reached SAP backend.
 
-**Resume with.** ARC-1 already reads `userName` from `GET /sap/bc/adt/core/http/systeminformation`
+**Resume with.** ARC-1 already reads `userName`, and in this fork `systemID` and `client` for `SAPRead SYSTEM`, from
+`GET /sap/bc/adt/core/http/systeminformation`
 ([helper](https://github.com/arc-mcp/arc-1/blob/main/src/adt/system-information.ts)). The [BTP package-responsible check](https://github.com/arc-mcp/arc-1/blob/main/docs/research/2026-12-01-btp-package-responsible.md)
 verified the username. A separate read-only HTTPS Basic check on SAP_BASIS 7.58 returned a nonempty
 username and both the system ID and client fields. Neither check exercised an identity mismatch.
