@@ -15,7 +15,7 @@ RUN apk add --no-cache python3 make g++
 WORKDIR /app
 
 # Cache dependencies separately from source
-COPY package*.json ./
+COPY package*.json prepare.mjs ./
 RUN npm ci
 
 # Copy source and build

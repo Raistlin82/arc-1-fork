@@ -44,6 +44,18 @@ describe('container security workflows', () => {
     expect(dockerfile).toContain('RUN apk upgrade --no-cache && apk add --no-cache tini ca-certificates');
   });
 
+  it('copies the file of the npm prepare hook before the install that runs it', async () => {
+    const dockerfile = await readFile('Dockerfile', 'utf8');
+    const { scripts } = JSON.parse(await readFile('package.json', 'utf8')) as { scripts: Record<string, string> };
+    const hook = scripts.prepare?.match(/^node (\S+)$/)?.[1];
+    expect(hook, 'prepare should run one local file').toBeDefined();
+
+    // npm ci runs prepare: without its file in the layer the image build stops with MODULE_NOT_FOUND
+    const beforeInstall = dockerfile.slice(0, dockerfile.indexOf('RUN npm ci'));
+    const copied = [...beforeInstall.matchAll(/^COPY (.+) \S+$/gm)].flatMap((match) => match[1]?.split(/\s+/) ?? []);
+    expect(copied).toContain(hook);
+  });
+
   it.each([
     ['.github/workflows/docker.yml', 'build', 'Build and push by digest'],
     ['.github/workflows/release.yml', 'publish-docker', 'Build and push by digest'],
