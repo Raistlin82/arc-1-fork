@@ -31,7 +31,8 @@ list is unchanged and the actions answer `ui5_deploy_disabled`.
 ```
 
 `sha256` and `size` are those of the bytes received from SAP; nothing is decoded or normalised. A folder answers
-`{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. A file above
+`{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. **`entries[].path` starts with a slash**
+(`/Component.js`); the `path` of a file answer and the paths in an archive do not. `include` takes both forms. A file above
 16 MiB is an error, never a shortened file. An SAP logon page in place of a file is an error, never content.
 
 ### Service and app state: `SAPRead(type="BSP_DEPLOY", name, format="structured")`
@@ -43,8 +44,10 @@ list is unchanged and the actions answer `ui5_deploy_disabled`.
 ```
 
 `service` is `active`, `inactive`, `path_closed`, `not_authorized` or `unknown`. `app="absent"` is said only
-when the service itself answered and the 404 came from it. `absentMayBeStale=true` means that SAP may
-repeat that 404 for about a minute (seen on 7.50 for ADT resources). These answers are not tool errors.
+when the service itself answered and the 404 came from it. `absentMayBeStale=true` means that SAP
+may be repeating an older 404, kept for about a minute (seen on 7.50 for ADT resources). It is true whenever the answer
+does not carry SAP's cache header, **so also on the first read**: ARC-1 cannot know who asked for that app before. A
+caller that needs certainty asks again after a minute. `false` means that SAP said the answer is fresh. These answers are not tool errors.
 Without `format`, both types answer exactly as before.
 
 ## 3. Actions of `SAPManage`

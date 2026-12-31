@@ -106,6 +106,22 @@ describe('SAPRead BSP_DEPLOY format=structured', () => {
   });
 
   it.each([
+    ['fresh when SAP says so', { 'sap-cache-control': '+0' }, false],
+    ['possibly old otherwise, also on the first read', undefined, true],
+  ])('calls an absent app %s', async (_name, headers, stale) => {
+    const body = JSON.stringify({ error: { code: '/IWBEP/CM_MGW_RT/020', message: { value: 'Resource not found' } } });
+    sap.appFault = () => new Response(body, { status: 404, headers });
+    expect(await state()).toMatchObject({ service: 'active', app: 'absent', absentMayBeStale: stale });
+  });
+
+  it('a folder path starts with a slash and can be sent back as it is', async () => {
+    sap.addApp('ZAPP', 'ZPKG', { 'i18n/a.properties': 'x' });
+    const path = (await exact('i18n')).json().entries[0].path;
+    expect(path).toBe('/i18n/a.properties');
+    expect((await exact(path)).json()).toMatchObject({ kind: 'file', path: 'i18n/a.properties' });
+  });
+
+  it.each([
     ['inactive', () => icfInactive(404)],
     ['inactive', () => sapError(403, '/IWFND/MED/170', 'No service')],
     ['path_closed', () => pathClosed()],

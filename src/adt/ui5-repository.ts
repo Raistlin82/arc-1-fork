@@ -71,6 +71,7 @@ export class Ui5ServiceError extends Error {
   }
 }
 
+/** `absentMayBeStale`: SAP did not say that its 404 is fresh, so it may repeat an older one, also on a first read. */
 export type Ui5AppState = { app: 'present'; info: BspDeployInfo } | { app: 'absent'; absentMayBeStale: boolean };
 
 export interface Ui5Message {
