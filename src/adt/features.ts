@@ -297,7 +297,7 @@ async function detectSystemFromComponents(
       hasHana: detectHanaFromComponents(components),
     };
   } catch (err) {
-    return err instanceof AdtApiError && AVAILABILITY_FAILURE_STATUSES.has(err.statusCode)
+    return !(err instanceof AdtApiError) || AVAILABILITY_FAILURE_STATUSES.has(err.statusCode)
       ? { releaseProbePending: true }
       : {};
   }
@@ -603,6 +603,17 @@ export function classifyAuthProbeError(
     };
   }
   return { available: false, reason: `${probeType} probe returned HTTP ${statusCode}.` };
+}
+
+/** Whether SAP was unavailable for part of this probe: worth another one, unlike a refusal or an absence. */
+export function probeMetOutage(features: ResolvedFeatures): boolean {
+  return (
+    features.releaseProbePending === true ||
+    PROBES.some(({ id }) => {
+      const status = features[id as 'hana'];
+      return status?.available === false && /network error|gateway or availability failure/.test(status.message ?? '');
+    })
+  );
 }
 
 /** Get features without probing (for offline/test scenarios) */

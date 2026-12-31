@@ -1,12 +1,12 @@
 /** Authorization-safe, success-only feature state for discovered targets. */
 
-const probeFlights = new Map<string, Promise<void>>();
+const probeFlights = new Map<string, Promise<unknown>>();
 
 /** One in-flight probe per target. Rejections are observed, cleared, and never cached. */
 export async function ensureMultiTargetFeatureProbe(
   target: string | undefined,
   alreadyKnown: boolean,
-  probe: () => Promise<void>,
+  probe: () => Promise<unknown>,
   clearFailedEvidence: () => void,
 ): Promise<void> {
   if (!target || alreadyKnown) return;

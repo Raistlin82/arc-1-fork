@@ -70,7 +70,7 @@ export interface CliDependencies {
   createClient?: (config: Partial<AdtClientConfig>) => AdtClient;
   createCache?: (config: ServerConfig) => Promise<CachingLayer | undefined>;
   dispatchToolCall?: typeof handleToolCall;
-  probeFeatures?: typeof probeClientFeatures;
+  probeFeatures?: (...args: Parameters<typeof probeClientFeatures>) => Promise<unknown>;
   authPreflight?: typeof runStartupAuthPreflightWithClient;
   startServer?: (config: ServerConfig, sources: Record<string, ConfigSource>) => Promise<unknown>;
   flushLogger?: () => Promise<void>;

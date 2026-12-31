@@ -86,7 +86,7 @@ import { createCachingLayer } from './server-cache.js';
 import { buildServerInstructions } from './server-instructions.js';
 import { closeHttpServer, registerShutdownHandlers } from './shutdown.js';
 import { FileSink } from './sinks/file.js';
-import { startupProbeRetry } from './startup-probe-retry.js';
+import { checkBeforeProbe, startupProbeRetry } from './startup-probe-retry.js';
 import { filterToolsByAuthScope } from './tool-auth.js';
 import type { ServerConfig } from './types.js';
 import { startLocalUiServer, type UiServerDeps } from './ui.js';
@@ -458,9 +458,9 @@ export async function probeClientFeatures(
   btpConfig?: BTPConfig,
   cacheAuthorizationLimitedEvidence = false,
   perUserIdentity = config.ppEnabled && !!btpConfig,
-): Promise<void> {
+): Promise<boolean> {
   const { defaultFeatureConfig } = await import('../adt/config.js');
-  const { probeFeatures } = await import('../adt/features.js');
+  const { probeFeatures, probeMetOutage } = await import('../adt/features.js');
   const fc = defaultFeatureConfig();
   fc.hana = config.featureHana as 'auto' | 'on' | 'off';
   fc.abapGit = config.featureAbapGit as 'auto' | 'on' | 'off';
@@ -507,24 +507,36 @@ export async function probeClientFeatures(
   setCachedDiscovery(discoveryMap, featureKey);
   // Direct calls immediately reuse the probed client, so install its evidence too.
   client.http.setDiscoveryMap(discoveryMap);
+  return probeMetOutage(features);
 }
 
-export function runStartupProbe(
+/**
+ * Resolves to whether it is worth another probe (startupProbeRetry). A repeated one sends one request at a time, so it
+ * takes one of the slots of the tools, not all; the first refused logon ends it.
+ */
+export async function runStartupProbe(
   config: ServerConfig,
   btpProxy?: BTPProxyConfig,
   bearerTokenProvider?: () => Promise<string>,
   btpConfig?: BTPConfig,
   adtSemaphore?: Semaphore,
-): Promise<void> {
-  const client = new AdtClient(buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore));
-  return (async () => {
-    try {
-      await probeClientFeatures(config, client, btpConfig);
-    } catch {
-      setCachedDiscovery(new Map(), config.targetId ?? config.destinationName);
-      // Probe failed (e.g., SAP system unreachable) — continue with default tool set
-    }
-  })();
+  repeated = false,
+): Promise<boolean> {
+  try {
+    const adtConfig = buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore);
+    const careful = new AdtClient({ ...adtConfig, retryUnauthorized: false });
+    const check = await checkBeforeProbe(careful);
+    if (check === 'ok')
+      return await probeClientFeatures(config, repeated ? careful : new AdtClient(adtConfig), btpConfig);
+    logger.warn(
+      check === 'outage'
+        ? 'Feature probe skipped: SAP is unavailable. A later tool call starts it again.'
+        : 'Feature probe skipped: SAP refused the logon of the startup user. Check its credentials, then restart ARC-1.',
+    );
+    return check === 'outage';
+  } catch {
+    return false; // Continue with the default tool set.
+  }
 }
 
 export interface StartupAuthPreflightResult {
@@ -1367,19 +1379,21 @@ export async function createAndStartServer(
         checkedAt: new Date().toISOString(),
         reason: 'No single-target /mcp connection is configured.',
       });
-  const probeAtStartup = () => runStartupProbe(config, btpProxy, bearerTokenProvider, btpConfig, adtSemaphore);
-  const startupProbePromise = shouldStartSingleTarget
+  const probeAtStartup = (repeated: boolean) =>
+    runStartupProbe(config, btpProxy, bearerTokenProvider, btpConfig, adtSemaphore, repeated);
+  const startupProbe = shouldStartSingleTarget
     ? (async () => {
         const authPreflight = await startupAuthPreflightPromise;
         if (authPreflight.blocking) {
           setCachedFeatures(undefined);
           setCachedDiscovery(new Map());
-          return;
+          return false;
         }
-        await probeAtStartup();
+        return probeAtStartup(false);
       })()
-    : Promise.resolve();
-  const retryStartupProbe = startupProbeRetry(startupProbePromise, probeAtStartup, config.destinationName);
+    : Promise.resolve(false);
+  const startupProbePromise = startupProbe.then(() => {});
+  const retryStartupProbe = startupProbeRetry(startupProbe, () => probeAtStartup(true));
 
   // Retire transport state for new HTTP requests, preserving older requests and their late responses.
   // Configured cookies are reloaded, not revoked; see R21. Stdio builds its server only once.

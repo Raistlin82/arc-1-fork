@@ -9,6 +9,7 @@ import { resetCachedFeatures } from '../../../src/handlers/feature-cache.js';
 import { Logger } from '../../../src/server/logger.js';
 import { PerUserTransportPool } from '../../../src/server/per-user-transport.js';
 import { createAndStartServer } from '../../../src/server/server.js';
+import * as startupProbe from '../../../src/server/startup-probe-retry.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
 import { featuresOff } from '../handlers/handler-test-config.js';
 
@@ -130,6 +131,7 @@ async function setup() {
   }));
   vi.stubEnv('SAP_BTP_DESTINATION', 'SHARED');
   vi.stubEnv('SAP_BTP_PP_DESTINATION', 'PP');
+  vi.spyOn(startupProbe, 'checkBeforeProbe').mockResolvedValue('ok');
   vi.spyOn(adtFeatures, 'probeFeatures').mockResolvedValue({
     ...featuresOff(),
     abapRelease: '758',

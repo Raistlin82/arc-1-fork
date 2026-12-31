@@ -18,7 +18,12 @@ const answers = (answer: (path: string) => Response | Promise<Response>) =>
     sends++;
     return answer(new URL(String(input)).pathname);
   });
-const status = (code: number) => () => mockResponse(code, '<html>x</html>', { 'retry-after': '0' });
+const status = (code: number) => () => mockResponse(code, 'x', { 'retry-after': '0' });
+const logonPage = () =>
+  mockResponse(200, '<!DOCTYPE html><html><title>Logon</title><form><input name="sap-user"></form></html>', {
+    'content-type': 'text/html',
+  });
+const redirect = () => mockResponse(302, '', { location: 'https://idp.example.test/logon' });
 const healthy = (path: string) => {
   if (path === '/sap/bc/adt/system/components')
     return mockResponse(
@@ -35,9 +40,10 @@ const healthy = (path: string) => {
 /** Start with SAP answering like that; `call` is a tool call, `after` moves the clock. */
 async function started(answer: (path: string) => Response | Promise<Response>, over = {}) {
   answers(answer);
-  const probe = () => runStartupProbe({ ...config, ...over });
-  const startup = probe();
-  const call = startupProbeRetry(startup, probe);
+  const probe = (repeated: boolean) =>
+    runStartupProbe({ ...config, ...over }, undefined, undefined, undefined, undefined, repeated);
+  const startup = probe(false);
+  const call = startupProbeRetry(startup, () => probe(true));
   await settle();
   await startup;
   return { call, after: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
@@ -76,20 +82,20 @@ it.each([
   expect(sends).toBe(known);
 });
 
-it('asks a SAP that stays down more and more rarely, one probe at a time', async () => {
+it('asks a SAP that stays down with one request, more and more rarely', async () => {
   const { call, after } = await started(status(503));
-  let last = sends;
+  expect(sends).toBe(1);
   call();
   await settle();
-  expect(sends, 'not within a minute').toBe(last);
+  expect(sends, 'not within a minute').toBe(1);
+  let last = sends;
   const probed: number[] = [];
   for (let minute = 1; minute <= 120; minute++) {
     await after(MINUTE);
-    call();
-    call();
+    for (let calls = 0; calls < 20; calls++) call();
     await settle();
     if (sends > last) probed.push(minute);
-    expect(sends - last).toBeLessThanOrEqual(28);
+    expect(sends - last).toBeLessThanOrEqual(1);
     last = sends;
   }
   expect(probed.length).toBeGreaterThan(4);
@@ -97,16 +103,76 @@ it('asks a SAP that stays down more and more rarely, one probe at a time', async
   expect(probed.at(-1)! - probed.at(-2)!).toBeGreaterThanOrEqual(27);
 });
 
-it.each([401, 403])('never repeats HTTP %i: it could lock the startup user', async (code) => {
+it.each([
+  ['401', status(401)],
+  ['403', status(403)],
+  ['a logon page', logonPage],
+  ['a redirect', redirect],
+])('logs on once, and never again, when SAP refuses the startup user with %s', async (_, refused) => {
   for (const over of [{}, { ppEnabled: true }]) {
-    const { call, after } = await started(status(code), over);
-    const first = sends;
+    // at startup: the preflight is skipped with principal propagation, and passes when SAP comes back right after it
+    const { call, after } = await started(refused, over);
+    expect(sends).toBe(1);
     await after(60 * MINUTE);
     call();
     await settle();
-    expect(sends).toBe(first);
-    resetCachedFeatures();
+    expect(sends).toBe(1);
+
+    // SAP down at startup, then back
+    sends = 0;
+    const later = await started(status(503), over);
+    answers(refused);
+    sends = 0;
+    for (let round = 0; round < 6; round++) {
+      await later.after(31 * MINUTE);
+      later.call();
+      await settle();
+    }
+    expect(sends).toBe(1);
+    sends = 0;
   }
+});
+
+it('stops at the first refused logon also when the password expires between the check and the probe', async () => {
+  const { call, after } = await started(status(503));
+  answers((path) => (path === '/sap/bc/adt/discovery' && sends === 1 ? healthy(path) : status(401)()));
+  sends = 0;
+  await after(MINUTE);
+  call();
+  await settle();
+  expect(sends).toBe(2);
+});
+
+it('asks again for what a SAP that was still starting did not say, and keeps what it said', async () => {
+  const { call, after } = await started((path) =>
+    path.endsWith('/discovery') || path.endsWith('/abapgit/repos') ? healthy(path) : status(503)(),
+  );
+  expect(getCachedFeatures()?.abapRelease).toBeUndefined();
+  expect(getCachedFeatures()?.abapGit?.available).toBe(true);
+  // one request at a time: the tools share their slots with it
+  let open = 0;
+  let most = 0;
+  mockFetch.mockImplementation(async (input) => {
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    open--;
+    return healthy(new URL(String(input)).pathname);
+  });
+  await after(MINUTE);
+  call();
+  await settle();
+  expect(getCachedFeatures()?.abapRelease).toBe('758');
+  expect(getCachedFeatures()?.gcts?.available).toBe(false);
+  expect(most).toBe(1);
+});
+
+it('does not repeat a probe where the services are not there', async () => {
+  const { call, after } = await started(status(404));
+  const first = sends;
+  await after(60 * MINUTE);
+  call();
+  await settle();
+  expect(sends).toBe(first);
 });
 
 it('is asked at a tool call, which does not wait for it', async () => {
