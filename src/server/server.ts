@@ -15,6 +15,7 @@ import { AdtClient } from '../adt/client.js';
 import type { AdtClientConfig } from '../adt/config.js';
 import { resolveCookies } from '../adt/cookies.js';
 import { AdtApiError } from '../adt/errors.js';
+import { checkBeforeProbe } from '../adt/probe-check.js';
 import { shouldWarnPreStatefulRelease } from '../adt/release.js';
 import { deriveUserSafetyFromProfile } from '../adt/safety.js';
 import type { SamlBearerIdp } from '../adt/saml-bearer.js';
@@ -86,7 +87,7 @@ import { createCachingLayer } from './server-cache.js';
 import { buildServerInstructions } from './server-instructions.js';
 import { closeHttpServer, registerShutdownHandlers } from './shutdown.js';
 import { FileSink } from './sinks/file.js';
-import { checkBeforeProbe, startupProbeRetry } from './startup-probe-retry.js';
+import { startupProbeRetry } from './startup-probe-retry.js';
 import { filterToolsByAuthScope } from './tool-auth.js';
 import type { ServerConfig } from './types.js';
 import { startLocalUiServer, type UiServerDeps } from './ui.js';
@@ -525,15 +526,15 @@ export async function runStartupProbe(
   try {
     const adtConfig = buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore);
     const careful = new AdtClient({ ...adtConfig, retryUnauthorized: false });
-    const check = await checkBeforeProbe(careful);
-    if (check === 'ok')
+    const { result } = await checkBeforeProbe(careful.http);
+    if (result === 'ok')
       return await probeClientFeatures(config, repeated ? careful : new AdtClient(adtConfig), btpConfig);
     logger.warn(
-      check === 'outage'
+      result === 'outage'
         ? 'Feature probe skipped: SAP is unavailable. A later tool call starts it again.'
         : 'Feature probe skipped: SAP refused the logon of the startup user. Check its credentials, then restart ARC-1.',
     );
-    return check === 'outage';
+    return result === 'outage';
   } catch {
     return false; // Continue with the default tool set.
   }

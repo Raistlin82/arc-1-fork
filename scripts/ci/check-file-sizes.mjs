@@ -108,7 +108,7 @@ const BUDGETS = {
   // +8: arc-1/embed per-caller client hook and its per-user probe flag.
   // +3: the hook runs before every other identity branch.
   // Fork: a check before the startup probe, and a new one after an outage of SAP; rules in startup-probe-retry.ts.
-  'src/server/server.ts': 1521,
+  'src/server/server.ts': 1522,
 };
 
 const DEFAULT_SRC = 1500;

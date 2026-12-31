@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getCachedDiscovery, getCachedFeatures, resetCachedFeatures } from '../../../src/handlers/feature-cache.js';
+import { handleSAPManage } from '../../../src/handlers/manage.js';
 import { createServer, runStartupProbe } from '../../../src/server/server.js';
 import { startupProbeRetry } from '../../../src/server/startup-probe-retry.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
@@ -173,6 +174,30 @@ it('does not repeat a probe where the services are not there', async () => {
   call();
   await settle();
   expect(sends).toBe(first);
+});
+
+it.each([
+  ['401', status(401), 2], // the second one with a new session, as for every tool call
+  ['a logon page', logonPage, 1],
+  ['a redirect', redirect, 1],
+])('a probe asked by a person answered with %s does not log on for each feature', async (_, refused, logons) => {
+  answers(refused);
+  const { AdtClient } = await import('../../../src/adt/client.js');
+  const sap = new AdtClient({ baseUrl: config.url, username: 'TEC', password: 'test-only' });
+  const result = await handleSAPManage(sap, config, { action: 'probe' });
+  expect(sends).toBe(logons);
+  const said = JSON.parse(result.content[0]!.text!);
+  for (const id of ['abapGit', 'gcts', 'rap', 'transport', 'flp'])
+    expect(said[id], id).toMatchObject({ available: false, message: expect.stringMatching(/cannot determine/) });
+});
+
+it('a probe asked by a person still says which authorization is missing where', async () => {
+  answers((path) => (path === '/sap/bc/adt/discovery' ? status(403)() : healthy(path)));
+  const { AdtClient } = await import('../../../src/adt/client.js');
+  const sap = new AdtClient({ baseUrl: config.url, username: 'TEC', password: 'test-only' });
+  const said = JSON.parse((await handleSAPManage(sap, config, { action: 'probe' })).content[0]!.text!);
+  expect(said.abapRelease).toBe('758');
+  expect(said.abapGit.available).toBe(true);
 });
 
 it('is asked at a tool call, which does not wait for it', async () => {
