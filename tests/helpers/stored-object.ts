@@ -18,14 +18,19 @@ export class StoredObject {
   byLanguage: Record<string, string> = {};
   /** Languages of the requests that locked, wrote and unlocked. */
   readonly languages: string[] = [];
+  /** Cookie header of the same requests. */
+  readonly cookies: string[] = [];
   readonly puts: string[] = [];
   readonly calls: string[] = [];
 
-  readonly fetch = async (url: unknown, init?: { method?: string; body?: unknown }) => {
+  readonly fetch = async (url: unknown, init?: { method?: string; body?: unknown; headers?: unknown }) => {
     const action = /_action=(\w+)/.exec(String(url))?.[1];
     this.calls.push(action ?? init?.method ?? 'GET');
     const language = new URL(String(url)).searchParams.get('sap-language') ?? '';
     if (action || init?.method === 'PUT') this.languages.push(`${action ?? 'PUT'} ${language}`);
+    if (action || init?.method === 'PUT') {
+      this.cookies.push(new Headers(init?.headers as Record<string, string>).get('cookie') ?? '');
+    }
     if (init?.method === 'PUT') this.puts.push(String(init.body));
     return mockResponse(200, action === 'LOCK' ? LOCK : (this.byLanguage[language] ?? this.xml), {
       'x-csrf-token': 'T',

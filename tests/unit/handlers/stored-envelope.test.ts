@@ -1,9 +1,10 @@
 /** An update replaces the whole XML: original language, language version and origin stay SAP's. */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
 import { rootAttributes, StoredObject } from '../../helpers/stored-object.js';
-import { createClient, mockFetch } from './setup-undici-mock.js';
+import { AdtClient, createClient, mockFetch } from './setup-undici-mock.js';
 
 const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
 const { buildCreateXml } = await import('../../../src/handlers/write-helpers.js');
@@ -182,4 +183,24 @@ describe('language of the texts', () => {
     expect(result.content[0]!.text).toContain('language requires');
     expect(sap.calls).toEqual([]);
   });
+});
+
+it.each([
+  ['in the configuration', { cookies: { 'sap-usercontext': 'sap-language=EN&sap-client=100', MYSAPSSO2: 'ticket' } }],
+])('the session in another language does not send the language cookie that is %s', async (_name, extra) => {
+  const german = captured('domain-with-fixvalues.xml').replace('masterLanguage="EN"', 'masterLanguage="DE"');
+  sap.xml = german;
+  sap.byLanguage = { DE: german.replace('adtcore:language="EN"', 'adtcore:language="DE"') };
+  sap.cookies.length = 0;
+  const client = new AdtClient({ baseUrl: 'http://sap:8000', safety: unrestrictedSafetyConfig(), ...extra });
+  const args = { action: 'update', type: 'DOMA', name: 'ZOBJ', description: 'Text', language: 'DE' };
+  const result = await handleToolCall(client, DEFAULT_CONFIG, 'SAPWrite', args);
+  expect(result.isError, result.content[0]!.text).toBeUndefined();
+  const [lock, unlock, ...second] = sap.cookies;
+  expect([lock, unlock].every((cookie) => cookie!.includes('sap-usercontext'))).toBe(true);
+  expect(second).toHaveLength(3);
+  for (const cookie of second) {
+    expect(cookie).not.toContain('sap-usercontext');
+    expect(cookie).toContain('MYSAPSSO2=ticket');
+  }
 });

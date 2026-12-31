@@ -98,7 +98,7 @@ const BUDGETS = {
   // +1: the same-cookie logoff also ends arc-1/embed logins, without the host's headers.
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
   // Fork: logon renewal and audit for writes answered with a redirect or 421; rules in unconfirmed-write.ts and non-adt-answer.ts.
-  'src/adt/http.ts': 1699, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1703, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.

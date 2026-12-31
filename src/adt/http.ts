@@ -206,6 +206,8 @@ export class AdtHttpClient {
   private statefulProxyClient: Client | undefined;
   // Owned only by a withStatefulSession clone, including its final stateless close request.
   private reuseStatefulProxyClient = false;
+  /** This clone works in another language: a configured `sap-usercontext`, also reloaded from a file, names the old one. */
+  private ownLanguage = false;
   private config: AdtHttpConfig;
   /**
    * Cookie jar — stores Set-Cookie headers from responses and sends them back.
@@ -342,7 +344,8 @@ export class AdtHttpClient {
     sessionClient.cookieJar = new Map(this.cookieJar);
     sessionClient.cookieJar.delete('sap-contextid'); // A new write must open its own application context.
     // This cookie repeats client and language; SAP sets it again for the language of the new requests.
-    if (language !== this.config.language) sessionClient.cookieJar.delete('sap-usercontext');
+    sessionClient.ownLanguage = language !== this.config.language;
+    if (sessionClient.ownLanguage) sessionClient.cookieJar.delete('sap-usercontext');
     sessionClient.discoveryMap = this.discoveryMap;
     sessionClient.negotiatedHeaders = new Map(this.negotiatedHeaders);
     sessionClient.reuseStatefulProxyClient = true;
@@ -1417,6 +1420,7 @@ export class AdtHttpClient {
     const merged = new Map<string, string>();
     if (this.config.cookies) {
       for (const [name, value] of Object.entries(this.config.cookies)) {
+        if (this.ownLanguage && name.toLowerCase() === 'sap-usercontext') continue;
         merged.set(name, value);
       }
     }
