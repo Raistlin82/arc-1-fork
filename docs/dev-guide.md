@@ -1519,6 +1519,14 @@ require an explicit administrator-controlled NameID claim; `email` additionally 
 
 Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or inert unless the administrator enables it.
 
+### SAPRead CHANGED_AT and the ABAP language version (fork)
+
+`src/adt/object-change.ts`, `src/handlers/read.ts`, `tests/unit/handlers/read-changed-at.test.ts` — `abapLanguageVersion` is the raw attribute of the document root, never of a class part; an absent attribute stays absent (never "standard"). Same value as `parseClassMetadata`. Cases: `docs/audit/2026-12-31-versione-linguaggio-e-un-solo-invio.md`; live gaps: FEAT-111
+
+### One send per write, `SECOND_SEND_BLOCKED` (fork)
+
+`src/adt/request-attempt-budget.ts` (`sendDispatcher`), `src/adt/http.ts` (`sendRequest`), `src/handlers/dispatch.ts` (hint), `tests/unit/adt/http-single-send.test.ts` — undici's fetch repeats a request by itself on 421 and on method-keeping redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server. Every `doFetch` gets its own single send, so the deliberate retries still work. It applies to every POST, reads included
+
 ### Nova SAP-note download extension (fork, ADR-0012)
 
 `src/extensions/nova-sap-notes/`, `docs/extensions/nova-sap-notes/abap/` (documentation sample, never installed by ARC-1), `docs_page/nova-sap-notes.md`, `tests/unit/extensions/` — core must never import `src/extensions/`; download only, ≤20 notes, `$`-package check before every call
