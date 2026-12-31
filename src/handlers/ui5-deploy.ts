@@ -6,6 +6,7 @@
  * docs/plans/2026-12-31-ui5-deploy-contract.md.
  */
 
+import { readBspExact } from '../adt/bsp-file.js';
 import { BSP_OBJECTS_PATH } from '../adt/bsp-path.js';
 import type { AdtClient } from '../adt/client.js';
 import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
@@ -309,7 +310,8 @@ function messageFields(messages: Ui5Message[], config: ServerConfig, complete: b
     : { messages, messagesComplete: complete };
 }
 
-const isError = (message: Ui5Message): boolean => /^(?:error|abort)/i.test(message.severity);
+/** Words of OData, or the letters of ABAP messages: error, abort, exit. */
+const isError = (message: Ui5Message): boolean => /^(?:error|abort|exit|[eax]$)/i.test(message.severity.trim());
 
 /** SAP writes the log of a test run as one detail message: CDATA text with `<br />` line ends. */
 function logLines(messages: Ui5Message[]): string {
@@ -384,12 +386,48 @@ function checkOutcome(request: Request, config: ServerConfig, raw: string, heade
   };
 }
 
+type SecondLook = { present: true; package?: string } | { present: false } | undefined;
+
+/**
+ * Whether the repository has a BSP application of this name, from ADT and not from the deployment service, whose
+ * "not found" can be old or can mean a classic BSP application. `undefined` = neither read answered.
+ */
+async function lookInRepository(client: AdtClient, app: string): Promise<SecondLook> {
+  let answered = false;
+  try {
+    const hits = await client.searchObject(app, 100, undefined, UI5_READ_OPTIONS);
+    const hit = hits.find((entry) => /^WAPA\b/.test(entry.objectType) && entry.objectName.toUpperCase() === app);
+    if (hit) return { present: true, package: hit.packageName.toUpperCase() || undefined };
+    answered = true;
+  } catch (error) {
+    notKnown(app, 'repository search', error);
+  }
+  try {
+    await readBspExact(client.http, client.safety, app);
+    return { present: true };
+  } catch (error) {
+    if (error instanceof AdtApiError && error.statusCode === 404) answered = true;
+    else notKnown(app, 'file store', error);
+  }
+  return answered ? { present: false } : undefined;
+}
+
 /** Package and request as SAP has them after the write; `null` whenever that was not read. */
-async function readBack(client: AdtClient, request: Request, transport?: TransportRequest): Promise<Fields> {
+async function readBack(
+  client: AdtClient,
+  request: Request,
+  transport?: TransportRequest,
+): Promise<Fields | 'not visible'> {
   let actual: string | null = null;
   try {
     const state = await readUi5AppState(client.http, client.safety, request.app);
-    if (state.app === 'present' && state.info.package) actual = state.info.package.toUpperCase();
+    if (state.app === 'present') {
+      if (state.info.package) actual = state.info.package.toUpperCase();
+    } else {
+      const found = await lookInRepository(client, request.app);
+      if (!found?.present) return 'not visible';
+      actual = found.package ?? null;
+    }
   } catch (error) {
     // The write is confirmed; a failed read only leaves the package unknown.
     notKnown(request.app, 'package after the write', error);
@@ -430,7 +468,18 @@ async function confirmed(
   response: AdtResponse,
   transport?: TransportRequest,
 ): Promise<Fields> {
-  const messages = parseSapMessageHeader(response.headers['sap-message']);
+  const header = response.headers['sap-message'];
+  const messages = parseSapMessageHeader(header);
+  if (!messages) {
+    return {
+      outcome: 'unknown',
+      changed: 'unknown',
+      code: 'unexpected_answer',
+      message: 'SAP accepted the request with a message that cannot be read. Read the app back before anything else.',
+      ...messageFields([{ severity: '', code: '', text: header ?? '' }], config, false),
+    };
+  }
+  messages.push(...(parseSapErrorBody(response.body)?.messages ?? []));
   const shown = messageFields(messages, config, messages.length <= CONDENSED_MESSAGES);
   if (messages.some(isError)) {
     return {
@@ -466,13 +515,23 @@ async function confirmed(
           ...shown,
         };
   }
+  const after = await readBack(client, request, transport);
+  if (after === 'not visible') {
+    return {
+      outcome: 'unknown',
+      changed: 'unknown',
+      code: 'not_visible',
+      message: 'SAP confirmed the upload, but the app is not there. Read the app back before doing anything else.',
+      ...shown,
+    };
+  }
   return {
     outcome: 'deployed',
     changed: 'yes',
     code: 'ok',
     message: 'SAP confirmed the upload. Compare the files: SAP skips a file whose type it does not recognise.',
     ...shown,
-    ...(await readBack(client, request, transport)),
+    ...after,
   };
 }
 
@@ -533,7 +592,7 @@ async function write(client: AdtClient, config: ServerConfig, request: Request, 
       request,
       config,
       response.body,
-      parseSapMessageHeader(response.headers['sap-message']),
+      parseSapMessageHeader(response.headers['sap-message']) ?? [],
     );
     return checked ? { ...checked, httpStatus: statusCode } : unknownAnswer(request, statusCode);
   }

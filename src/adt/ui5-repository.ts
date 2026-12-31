@@ -121,13 +121,18 @@ export function parseSapErrorBody(raw: string): SapErrorBody | undefined {
   return { code, messages: [{ severity: 'error', code, text: AdtApiError.extractCleanMessage(raw) }] };
 }
 
-/** `sap-message` response header: one JSON message with details; plain text on some systems. */
-export function parseSapMessageHeader(header: string | undefined): Ui5Message[] {
+/**
+ * `sap-message` response header: one JSON message with details, or several joined by HTTP with commas.
+ * `undefined` means that there is a header and it cannot be read: it may be an error.
+ */
+export function parseSapMessageHeader(header: string | undefined): Ui5Message[] | undefined {
   if (!header) return [];
-  const main = record(parseJson(header));
-  if (typeof main.message !== 'string') return [{ severity: '', code: '', text: header }];
-  const all = [main, ...(Array.isArray(main.details) ? main.details.map(record) : [])];
-  return all.map((entry) => ({ severity: text(entry.severity), code: text(entry.code), text: text(entry.message) }));
+  const list = parseJson(`[${header}]`);
+  if (!Array.isArray(list) || list.some((entry) => typeof record(entry).message !== 'string')) return undefined;
+  return list
+    .map(record)
+    .flatMap((main) => [main, ...(Array.isArray(main.details) ? main.details.map(record) : [])])
+    .map((entry) => ({ severity: text(entry.severity), code: text(entry.code), text: text(entry.message) }));
 }
 
 /**

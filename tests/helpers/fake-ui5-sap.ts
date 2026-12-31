@@ -61,6 +61,10 @@ export class FakeUi5Sap {
   shortLog = false;
   /** File types SAP does not recognise are skipped with a warning. */
   skip = /\.unknown$/;
+  /** The repository search does not answer. */
+  searchBroken = false;
+  /** BSP applications that are no UI5 app for the service, by package. */
+  readonly classic = new Map<string, string>();
   contentType = (path: string): string => (path.endsWith('.html') ? 'text/html' : 'application/octet-stream');
 
   addApp(name: string, pkg: string, files: Record<string, Buffer | string>, description = 'On SAP'): void {
@@ -86,6 +90,7 @@ export class FakeUi5Sap {
     }
     if (path.startsWith(FILES))
       return this.readFile(decodeURIComponent(path.slice(FILES.length).replace(/\/content$/, '')));
+    if (path === '/sap/bc/adt/repository/informationsystem/search') return this.search(url.searchParams.get('query')!);
     if (path.startsWith('/sap/bc/adt/cts/transportrequests/')) return this.readRequest(path.split('/').pop()!);
     if (path === '/sap/bc/adt/cts/transportchecks') return this.checkTransport(String(init.body));
     if (!path.startsWith(SERVICE)) return new Response('unexpected', { status: 500 });
@@ -106,6 +111,19 @@ export class FakeUi5Sap {
     const save = () => this.write(write, name);
     return this.writeFault ? this.writeFault(write, save) : save();
   };
+
+  private search(name: string): Response {
+    if (this.searchBroken) return new Response('', { status: 500 });
+    const pkg = this.apps.get(name)?.package ?? this.classic.get(name);
+    const hit =
+      pkg === undefined
+        ? ''
+        : `<adtcore:objectReference adtcore:uri="/x" adtcore:type="WAPA/WO" adtcore:name="${name}" adtcore:packageName="${pkg}"/>`;
+    return new Response(
+      `<adtcore:objectReferences xmlns:adtcore="http://www.sap.com/adt/core">${hit}</adtcore:objectReferences>`,
+      { status: 200, headers: { 'content-type': 'application/xml' } },
+    );
+  }
 
   private readApp(name: string): Response {
     const app = this.apps.get(name);

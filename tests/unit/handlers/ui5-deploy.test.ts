@@ -411,6 +411,57 @@ describe('unknown outcome: one send, no second attempt', () => {
     expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'refused', changed: 'no' });
   });
 
+  const message = (severity: string) => JSON.stringify({ code: 'X/1', message: 'half', severity });
+  it.each([
+    ['text that is not JSON', { 'sap-message': 'Upload finished with problems' }],
+    ['cut JSON', { 'sap-message': message('error').slice(0, -5) }],
+    ['two messages in one header', { 'sap-message': `${message('success')}, ${message('error')}` }],
+    ['severity E', { 'sap-message': message('E') }],
+    ['severity A', { 'sap-message': message('A') }],
+    ['severity X', { 'sap-message': message('X') }],
+  ])('a 2xx is not a success with %s', async (_name, headers) => {
+    sap.writeFault = (_write, save) => {
+      save();
+      return new Response(null, { status: 204, headers });
+    };
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'unknown', changed: 'unknown' });
+  });
+
+  it('two good messages in one header are still a success', async () => {
+    sap.writeFault = (_write, save) => {
+      save();
+      return new Response(null, { status: 204, headers: { 'sap-message': `${message('S')},${message('W')}` } });
+    };
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expect(answer).toMatchObject({ outcome: 'deployed', messages: [{ severity: 'S' }, { severity: 'W' }] });
+  });
+
+  it('a 200 that carries an error is not a success', async () => {
+    sap.writeFault = (_write, save) => {
+      save();
+      return new Response(JSON.stringify({ error: { code: 'X/2', message: { value: 'late' } } }), { status: 200 });
+    };
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({
+      changed: 'unknown',
+      code: 'sap_reported_errors',
+      messages: [{ code: 'X/2', text: 'late' }],
+    });
+  });
+
+  it('a confirmed upload of an app that nobody sees afterwards is not a success', async () => {
+    sap.writeFault = () => new Response(null, { status: 204 });
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ changed: 'unknown', code: 'not_visible' });
+  });
+
+  it('an old 404 of the service does not hide an app that the repository has', async () => {
+    const old = () => sapError(404, '/IWBEP/CM_MGW_RT/020', 'Resource not found');
+    sap.appFault = old;
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({
+      outcome: 'deployed',
+      package: { requested: 'ZPKG', actual: 'ZPKG', changed: false },
+    });
+  });
+
   it('a 2xx with an error message is not a success', async () => {
     sap.writeFault = () =>
       new Response(null, {

@@ -175,9 +175,10 @@ After the write was sent:
 | `service_inactive`, `path_closed` | `no` | |
 | `not_authorized` | `no` only for 401 and for a 403 of the Gateway hub (`/IWFND/`); `unknown` for any other 403 about authorizations | the other 403 are `sap_rejected`, `unknown`: SAP can save and then answer 403 |
 | `sap_rejected` | `unknown` | any other 4xx, with SAP's messages |
-| `sap_reported_errors` | `unknown` | a 2xx whose messages contain an error |
+| `sap_reported_errors` | `unknown` | a 2xx whose messages (header or body) contain an error: severity `error`, `E`, `A` or `X` |
+| `not_visible` | `unknown` | a 2xx, but neither the service nor ADT finds the app afterwards |
 | `no_answer` | `unknown` | timeout, broken connection, 408, 429, 5xx |
-| `unexpected_answer` | `unknown` | a redirect, or an answer that ARC-1 cannot interpret |
+| `unexpected_answer` | `unknown` | a redirect, a 2xx whose `sap-message` cannot be read, or an answer that ARC-1 cannot interpret |
 | `still_present` | `unknown` | removal accepted, but the app is still readable |
 | `check_unclear` | `unknown` | `check_ui5` without SAP's test-run message, or with one that says neither good nor bad |
 
