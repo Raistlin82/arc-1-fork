@@ -37,3 +37,24 @@ export function requireStoredDomainAttributes(
   }
   return { outputStyle, ampmFormat, appendExists };
 }
+
+/** Refuse when SAP did not send an output field that the caller did not give either; an empty exit is a value. */
+export function requireDomainFields(
+  name: string,
+  root: Record<string, unknown>,
+  provided: Record<string, unknown>,
+): void {
+  const node = (value: unknown) => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {});
+  const output = node(node(root.content).outputInformation);
+  const isFlag = (value: unknown) => value === 'true' || value === 'false';
+  const unread = [
+    ...(output.conversionExit === undefined ? ['conversionExit'] : []),
+    ...['signExists', 'lowercase'].filter((field) => !isFlag(output[field])),
+  ].filter((field) => provided[field] === undefined);
+  if (unread.length > 0) {
+    throw new Error(
+      `Cannot update DOMA ${name}: SAP did not return ${unread.join(', ')}, and the update would reset it. ` +
+        'Nothing was written. Change this domain in ADT or SE11.',
+    );
+  }
+}

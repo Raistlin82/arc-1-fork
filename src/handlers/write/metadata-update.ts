@@ -10,6 +10,7 @@ import {
   normalizeAdtLanguage,
   rewriteKtdDocument,
 } from '../../adt/ddic-xml.js';
+import { requireDomainFields } from '../../adt/domain-attributes.js';
 import { checkOperation, OperationType } from '../../adt/safety.js';
 import { serviceBindingServices } from '../../adt/service-binding-update.js';
 import {
@@ -60,6 +61,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     const merged = await mergeMetadataWriteProperties(current, type, name, getMetadataWriteProperties(args), cloud);
     if (hasStoredEnvelope(type)) {
       const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
+      if (type === 'DOMA') requireDomainFields(name, root, getMetadataWriteProperties(args));
       if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
       if (type === 'SRVB') merged._services = serviceBindingServices(name, root, getMetadataWriteProperties(args));
       merged._stored = requireStoredEnvelope(type, name, root, {

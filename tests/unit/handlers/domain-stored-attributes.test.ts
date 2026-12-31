@@ -81,6 +81,28 @@ describe('SAPWrite update DOMA', () => {
     expect(calls).toContain('UNLOCK');
   });
 
+  it.each([
+    ['conversionExit', { conversionExit: 'ALPHA' }],
+    ['signExists', { signExists: true }],
+    ['lowercase', { lowercase: true }],
+  ])('refuses when SAP does not send %s, unless the caller gives it', async (field, given) => {
+    stored = SET.replace(new RegExp(`<doma:${field}(?:/>|>[^<]*</doma:${field}>)`), '');
+    expect(stored).not.toBe(SET);
+    const result = await update({ description: 'New text' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(field);
+    expect(result.content[0]!.text).toContain('Nothing was written');
+    expect(puts).toHaveLength(0);
+    expect((await update(given)).isError).toBeUndefined();
+    expect(puts).toHaveLength(1);
+  });
+
+  it('an empty conversion exit is a value', async () => {
+    stored = SET.replace(/<doma:conversionExit(?:\/>|>[^<]*<\/doma:conversionExit>)/, '<doma:conversionExit/>');
+    expect((await update({ description: 'New text' })).isError).toBeUndefined();
+    expect(puts[0]).toContain('<doma:conversionExit></doma:conversionExit>');
+  });
+
   it('SAPRead always has the three fields, null when SAP does not send them', async () => {
     stored = SET.replace(/<doma:(style|ampmFormat|appendExists)>[^<]*<\/doma:\1>/g, '');
     const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });

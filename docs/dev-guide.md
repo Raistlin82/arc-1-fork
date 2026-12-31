@@ -206,7 +206,7 @@ npm run btp:validate
 
 ### Update a domain (DOMA): stored attributes without an input
 
-`src/adt/domain-attributes.ts`, `src/adt/{xml-parser,ddic-xml}.ts`, `src/handlers/write-helpers.ts` (`mergeMetadataWriteProperties`), `tests/unit/handlers/domain-stored-attributes.test.ts` — the update replaces the whole XML, so output style, AM/PM format and append flag are read under the lock and written back. If SAP does not return one, the update is refused: never send a default. 758 and 816 return all three (probe captures), 7.50 has no domain endpoint. Whether SAP keeps `appendExists` as sent is not live-verified.
+`src/adt/domain-attributes.ts`, `src/adt/{xml-parser,ddic-xml}.ts`, `src/handlers/write-helpers.ts` (`mergeMetadataWriteProperties`), `tests/unit/handlers/domain-stored-attributes.test.ts` — the update replaces the whole XML, so output style, AM/PM format and append flag are read under the lock and written back. If SAP does not return one, the update is refused: never send a default. The same holds for `conversionExit`, `signExists` and `lowercase` unless the caller gives them (`requireDomainFields`). 758 and 816 return all three (probe captures), 7.50 has no domain endpoint. Whether SAP keeps `appendExists` as sent is not live-verified.
 
 ### Shared mutation lifecycle
 

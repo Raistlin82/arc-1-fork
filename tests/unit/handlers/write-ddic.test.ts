@@ -327,7 +327,7 @@ describe('SAPWrite handler — DDIC writes', () => {
       const lockBody =
         '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR></CORRNR><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
       const domain =
-        '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:masterLanguage="EN" adtcore:responsible="DEV" adtcore:masterSystem="DEV"><doma:content><doma:outputInformation><doma:style>00</doma:style><doma:ampmFormat>false</doma:ampmFormat></doma:outputInformation><doma:valueInformation><doma:appendExists>false</doma:appendExists></doma:valueInformation></doma:content></doma:domain>';
+        '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:masterLanguage="EN" adtcore:responsible="DEV" adtcore:masterSystem="DEV"><doma:content><doma:outputInformation><doma:style>00</doma:style><doma:ampmFormat>false</doma:ampmFormat><doma:conversionExit/><doma:signExists>false</doma:signExists><doma:lowercase>false</doma:lowercase></doma:outputInformation><doma:valueInformation><doma:appendExists>false</doma:appendExists></doma:valueInformation></doma:content></doma:domain>';
       mockFetch.mockReset();
       mockFetch.mockImplementation(
         (url: string | URL, opts?: { method?: string; headers?: Record<string, string> }) => {
