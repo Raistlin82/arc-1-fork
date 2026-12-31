@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { supportsMessageLanguage } from '../adt/message-class.js';
+import { hasStoredEnvelope } from '../adt/stored-envelope.js';
 
 const messageClassMessageSchema = z.object({
   language: z.never().optional(),
@@ -15,16 +16,17 @@ const deleteMessagesSchema = z
   .optional();
 
 const messages = z.array(messageClassMessageSchema).optional();
-export const messageClassFields = { messages, deleteMessages: deleteMessagesSchema };
+/** Language of the texts in the call. */
+const language = z
+  .string()
+  .refine(supportsMessageLanguage, 'Unsupported language. Use an uppercase two-letter code such as DE.')
+  .optional();
+export const messageClassFields = { language, messages, deleteMessages: deleteMessagesSchema };
 export const batchMessageClassFields = {
   messages,
   language: z.never().optional(),
   deleteMessages: z.custom<never>(() => false, deleteMessagesUsage).optional(),
 };
-export const messageLanguage = z
-  .string()
-  .refine(supportsMessageLanguage, 'Unsupported MSAG language. Use an uppercase two-letter code such as DE.')
-  .optional();
 export function validateMessageClassInput(
   input: {
     action: string;
@@ -35,17 +37,21 @@ export function validateMessageClassInput(
     deleteMessages?: string[];
   },
   ctx: z.RefinementCtx,
+  btp: boolean,
 ) {
   const textsOnly =
     input.action === 'update' &&
     input.messages?.length &&
     !input.deleteMessages?.length &&
     input.description === undefined;
-  if (input.language !== undefined && (input.type !== 'MSAG' || (input.action !== 'create' && !textsOnly))) {
+  const metadataUpdate = input.action === 'update' && hasStoredEnvelope(input.type ?? '');
+  const messageTexts = !btp && input.type === 'MSAG' && (input.action === 'create' || textsOnly);
+  if (input.language !== undefined && !metadataUpdate && !messageTexts) {
     ctx.addIssue({
       code: 'custom',
       path: ['language'],
-      message: 'language requires MSAG create or a messages-only MSAG update.',
+      message:
+        'language requires an update of DOMA, DTEL, TTYP or SRVB, or, on-premise only, MSAG create or a messages-only MSAG update.',
     });
   }
   if (input.deleteMessages?.length && (input.action !== 'update' || input.type !== 'MSAG')) {
@@ -55,7 +61,7 @@ export function validateMessageClassInput(
 
 export function messageClassToolFields(btp: boolean) {
   return {
-    ...(!btp && { language: { type: 'string', pattern: '^[A-Z]{2}$' } }),
+    language: { type: 'string', pattern: '^[A-Z]{2}$' },
     messages: {
       type: 'array',
       description: btp

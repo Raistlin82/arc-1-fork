@@ -20,6 +20,7 @@ import {
   type ServiceBindingCreateParams,
 } from '../adt/ddic-xml.js';
 import { syntaxCheck } from '../adt/devtools.js';
+import { type FixedValue, keepFixedValueTexts, requireStoredDomainAttributes } from '../adt/domain-attributes.js';
 import {
   type BadiImplementationDefinition,
   buildBadiImplementationXml,
@@ -54,6 +55,8 @@ import {
   serverDrivenUnavailableMessage,
   updateServerDrivenObjectSource,
 } from '../adt/server-driven.js';
+import type { ServiceBindingService } from '../adt/service-binding-update.js';
+import type { StoredEnvelope } from '../adt/stored-envelope.js';
 import { tableIndexParentUrl } from '../adt/table-index.js';
 import type { ResolvedFeatures, SystemType } from '../adt/types.js';
 import { escapeXmlAttr } from '../adt/xml-parser.js';
@@ -219,6 +222,8 @@ export function getMetadataWriteProperties(input: Record<string, unknown>): Reco
     conversionExit: input.conversionExit,
     signExists: input.signExists,
     lowercase: input.lowercase,
+    outputStyle: input.outputStyle,
+    ampmFormat: input.ampmFormat,
     fixedValues: input.fixedValues,
     valueTable: input.valueTable,
     typeKind: input.typeKind,
@@ -309,6 +314,8 @@ export async function mergeMetadataWriteProperties(
   }
   if (type === 'DOMA') {
     const existing = await client.getDomain(name);
+    const given = provided.fixedValues as FixedValue[] | undefined;
+    const fixed = given && keepFixedValueTexts(given, existing.fixedValues);
     return {
       _description: existing.description,
       _package: existing.package,
@@ -321,7 +328,14 @@ export async function mergeMetadataWriteProperties(
       conversionExit: provided.conversionExit ?? existing.conversionExit,
       signExists: provided.signExists ?? existing.signExists,
       lowercase: provided.lowercase ?? existing.lowercase,
-      fixedValues: provided.fixedValues ?? existing.fixedValues,
+      ...requireStoredDomainAttributes(name, {
+        outputStyle: (provided.outputStyle as string | undefined) ?? existing.outputStyle,
+        ampmFormat: toBoolean(provided.ampmFormat) ?? existing.ampmFormat,
+        appendExists: existing.appendExists,
+      }),
+      fixedValues: fixed ? fixed.values : existing.fixedValues,
+      _keptTexts: fixed ? fixed.kept : 0,
+      _withoutText: fixed ? fixed.withoutText : [],
       valueTable: provided.valueTable ?? existing.valueTable,
     };
   }
@@ -688,7 +702,8 @@ function buildCreateXmlBody(
 </srvd:srvdSource>`;
     case 'SRVB': {
       const serviceDefinition = String(properties?.serviceDefinition ?? '').trim();
-      if (!serviceDefinition) {
+      const services = properties?._services as ServiceBindingService[] | undefined;
+      if (!serviceDefinition && !services) {
         throw new Error('SRVB create/update requires "serviceDefinition" (referenced SRVD name).');
       }
       const categoryRaw = properties?.category;
@@ -705,6 +720,8 @@ function buildCreateXmlBody(
         odataVersion: properties?.odataVersion ? String(properties.odataVersion) : undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
+        services,
       };
       return buildServiceBindingXml(params);
     }
@@ -740,10 +757,14 @@ function buildCreateXmlBody(
         conversionExit: properties?.conversionExit ? String(properties.conversionExit) : undefined,
         signExists: toBoolean(properties?.signExists),
         lowercase: toBoolean(properties?.lowercase),
+        outputStyle: properties?.outputStyle as string | undefined,
+        ampmFormat: toBoolean(properties?.ampmFormat),
+        appendExists: toBoolean(properties?.appendExists),
         fixedValues,
         valueTable: properties?.valueTable ? String(properties.valueTable) : undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       };
       return buildDomainXml(params);
     }
@@ -766,6 +787,7 @@ function buildCreateXmlBody(
         rowTypeDecimals: properties?.rowTypeDecimals as string | number | undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       });
     }
     case 'ENQU': {
@@ -821,6 +843,7 @@ function buildCreateXmlBody(
         deactivateBIDIFiltering: toBoolean(properties?.deactivateBIDIFiltering),
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       };
       return buildDataElementXml(params);
     }

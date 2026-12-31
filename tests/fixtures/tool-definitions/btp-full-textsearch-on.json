@@ -546,20 +546,23 @@
           "description": "DOMA/DTEL: decimal places"
         },
         "outputLength": {
-          "type": "number",
-          "description": "DOMA: output length"
+          "type": "number"
         },
         "conversionExit": {
           "type": "string",
           "description": "DOMA: conversion exit (e.g., ALPHA)"
         },
         "signExists": {
-          "type": "boolean",
-          "description": "DOMA: signed values allowed"
+          "type": "boolean"
         },
         "lowercase": {
-          "type": "boolean",
-          "description": "DOMA: lowercase characters allowed"
+          "type": "boolean"
+        },
+        "outputStyle": {
+          "type": "string"
+        },
+        "ampmFormat": {
+          "type": "boolean"
         },
         "fixedValues": {
           "type": "array",
@@ -666,6 +669,10 @@
         "changeDocument": {
           "type": "boolean",
           "description": "DTEL: enable change document flag"
+        },
+        "language": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
         },
         "messages": {
           "type": "array",
@@ -911,6 +918,12 @@
                 "type": "boolean"
               },
               "lowercase": {
+                "type": "boolean"
+              },
+              "outputStyle": {
+                "type": "string"
+              },
+              "ampmFormat": {
                 "type": "boolean"
               },
               "fixedValues": {

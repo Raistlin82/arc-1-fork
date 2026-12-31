@@ -9,7 +9,12 @@ import { AdtClient, createClient, mockFetch } from './setup-undici-mock.js';
 const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
 const { resetCachedFeatures } = await import('../../../src/handlers/feature-cache.js');
 const { buildCreateXml } = await import('../../../src/handlers/write-helpers.js');
-const fixture = (name: string) => readFileSync(new URL(`../../fixtures/xml/${name}`, import.meta.url), 'utf8');
+/** Live captures, in the language of the session: an update refuses another original language. */
+const fixture = (name: string) =>
+  readFileSync(new URL(`../../fixtures/xml/${name}`, import.meta.url), 'utf8').replace(
+    'masterLanguage="DE"',
+    'masterLanguage="EN"',
+  );
 const ktd = `<sktd:docu xmlns:sktd="http://www.sap.com/wbobj/texts/sktd" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZDOC" adtcore:description="Original">
 <adtcore:packageRef adtcore:name="$TMP"/><sktd:element><sktd:id>ZDOC</sktd:id><sktd:text>${Buffer.from('Original prose').toString('base64')}</sktd:text><adtcore:objectReference/></sktd:element></sktd:docu>`;
 const cases = [

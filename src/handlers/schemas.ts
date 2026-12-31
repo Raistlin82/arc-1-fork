@@ -1,10 +1,5 @@
 import { extensionReadFields, validateExtensionReadInput } from './extension-input.js';
-import {
-  batchMessageClassFields,
-  messageClassFields,
-  messageLanguage,
-  validateMessageClassInput,
-} from './message-class-input.js';
+import { batchMessageClassFields, messageClassFields, validateMessageClassInput } from './message-class-input.js';
 
 /**
  * Zod v4 input schemas for all 12 MCP tools.
@@ -462,6 +457,18 @@ export { SAPQuerySchema, SAPQuerySchemaBtp } from './query-input.js';
 // Exported so tests/unit/handlers/schemas.test.ts can derive its read/write
 // symmetry guard from a single source of truth (audit Plan B / PR #224).
 
+const domainOutputFields = {
+  outputLength: z.coerce.number().optional(),
+  conversionExit: z.string().optional(),
+  signExists: looseOptionalBoolean,
+  lowercase: looseOptionalBoolean,
+  outputStyle: z
+    .string()
+    .regex(/^\d\d$/)
+    .optional(),
+  ampmFormat: looseOptionalBoolean,
+};
+
 const ddicFixedValueSchema = z.object({
   low: z.string().max(10, 'Domain fixed-value low is limited to 10 characters (DD07L-DOMVALUE_L). Use a shorter code.'),
   high: z
@@ -517,8 +524,9 @@ function validateSapWriteInput(
     rowTypeDecimals?: number;
   },
   ctx: z.RefinementCtx,
+  btp = false,
 ): void {
-  validateMessageClassInput(input, ctx);
+  validateMessageClassInput(input, ctx, btp);
   if (input.type === 'TABL/DTT' && input.action !== 'update') {
     ctx.addIssue({
       code: 'custom',
@@ -693,10 +701,7 @@ const batchObjectSchemaOnprem = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -750,10 +755,7 @@ const batchObjectSchemaBtp = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -848,10 +850,7 @@ export const SAPWriteSchema = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -872,7 +871,6 @@ export const SAPWriteSchema = z
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
     ...messageClassFields,
-    language: messageLanguage,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),
@@ -960,10 +958,7 @@ export const SAPWriteSchemaBtp = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -1013,7 +1008,7 @@ export const SAPWriteSchemaBtp = z
   })
   .strict()
   .superRefine((input, ctx) => {
-    validateSapWriteInput(input, ctx);
+    validateSapWriteInput(input, ctx, true);
     if (input.action === 'edit_text_symbols' && input.type !== 'CLAS') {
       ctx.addIssue({ code: 'custom', path: ['type'], message: 'BTP edit_text_symbols requires type=CLAS.' });
     }

@@ -20,7 +20,7 @@ describe('metadata update package', () => {
       return Promise.resolve(
         mockResponse(
           200,
-          '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZDOMAIN"><adtcore:packageRef adtcore:name="ZREAL"/></doma:domain>',
+          '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZDOMAIN" adtcore:masterLanguage="EN" adtcore:responsible="DEV" adtcore:masterSystem="DEV"><adtcore:packageRef adtcore:name="ZREAL"/><doma:content><doma:outputInformation><doma:style>00</doma:style><doma:ampmFormat>false</doma:ampmFormat><doma:conversionExit/><doma:signExists>false</doma:signExists><doma:lowercase>false</doma:lowercase></doma:outputInformation><doma:valueInformation><doma:appendExists>false</doma:appendExists></doma:valueInformation></doma:content></doma:domain>',
           { 'x-csrf-token': 'T' },
         ),
       );

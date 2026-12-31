@@ -100,7 +100,7 @@ it.each([
   { language: 'DE', action: 'delete' },
   { language: 'DE', deleteMessages: ['002'] },
   { language: 'DE', description: 'new' },
-  { language: 'DE', type: 'DOMA' },
+  { language: 'DE', type: 'TABL' },
   { language: 'DE', messages: [] },
   { action: 'batch_create', objects: [{ type: 'MSAG', name: 'ZMSG', language: 'DE' }] },
 ])('rejects unsupported language usage before I/O %j', async (args) => {

@@ -322,7 +322,7 @@ approval. `SAPDiagnose` remains mixed and hyperfocused `SAP` remains unannotated
 | `TTYP` | DDIC table type (on-prem and BTP where discovered). Returns `name`, `description`, `package`, `rowType`, `rowTypeKind`, `rowTypeLength`, `rowTypeDecimals`, `accessType`, `keyKind`, `keyDefinition`, `keyAlias`, ordered `keyComponents`, `secondaryKeysAllowed`, and `secondaryKeys`. Each secondary key has `name`, `access`, `definition`, ordered `components`, and `description` when maintained in SAP. `secondaryKeysAllowed` reports SAP's Further Secondary Keys setting for type genericity. With `notSpecified`, the primary key determines whether the type is generic with respect to secondary keys. `plainStandardTable` describes whether access, keys, and initial row count match the standard definition used by [table type updates](#table-type-updates). |
 | `ENQU` | DDIC lock object (on-prem and BTP; `ENQU/DL` accepted). Returns `{name, description, package, version, allowRFC, primaryTable, secondaryTables, lockParameters, lockModules}` — tables carry `{tableName, lockMode}`, parameters `{parameterName, tableName, fieldName, parameterWanted}`, and `lockModules` lists the generated `ENQUEUE_`/`DEQUEUE_` function modules. Omitted `version` returns SAP's developer view. Written via `SAPWrite(type="ENQU")` — see [Lock object writes](#lock-object-writes-enqu). |
 | `VIEW` | DDIC view |
-| `DOMA` | Domain metadata (structured JSON: data type, length, fixed values, value table) |
+| `DOMA` | Domain metadata (structured JSON: data type, length, fixed values, value table, and the stored `outputStyle`, `ampmFormat` and `appendExists`, always present, `null` when SAP does not send them) |
 | `DTEL` | Data element metadata (structured JSON: type, labels and their reserved lengths, search help and its parameter, SET/GET parameter, change-document and bidi flags, and `deactivateInputHistory`). Omitted `version` and `auto` return SAP's developer view so pending drafts remain visible; explicit `active` or `inactive` is passed to SAP. |
 | `SHLP` | On-prem search-help interface metadata (`SHLP/DH` accepted): active only, partial coverage, description, optional package and parameters with types/import/export flags. Selection-method/exit headers, collective assignments, positions/defaults and appends are explicitly missing. Unnamed SAP responses are errors, not empty definitions. Omit format/version or use `text`/`active`; inactive/auto and source options are refused. |
 | `AUTH` | Authorization field metadata (structured JSON: role name, check table, domain, conversion exit, org-level info) |
@@ -831,6 +831,8 @@ the operation stops.
 | `length` | number | No | DOMA/DTEL: data type length |
 | `decimals` | number | No | DOMA/DTEL: decimal places |
 | `outputLength` | number | No | DOMA: output length |
+| `outputStyle` | string | No | DOMA: output style, two digits as SAPRead returns it (`00` when omitted on `create`) |
+| `ampmFormat` | boolean | No | DOMA: times in 12-hour format. The `appendExists` of SAPRead is not an input: SAP sets it when a fixed value append of its own is activated, and the values of the appends are in `fixedValues` too |
 | `conversionExit` | string | No | DOMA: conversion exit (e.g., `ALPHA`) |
 | `signExists` | boolean | No | DOMA: whether signed values are allowed |
 | `lowercase` | boolean | No | DOMA: whether lowercase characters are allowed |
@@ -854,13 +856,13 @@ the operation stops.
 | `deactivateInputHistory` | boolean | No | DTEL: `true` disables SAP GUI input history for fields using the data element; `false` does not suppress it |
 | `changeDocument` | boolean | No | DTEL: change document flag |
 | `messages` | array | No | MSAG: message entries (`[{number, shortText}]`) for `create`, `update`, or each `batch_create` entry — `number` is a string of 1–3 digits (`000`–`999`, e.g., `"001"`; SAP pads shorter values to 3 digits) and any other value is refused before the first SAP call, `shortText` is the message text (max 73 chars). On `update` the entries are merged by number: they add or overwrite, and never delete omitted messages |
-| `language` | string | No | Single-target on-premise MSAG only. Uppercase language code such as `DE` or `EN`. Sets the original language on `create` or the text language on a messages-only `update`. Omit to use `SAP_LANGUAGE`. |
+| `language` | string | No | Language of the texts in the call, uppercase such as `DE`. MSAG (single-target on-premise): sets the original language on `create` or the text language on a messages-only `update`; omit to use `SAP_LANGUAGE`. DOMA, DTEL, TTYP and SRVB `update`: required when the call has texts and the original language of the object is not `SAP_LANGUAGE`; it must be that original language. |
 | `deleteMessages` | string[] | No | MSAG update only. Deletes existing message numbers (1–3 digits). Can be combined with `messages` when the numbers are disjoint. |
 | `serviceDefinition` | string | No | SRVB: referenced service definition name (SRVD). Required for SRVB create. |
 | `bindingType` | string | No | SRVB: binding type (default `ODATA`) |
 | `odataVersion` | string | No | SRVB OData protocol version, `V2` (default) or `V4`; overrides the value inferred from `bindingType`. |
 | `category` | string | No | SRVB: binding category (`0` = UI, `1` = Web API; default `0`) |
-| `version` | string | No | SRVB: service version for binding metadata (default `0001`) |
+| `version` | string | No | SRVB: service version for binding metadata (default `0001` on create). On update it names the stored version to change, required when there are several; ARC-1 does not add or rename versions. |
 | `refObjectType` | string | No | Required for SKTD/KTD create: parent ADT type/subtype such as `DDLS/DF`, `BDEF/BDO`, `SRVD/SRV`, `DEVC/K`, `SMBC/TYP` (Business Configuration Maintenance Object), `RONT/ROT` (SAP Object Type, where SAP supports KTDs on this parent), or `SOD1`/`SOD2` (API package / API package assignment). |
 | `refObjectName` | string | No | SKTD/KTD create: documented parent name; defaults to `name`. |
 | `refObjectDescription` | string | No | SKTD/KTD create: optional parent description. Omitted or blank values leave the XML attribute unset. |
@@ -938,6 +940,16 @@ This writes the BCMO’s KTD. Read the parent’s native JSON with
 **KTD node routing:** Copy a node name from the SAPRead index into a `## <node>` section or `shortTexts[].node`. Exact full IDs take precedence; case-insensitive IDs and names must identify one element. If several elements match, use the exact full ID printed in the error or index. An update merges only the addressed nodes. Create/update responses list changed nodes and headings kept as prose. Use `dryRun=true` to inspect that report before writing. Duplicate-ID documents remain readable through SAPRead, grep, and SAPContext; their read context explains that writes are unavailable because the elements cannot be addressed separately.
 
 Keep edits above the read-only metadata marker in a complete SAPRead result. For a root-only H2 edit, keep that context so the root heading is distinguishable from a visible Markdown title. When only the root has documentation, a bare body without its routing H2 also works. Ordinary unmatched headings remain prose and are reported; a node-shaped typo aborts the update. Prefix a reserved prose heading with one backslash (`\## …`) to keep it inside the current node.
+
+DOMA, DTEL, SRVB and TTYP updates keep SAP's original language and ABAP language version, and the origin
+system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value.
+When the original language is not `SAP_LANGUAGE`, ARC-1 updates the object in a session of its original language, as ADT
+does. If the call has texts (description, labels, texts of fixed values), it must say with `language` that they are in the
+original language; otherwise ARC-1 refuses before it writes, because they would become the original texts. It also
+refuses when SAP does not answer in that language. A fixed value that SAP already has (same `low` and `high`) and that comes
+without `description` keeps its stored text, and the answer says how many; `description: ""` deletes it. A new value without
+`description` is refused when the original language is another one.
+A domain with fixed value appends (`appendExists: true`) is not updated: SAP does not say which values are its own.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,
 read the current editable metadata after acquiring the SAP lock, then merge and

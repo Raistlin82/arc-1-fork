@@ -1,3 +1,4 @@
+import { DOMAIN_OUTPUT_ITEM_PROPERTIES, DOMAIN_OUTPUT_PROPERTIES } from './domain-input.js';
 import { extensionReadProperties } from './extension-input.js';
 import { messageClassToolFields } from './message-class-input.js';
 
@@ -758,10 +759,7 @@ export function getToolDefinitions(
           ...TABLE_TYPE_DIMENSION_TOOL_PROPERTIES,
           length: { type: 'number', description: 'DOMA/DTEL: data type length' },
           decimals: { type: 'number', description: 'DOMA/DTEL: decimal places' },
-          outputLength: { type: 'number', description: 'DOMA: output length' },
-          conversionExit: { type: 'string', description: 'DOMA: conversion exit (e.g., ALPHA)' },
-          signExists: { type: 'boolean', description: 'DOMA: signed values allowed' },
-          lowercase: { type: 'boolean', description: 'DOMA: lowercase characters allowed' },
+          ...DOMAIN_OUTPUT_PROPERTIES,
           fixedValues: {
             type: 'array',
             description: 'DOMA: fixed value ranges',
@@ -918,10 +916,7 @@ export function getToolDefinitions(
                 ...TABLE_TYPE_DIMENSION_TOOL_PROPERTIES,
                 length: { type: 'number' },
                 decimals: { type: 'number' },
-                outputLength: { type: 'number' },
-                conversionExit: { type: 'string' },
-                signExists: { type: 'boolean' },
-                lowercase: { type: 'boolean' },
+                ...DOMAIN_OUTPUT_ITEM_PROPERTIES,
                 fixedValues: {
                   type: 'array',
                   items: {

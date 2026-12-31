@@ -15,6 +15,7 @@
  */
 
 import { XMLParser } from 'fast-xml-parser';
+import { storedDomainAttributes } from './domain-attributes.js';
 import { AdtApiError } from './errors.js';
 import type {
   AdtSearchResult,
@@ -688,6 +689,7 @@ export function parseDomainMetadata(xml: string): DomainInfo {
     conversionExit: String(outputInfo.conversionExit ?? ''),
     signExists: String(outputInfo.signExists ?? '') === 'true',
     lowercase: String(outputInfo.lowercase ?? '') === 'true',
+    ...storedDomainAttributes(outputInfo, valueInfo),
     valueTable: String(valueTableRef['@_name'] ?? ''),
     fixedValues,
     package: String(pkgRef['@_name'] ?? ''),

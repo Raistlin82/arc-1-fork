@@ -60,7 +60,8 @@ const BUDGETS = {
   // "reference" as a transport id, and a malformed escape threw away the whole feed
   // (docs/plans/2026-08-03-transport-diff.md).
   // -25: parseXml decodes entities itself, so the per-parser decodes went away.
-  'src/adt/xml-parser.ts': 1537, // Revision feed split; includes 12 lines from upstream #1007 name normalization.
+  // +2: stored domain attributes; the parser itself lives in domain-attributes.ts.
+  'src/adt/xml-parser.ts': 1539, // Revision feed split; includes 12 lines from upstream #1007 name normalization.
   // diagnostics.ts gained the ABAP trace-request engine (#508) + the OData perf probe + CDS Show-SQL (#509)
   // + ST05 SQL-trace control (#510) + clientWait split. Split out a perf/trace module if it grows much further.
   // +88 for dump paging: SAP caps the dumps feed at 100 entries and ignores $skip, so listDumps walks
@@ -100,7 +101,7 @@ const BUDGETS = {
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
   // Fork +8: the CSRF challenge is reported on AdtApiError, for writes that are never replayed (ADR-0019).
   // Fork: logon renewal and audit for writes answered with a redirect or 421; rules in unconfirmed-write.ts and non-adt-answer.ts.
-  'src/adt/http.ts': 1709, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1713, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.
@@ -111,7 +112,7 @@ const BUDGETS = {
   // +8: arc-1/embed per-caller client hook and its per-user probe flag.
   // +3: the hook runs before every other identity branch.
   // Fork: a check before the startup probe, and a new one after an outage of SAP; rules in startup-probe-retry.ts.
-  'src/server/server.ts': 1522,
+  'src/server/server.ts': 1523,
 };
 
 const DEFAULT_SRC = 1500;

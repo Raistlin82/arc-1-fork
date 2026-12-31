@@ -1,14 +1,26 @@
 /** Full XML replacements must merge the current metadata under the SAP lock. */
 import type { AdtClient } from '../../adt/client.js';
 import { lockObject, unlockObject, updateObject } from '../../adt/crud.js';
+import { requireDataElementFields } from '../../adt/data-element-fields.js';
 import {
   formatKtdWriteReport,
   type KtdShortText,
   type KtdWriteReport,
   type MessageClassMessage,
+  normalizeAdtLanguage,
   rewriteKtdDocument,
 } from '../../adt/ddic-xml.js';
+import { requireDomainFields } from '../../adt/domain-attributes.js';
 import { checkOperation, OperationType } from '../../adt/safety.js';
+import { serviceBindingServices } from '../../adt/service-binding-update.js';
+import {
+  hasStoredEnvelope,
+  OriginalLanguageError,
+  readStoredRoot,
+  requireFixedValueTexts,
+  requireStoredEnvelope,
+  requireTextLanguage,
+} from '../../adt/stored-envelope.js';
 import { logger } from '../../server/logger.js';
 import { getCachedFeatures } from '../feature-cache.js';
 import { type ToolResult, textResult } from '../shared.js';
@@ -22,11 +34,18 @@ import {
 import type { SapWriteContext } from './context.js';
 import { verifySavedMessages } from './message-class.js';
 
+function keptTexts(count: unknown): string {
+  if (typeof count !== 'number' || count === 0) return '';
+  return ` Kept the stored text of ${count} fixed value${count === 1 ? '' : 's'}.`;
+}
+
 export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?: string): Promise<ToolResult> {
   const { client, args, config, type, name, objectUrl, transport, invalidateWrittenObject } = ctx;
   const language = args.language as string | undefined;
+  // Routes to several systems do not admit the argument (multi-target-write-surface.ts).
+  const canDeclare = !client.safety.multiTargetWrite && !config.targetId;
   const dryRun = type === 'SKTD' && args.dryRun === true;
-  const prepare = async (current: AdtClient) => {
+  const prepare = async (current: AdtClient, originalLanguage?: string) => {
     if (type === 'SKTD') {
       // Omit version: the editable envelope includes pending node changes. An
       // explicit active read would revert them on the next update (2026-09-02).
@@ -47,8 +66,24 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       };
     }
     const cloud = resolveWriteSystemType(config, current) === 'btp';
-    if (cloud && language) throw new Error('MSAG language requires a single on-premise target.');
+    if (cloud && language && type === 'MSAG') throw new Error('MSAG language requires a single on-premise target.');
     const merged = await mergeMetadataWriteProperties(current, type, name, getMetadataWriteProperties(args), cloud);
+    if (hasStoredEnvelope(type)) {
+      const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
+      if (type === 'DOMA') requireDomainFields(name, root, getMetadataWriteProperties(args));
+      if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
+      if (type === 'SRVB') merged._services = serviceBindingServices(name, root, getMetadataWriteProperties(args));
+      const stored = requireStoredEnvelope(type, name, root, {
+        cloud,
+        // Nothing but SAP's answer proves that it accepted another language for this session.
+        language: originalLanguage ? undefined : normalizeAdtLanguage(config.language),
+      });
+      requireTextLanguage(type, name, stored.masterLanguage, args, { sameAsSession: true, canDeclare });
+      if (originalLanguage && type === 'DOMA') {
+        requireFixedValueTexts(name, originalLanguage, merged._withoutText as string[], canDeclare);
+      }
+      merged._stored = stored;
+    }
     const body = buildCreateXml(
       type,
       name,
@@ -67,18 +102,20 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       body,
       preserved,
       masterLanguage: merged._masterLanguage as string | undefined,
-      result: textResult(`Successfully updated ${type} ${name}.`),
+      result: textResult(
+        `Successfully updated ${type} ${name}.${originalLanguage ? ` Texts are in its original language ${originalLanguage}.` : ''}${keptTexts(merged._keptTexts)}`,
+      ),
     };
   };
 
   // A preview validates the same transformation without reserving a snapshot.
   if (dryRun) return (await prepare(client)).result;
   checkOperation(client.safety, OperationType.Update, 'MetadataUpdate');
-  return client.withStatefulSession(async (current) => {
+  const update = async (current: AdtClient, originalLanguage?: string) => {
     const lock = await lockObject(current.http, current.safety, objectUrl, 'MODIFY', getCachedFeatures()?.abapRelease);
     let writeAttempted = false;
     try {
-      const { body, preserved = [], result, masterLanguage } = await prepare(current);
+      const { body, preserved = [], result, masterLanguage } = await prepare(current, originalLanguage);
       writeAttempted = true;
       await updateObject(
         current.http,
@@ -108,5 +145,14 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
         }
       }
     }
-  });
+  };
+  try {
+    return await client.withStatefulSession((current) => update(current));
+  } catch (error) {
+    if (!(error instanceof OriginalLanguageError)) throw error;
+    // Nothing was written and the lock is free: do it all again as ADT does, in the language of the object.
+    const { originalLanguage } = error;
+    requireTextLanguage(type, name, originalLanguage, args, { sameAsSession: false, canDeclare });
+    return client.withStatefulSession((current) => update(current, originalLanguage), originalLanguage);
+  }
 }

@@ -5,6 +5,8 @@
  * structured XML payloads on create/update.
  */
 
+import { type ServiceBindingService, servicesXml } from './service-binding-update.js';
+import type { StoredEnvelope } from './stored-envelope.js';
 import type { MessageClassMessage } from './types.js';
 import { escapeXmlAttr, getNestedArray, parseXml } from './xml-parser.js';
 
@@ -25,12 +27,18 @@ export interface DomainCreateParams {
   conversionExit?: string;
   signExists?: boolean;
   lowercase?: boolean;
+  /** Stored values carried through an update; a new domain starts with SAP's initial ones. */
+  outputStyle?: string;
+  ampmFormat?: boolean;
+  appendExists?: boolean;
   fixedValues?: DomainFixedValue[];
   valueTable?: string;
   /** ADT master/original language (2-char, e.g. "DE"). Defaults to "EN" when unset. */
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
 }
 
 export interface DataElementCreateParams {
@@ -65,6 +73,8 @@ export interface DataElementCreateParams {
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language` and `responsible`. */
+  stored?: StoredEnvelope;
 }
 
 export interface PackageCreateParams {
@@ -100,6 +110,10 @@ export interface ServiceBindingCreateParams {
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
+  /** Update only: every stored service and version, instead of `serviceDefinition` and `version`. */
+  services?: ServiceBindingService[];
 }
 
 /**
@@ -231,13 +245,31 @@ function formatLabelLength(label: string, maxLength: number, explicitLength?: nu
   return String(Math.min(label.length, maxLength)).padStart(2, '0');
 }
 
+/** Administrative root attributes: SAP's own on an update (`stored`), new ones on a create. */
+function adminAttributes(
+  params: { language?: string; responsible?: string; stored?: StoredEnvelope },
+  originIndent?: string,
+) {
+  const { stored } = params;
+  const responsible = adtResponsibleAttr(params.responsible);
+  if (!stored) {
+    const origin = originIndent === undefined ? '' : `${originIndent}adtcore:masterSystem="H00"`;
+    return { masterLanguage: normalizeAdtLanguage(params.language), rest: `${origin}${responsible}` };
+  }
+  const attribute = (name: string, value: string | undefined) =>
+    value === undefined ? '' : ` adtcore:${name}="${escapeXmlAttr(value)}"`;
+  return {
+    masterLanguage: escapeXmlAttr(stored.masterLanguage),
+    rest: `${attribute('abapLanguageVersion', stored.abapLanguageVersion)}${attribute('masterSystem', stored.masterSystem)}${responsible}`,
+  };
+}
+
 function boolToXml(value: boolean | undefined): string {
   return value ? 'true' : 'false';
 }
 
 export function buildDomainXml(params: DomainCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params, '\n             ');
   const fixedValues = params.fixedValues ?? [];
   const valueTable = params.valueTable?.trim();
   const fixValuesXml =
@@ -262,8 +294,7 @@ export function buildDomainXml(params: DomainCreateParams): string {
              adtcore:description="${escapeXmlAttr(params.description)}"
              adtcore:name="${escapeXmlAttr(params.name)}"
              adtcore:type="DOMA/DD"
-             adtcore:masterLanguage="${masterLanguage}"
-             adtcore:masterSystem="H00"${responsibleAttr}>
+             adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <doma:content>
     <doma:typeInformation>
@@ -273,15 +304,15 @@ export function buildDomainXml(params: DomainCreateParams): string {
     </doma:typeInformation>
     <doma:outputInformation>
       <doma:length>${formatLength(params.outputLength ?? params.length, 6)}</doma:length>
-      <doma:style>00</doma:style>
+      <doma:style>${escapeXmlAttr(params.outputStyle ?? '00')}</doma:style>
       <doma:conversionExit>${escapeXmlAttr(params.conversionExit ?? '')}</doma:conversionExit>
       <doma:signExists>${boolToXml(params.signExists)}</doma:signExists>
       <doma:lowercase>${boolToXml(params.lowercase)}</doma:lowercase>
-      <doma:ampmFormat>false</doma:ampmFormat>
+      <doma:ampmFormat>${boolToXml(params.ampmFormat)}</doma:ampmFormat>
     </doma:outputInformation>
     <doma:valueInformation>
 ${valueTable ? `      <doma:valueTableRef adtcore:type="TABL/DT" adtcore:name="${escapeXmlAttr(valueTable)}"/>` : ''}
-      <doma:appendExists>false</doma:appendExists>
+      <doma:appendExists>${boolToXml(params.appendExists)}</doma:appendExists>
 ${fixValuesXml}
     </doma:valueInformation>
   </doma:content>
@@ -326,6 +357,8 @@ export interface TableTypeCreateParams {
   rowTypeDecimals?: string | number;
   language?: string;
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
 }
 
 /**
@@ -336,8 +369,7 @@ export interface TableTypeCreateParams {
  * options not yet exposed). See docs/research/abap-types/types/ttyp.md.
  */
 export function buildTableTypeXml(params: TableTypeCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params);
   const rowType = params.rowType.trim().toUpperCase();
   // TTYP_BUILTIN_ROW_TYPES is a best-effort heuristic for AUTO-DETECTION ONLY (when the caller omits
   // rowTypeKind). It must not gate an EXPLICIT rowTypeKind: SAP adds built-in types over releases
@@ -382,7 +414,7 @@ export function buildTableTypeXml(params: TableTypeCreateParams): string {
                 adtcore:description="${escapeXmlAttr(params.description)}"
                 adtcore:name="${escapeXmlAttr(params.name)}"
                 adtcore:type="TTYP/DA"
-                adtcore:masterLanguage="${masterLanguage}"${responsibleAttr}>
+                adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <ttyp:rowType>${rowTypeXml}</ttyp:rowType>
   <ttyp:initialRowCount>00000</ttyp:initialRowCount>
@@ -556,8 +588,7 @@ export function buildMessageClassXml(params: MessageClassCreateParams): string {
 }
 
 export function buildDataElementXml(params: DataElementCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params, '\n            ');
   const typeKind = params.typeKind ?? (params.dataType ? 'predefinedAbapType' : 'domain');
   const shortLabel = params.shortLabel ?? '';
   const mediumLabel = params.mediumLabel ?? '';
@@ -571,8 +602,7 @@ export function buildDataElementXml(params: DataElementCreateParams): string {
             adtcore:description="${escapeXmlAttr(params.description)}"
             adtcore:name="${escapeXmlAttr(params.name)}"
             adtcore:type="DTEL/DE"
-            adtcore:masterLanguage="${masterLanguage}"
-            adtcore:masterSystem="H00"${responsibleAttr}>
+            adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <dtel:dataElement xmlns:dtel="http://www.sap.com/adt/dictionary/dataelements">
     <dtel:typeKind>${escapeXmlAttr(typeKind)}</dtel:typeKind>
@@ -649,24 +679,23 @@ export function buildServiceBindingXml(params: ServiceBindingCreateParams): stri
   const category = params.category ?? normalized.category ?? '0';
   // Explicit odataVersion from params takes precedence, then parsed from bindingType
   const odataVersion = params.odataVersion?.trim().toUpperCase() || normalized.odataVersion;
-  const serviceVersion = params.version?.trim() || '0001';
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
-
+  const admin = adminAttributes(params);
+  const services = params.services ?? [
+    {
+      name: params.name,
+      versions: [{ version: params.version?.trim() || '0001', serviceDefinition: params.serviceDefinition }],
+    },
+  ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings"
                      xmlns:adtcore="http://www.sap.com/adt/core"
                      adtcore:description="${escapeXmlAttr(params.description)}"
                      adtcore:name="${escapeXmlAttr(params.name)}"
                      adtcore:type="SRVB/SVB"
-                     adtcore:language="${masterLanguage}"
-                     adtcore:masterLanguage="${masterLanguage}"${responsibleAttr}>
+                     adtcore:language="${admin.masterLanguage}"
+                     adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
-  <srvb:services srvb:name="${escapeXmlAttr(params.name)}">
-    <srvb:content srvb:version="${escapeXmlAttr(serviceVersion)}">
-      <srvb:serviceDefinition adtcore:name="${escapeXmlAttr(params.serviceDefinition)}"/>
-    </srvb:content>
-  </srvb:services>
+${servicesXml(services)}
   <srvb:binding srvb:category="${category}" srvb:type="${escapeXmlAttr(normalized.type)}" srvb:version="${escapeXmlAttr(odataVersion)}">
     <srvb:implementation adtcore:name=""/>
   </srvb:binding>
