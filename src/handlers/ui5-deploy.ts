@@ -642,10 +642,22 @@ export async function handleUi5Deploy(
       result = await deployPlace.run(owner, () => deploy(client, config, parsed, args, owner, isPerUserClient));
     }
   } catch (error) {
-    const refusal = request?.sent ? undefined : refusalOf(error);
-    if (!refusal) throw error;
-    const { code, message, fields } = refusal;
-    result = { outcome: 'refused', changed: 'no', code, message, sent: false, ...fields };
+    if (request?.sent) {
+      logger.error('UI5 deployment: a fault after the write was sent', { app: request.app, cause: causeOf(error) });
+      result = {
+        outcome: 'unknown',
+        changed: 'unknown',
+        code: 'unexpected_answer',
+        message: 'The server failed after it sent the request. Read the app back before doing anything else.',
+        sent: true,
+        cause: causeOf(error),
+      };
+    } else {
+      const refusal = refusalOf(error);
+      if (!refusal) throw error;
+      const { code, message, fields } = refusal;
+      result = { outcome: 'refused', changed: 'no', code, message, sent: false, ...fields };
+    }
   }
   const failed = result.outcome === 'refused' || result.outcome === 'unknown';
   return (failed ? errorResult : textResult)(toolJson({ ...base, ...result }));

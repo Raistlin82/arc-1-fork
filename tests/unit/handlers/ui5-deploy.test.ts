@@ -813,6 +813,24 @@ describe('no failure is silent', () => {
     expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ code: 'sap_unreachable', cause: 'ENOTFOUND' });
   });
 
+  it('an unexpected fault after the send is unknown, never a plain error', async () => {
+    sap.writeFault = (_write, save) => {
+      sap.serviceFault = () => new Response('', { status: 500 });
+      vi.spyOn(logger, 'warn').mockImplementationOnce(() => {
+        throw new TypeError('a bug');
+      });
+      return save();
+    };
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({
+      isError: true,
+      outcome: 'unknown',
+      changed: 'unknown',
+      code: 'unexpected_answer',
+      sent: true,
+      cause: 'TypeError',
+    });
+  });
+
   it('logs a read that failed around the write, and the answer says what is not known', async () => {
     const warn = vi.spyOn(logger, 'warn');
     sap.lockCheckBroken = true;
