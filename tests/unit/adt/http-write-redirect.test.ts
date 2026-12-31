@@ -92,6 +92,20 @@ describe.each([
       }
   });
 
+  it.each(['POST', 'PUT', 'DELETE'] as const)('%s answered 304 is an unknown outcome too', async (method) => {
+    reply = (req, res) => void res.writeHead(isWrite(req.method) ? 304 : 200, { 'x-csrf-token': 'T' }).end();
+    const error = await failure(send(client(), method));
+    expect(error).toBeInstanceOf(AdtNetworkError);
+    expect(error.lowLevelCause?.code).toBe('WRITE_NOT_CONFIRMED');
+    expect(error.message).toContain('SAP answered with HTTP 304; the write is not confirmed');
+    expect(writes()).toEqual([`${method} ${PATH}`]);
+  });
+
+  it('a caller that reports the status by itself still gets the 304', async () => {
+    reply = (req, res) => void res.writeHead(isWrite(req.method) ? 304 : 200, { 'x-csrf-token': 'T' }).end();
+    expect((await send(client(), 'PUT', { reportsNotModified: true })).statusCode).toBe(304);
+  });
+
   it('a 201 with a Location header stays a success (ATC and ABAP Unit runs)', async () => {
     reply = (req, res) =>
       void res

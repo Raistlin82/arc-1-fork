@@ -65,7 +65,7 @@ Prima, via Connectivity e diretto con `noReplay`, un rinvio tornava a chi chiama
 | Caso | Risultato, sulle due vie |
 |---|---|
 | 301, 302, 303, 307, 308 su POST, PUT, DELETE | `WRITE_REDIRECTED`, un invio, nessun GET verso l'indirizzo |
-| 304 su una scrittura | non è un rinvio: comportamento invariato |
+| 304 su una scrittura | `WRITE_NOT_CONFIRMED`; i salvataggi server-driven lo dicono da soli, con lo stato del lock |
 | 421 e 302 attraverso un proxy `HTTP_PROXY` | stessi errori, un invio |
 | 201 con `Location` (esecuzioni ATC e ABAP Unit) | resta valido |
 | Lettura limitata via POST (`attemptBudget`) | resta l'errore con stato 3xx |
@@ -119,7 +119,8 @@ vuoto di SAP (`<objectReferences/>`, `<resultList/>`…) resta una risposta vali
   oggetto, albero dei pacchetti, completamento, testi.
 
 Controprova di questa parte: senza il controllo dei 3xx 43 rosse, delle pagine 50, della pagina di accesso 8, del corpo
-vuoto 4, dei veri file HTML 2, della pagina del dispatcher 2, del rinnovo dell'accesso 11, dell'arresto delle estensioni una.
+vuoto 4, dei veri file HTML 2, della pagina del dispatcher 2, del rinnovo dell'accesso 11, dell'arresto delle estensioni una. Senza il documento obbligatorio 44, senza il segnale
+del sorgente vuoto 8, dell'include vuoto 2, della risposta vuota nella probe 2. Senza il controllo del 304 6.
 
 ## Controprova
 

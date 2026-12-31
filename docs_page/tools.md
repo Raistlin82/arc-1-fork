@@ -875,7 +875,7 @@ complete an uncertain creation automatically.
 **One send per write, and never a redirect as success:** the HTTP library would send a POST, PUT or DELETE again
 by itself on HTTP 421, and would follow a redirect and return the logon page as the answer. ARC-1 does neither, on
 direct connections and through the Connectivity proxy. The error names `SECOND_SEND_BLOCKED` (421) or
-`WRITE_REDIRECTED` (any 3xx except 304) with the HTTP status, never the target of the redirect. The outcome is not known: read
+`WRITE_REDIRECTED` (any 3xx; `WRITE_NOT_CONFIRMED` for 304) with the HTTP status, never the target of the redirect. The outcome is not known: read
 the state back before repeating the change. The next call logs on again; the write itself is never repeated. HTTP 200
 with the SAP logon page is an error 401 too. Reads by POST follow the same rules, except bounded analyses, which
 keep their own redirect error.

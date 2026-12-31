@@ -1530,7 +1530,7 @@ undici's fetch repeats a request by itself on 421 and follows redirects, below `
 The answer is refused in `doFetch` after `storeCookies`, or a context opened by it is never closed.
 A redirect renews the logon for the next call, but a stateful session keeps its cookies: the unlock needs them; its owner renews when the session closes.
 Bounded reads (`attemptBudget`) keep `AdtApiError` with the 3xx status: `extension-discovery.ts` and the live-relations hint read it.
-A 304 is not a redirect: server-driven saves handle it.
+A 304 on a write is `WRITE_NOT_CONFIRMED`, except where the caller sets `reportsNotModified` (server-driven saves, which add the state of the lock).
 Test the forward proxy too: undici's proxy agents rewrite the handler they get.
 A new write action needs a row in `write-redirect-table.test.ts`.
 
