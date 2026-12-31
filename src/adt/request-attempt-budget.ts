@@ -48,7 +48,7 @@ export class RequestAttemptBudget {
  * Dispatcher for one fetch that must reach SAP once. Fetch repeats a request by itself on 421 (Misdirected
  * Request), below every retry switch; the second send fails here, so the outcome stays "unknown".
  */
-export function singleSendDispatcher(base: Dispatcher = getGlobalDispatcher()): Dispatcher {
+function singleSendDispatcher(base: Dispatcher): Dispatcher {
   let sent = false;
   return base.compose((dispatch) => (options, handler) => {
     if (sent) {
@@ -59,6 +59,18 @@ export function singleSendDispatcher(base: Dispatcher = getGlobalDispatcher()): 
     sent = true;
     return dispatch(options, handler);
   });
+}
+
+/** The dispatcher option of one fetch; writes that must not be repeated get one that sends once. */
+export function sendDispatcher(
+  base: Dispatcher | undefined,
+  modifying: boolean,
+  options?: AdtRequestOptions,
+): { dispatcher?: Dispatcher } {
+  if (modifying && (options?.noReplay || options?.retryTransientErrors === false)) {
+    return { dispatcher: singleSendDispatcher(base ?? getGlobalDispatcher()) };
+  }
+  return base ? { dispatcher: base } : {};
 }
 
 /** Count below Fetch's internal 421 replay; preserve the existing dispatcher/TLS configuration. */

@@ -36,7 +36,7 @@ import { parseRetryAfter } from './http-retry-after.js';
 import { prepareDataPreviewWireBody } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
-import { fetchWithAttemptBudget, singleSendDispatcher } from './request-attempt-budget.js';
+import { fetchWithAttemptBudget, sendDispatcher } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
 import { hasSecuritySessionCookie, SecuritySessionGate } from './security-session-gate.js';
 import type { Semaphore } from './semaphore.js';
@@ -1543,7 +1543,6 @@ export class AdtHttpClient {
         (options?.fetchTimeoutMs === undefined
           ? undefined
           : (this.longOperationDispatcher ??= new Agent({ headersTimeout: 0, bodyTimeout: 0 })));
-      const oneSend = isModifyingMethod(method) && (options?.noReplay || options?.retryTransientErrors === false);
       response = (await fetchWithAttemptBudget(
         url,
         {
@@ -1553,7 +1552,7 @@ export class AdtHttpClient {
           signal: requestSignal(options),
           // Automatic redirects would send outside the caller's allowance or replay a no-replay mutation.
           ...(options?.attemptBudget || (options?.noReplay && method !== 'GET') ? { redirect: 'manual' as const } : {}),
-          ...(oneSend ? { dispatcher: singleSendDispatcher(dispatcher) } : dispatcher ? { dispatcher } : {}),
+          ...sendDispatcher(dispatcher, isModifyingMethod(method), options),
         },
         options?.attemptBudget,
       ).catch((error: unknown) => rethrowProxyConnectError(error, dispatcher))) as Response;
