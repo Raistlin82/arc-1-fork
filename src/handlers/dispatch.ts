@@ -18,7 +18,7 @@ import {
   classifySapDomainError,
 } from '../adt/errors.js';
 import { IAM_DEFINITIONS } from '../adt/iam-definition-type.js';
-import { AdtAnalysisDeadlineError, AdtRequestBudgetError } from '../adt/request-attempt-budget.js';
+import { AdtAnalysisDeadlineError, AdtRequestBudgetError, SECOND_SEND_BLOCKED } from '../adt/request-attempt-budget.js';
 /**
  * Scope required for each tool.
  *
@@ -466,6 +466,9 @@ function buildBaseErrorMessage(
     }
     if (err.isCancelled) {
       return `${message}\n\nHint: The SAP request was cancelled. Submitted work may continue in SAP; check its state before retrying.`;
+    }
+    if (err.lowLevelCause?.code === SECOND_SEND_BLOCKED) {
+      return `${message}\n\nHint: SAP received the request once and its outcome is not known. If it was a change, read the state back in SAP before repeating it.`;
     }
     if (tool === 'SAPRead' && String(args.type ?? '').toUpperCase() === 'SYSTEM') {
       return (

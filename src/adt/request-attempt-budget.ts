@@ -1,4 +1,4 @@
-import { fetch, getGlobalDispatcher, type RequestInit } from 'undici';
+import { type Dispatcher, fetch, getGlobalDispatcher, type RequestInit } from 'undici';
 import { AdtNetworkError } from './errors.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 
@@ -42,6 +42,29 @@ export class RequestAttemptBudget {
     if (this.used >= this.limit) throw new AdtRequestBudgetError(this.limit);
     this.used++;
   }
+}
+
+/** Error code of a write that fetch wanted to send twice; SAP has the first one, so its outcome is not known. */
+export const SECOND_SEND_BLOCKED = 'SECOND_SEND_BLOCKED';
+
+/**
+ * The dispatcher option of one fetch. Fetch sends a request again by itself on 421 (Misdirected Request) and on a
+ * redirect that keeps the method, below every retry switch of the client: a write (POST, PUT, DELETE) gets a
+ * dispatcher that lets one write through. The GET that follows a 301/302/303 of a POST still goes.
+ */
+export function sendDispatcher(base: Dispatcher | undefined, modifying: boolean): { dispatcher?: Dispatcher } {
+  if (!modifying) return base ? { dispatcher: base } : {};
+  let sent = false;
+  const dispatcher = (base ?? getGlobalDispatcher()).compose((dispatch) => (options, handler) => {
+    if (sent && options.method !== 'GET') {
+      throw Object.assign(new Error('SAP answered 421 or a redirect and the write was not sent a second time.'), {
+        code: SECOND_SEND_BLOCKED,
+      });
+    }
+    sent = true;
+    return dispatch(options, handler);
+  });
+  return { dispatcher };
 }
 
 /** Count below Fetch's internal 421 replay; preserve the existing dispatcher/TLS configuration. */

@@ -237,24 +237,27 @@ describe.each([false, true])('request attempt budget, Connectivity proxy=%s', (p
 });
 
 it.each(['GET', 'POST'] as const)(
-  'counts a successful implicit direct %s replay when allowance remains',
+  'an implicit direct %s replay on 421: counted for a read, never sent for a POST',
   async (method) => {
-    let reads = 0,
+    let received = 0,
       sends = 0;
     const { client } = await setup(false, (req, res) => {
       sends++;
       if (req.method === 'HEAD') res.setHeader('x-csrf-token', 'TEST');
-      else res.writeHead(++reads === 1 ? 421 : 200);
+      else res.writeHead(++received === 1 ? 421 : 200);
       res.end('ok');
     });
-    const attemptBudget = new RequestAttemptBudget(method === 'GET' ? 2 : 3);
+    const attemptBudget = new RequestAttemptBudget(3);
     const options = { attemptBudget, deadline: Date.now() + 2000 };
-    const result =
-      method === 'GET'
-        ? await client.get('/sap/bc/adt/test', undefined, options)
-        : await client.post('/sap/bc/adt/test', '<read/>', 'text/xml', undefined, options);
-    expect(result.body).toBe('ok');
-    expect(attemptBudget.used).toBe(sends);
-    expect(reads).toBe(2);
+    if (method === 'GET') {
+      expect((await client.get('/sap/bc/adt/test', undefined, options)).body).toBe('ok');
+      expect(attemptBudget.used).toBe(sends);
+      expect(received).toBe(2);
+    } else {
+      await expect(client.post('/sap/bc/adt/test', '<read/>', 'text/xml', undefined, options)).rejects.toMatchObject({
+        lowLevelCause: { code: 'SECOND_SEND_BLOCKED' },
+      });
+      expect(received).toBe(1);
+    }
   },
 );
