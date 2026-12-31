@@ -19,6 +19,7 @@ import { Ui5ArchiveError } from '../adt/ui5-archive.js';
 import {
   classifyUi5Refusal,
   deleteUi5App,
+  isUi5ServiceAnswer,
   parseSapErrorBody,
   parseSapMessageHeader,
   readUi5AppState,
@@ -347,27 +348,41 @@ function logLines(messages: Ui5Message[]): string {
     .join('\n');
 }
 
-const FILE_LINE = /^\W*(?:creat|updat|upload|replac|overwrit)\w*\b(.*)$/i;
+const HANDLED = /^\W*(?:creat|updat|upload|replac|overwrit)\w*\b/i;
 const NEGATIVE = /\b(?:not|no|skip\w*|ignor\w*|fail\w*|error\w*|reject\w*)\b/i;
 
+/** The longest archive path that stands as a word of its own in a line, and the text around it. */
+function pathInLine(line: string, files: Set<string>): { path: string; before: string; after: string } | undefined {
+  const starts = [...line.matchAll(/(?<=^|[\s"'])[^\s"']/g)].map((match) => match.index);
+  const ends = [...line.matchAll(/(?=[\s"',;:)]|\.(?:\s|$)|$)/g)].map((match) => match.index).reverse();
+  // Longest first: "a b.js" is one file, not "b.js".
+  for (const start of starts) {
+    for (const end of ends) {
+      if (end <= start) break;
+      const path = line.slice(start, end);
+      if (files.has(path)) return { path, before: line.slice(0, start), after: line.slice(end) };
+    }
+  }
+  return undefined;
+}
+
 /**
- * Files that the log says it handles: one per line, the whole path at its end. SAP writes the log in the logon
- * language and its wording is not documented, so a line that is not understood vouches for nothing.
+ * Files that the log says it handles: a line of its own, the whole path at its end. SAP writes the log in the logon
+ * language and its wording is not documented, so a line that is not understood vouches for nothing, and one line
+ * against a file outweighs those for it, before or after.
  */
 function filesInLog(log: string, files: Set<string>): Set<string> {
   const found = new Set<string>();
+  const doubtful = new Set<string>();
   for (const line of log.split(/\r?\n/)) {
     // Paths in SAP are at most 255 characters; a longer line is not a line of the log.
-    const words = line.length <= 1024 && FILE_LINE.exec(line)?.[1]?.replace(/["'\s]+$/, '');
-    if (!words) continue;
-    // Longest first: "a b.js" is one file, not "b.js".
-    for (const start of words.matchAll(/(?<=^|[\s"'])[^\s"']/g)) {
-      const path = words.slice(start.index);
-      if (!files.has(path)) continue;
-      if (!NEGATIVE.test(words.slice(0, start.index))) found.add(path);
-      break;
-    }
+    const hit = line.length <= 1024 ? pathInLine(line, files) : undefined;
+    if (!hit) continue;
+    const handled = HANDLED.test(hit.before);
+    if (NEGATIVE.test(`${hit.before} ${hit.after}`) || (handled && /\w/.test(hit.after))) doubtful.add(hit.path);
+    else if (handled) found.add(hit.path);
   }
+  for (const path of doubtful) found.delete(path);
   return found;
 }
 
@@ -598,9 +613,10 @@ async function write(client: AdtClient, config: ServerConfig, request: Request, 
     );
     return checked ? { ...checked, httpStatus: statusCode } : unknownAnswer(request, statusCode);
   }
-  // A logon or proxy page with status 200 is not a confirmation.
-  const html = (response.headers['content-type'] ?? '').toLowerCase().includes('text/html');
-  if (statusCode < 200 || statusCode > 299 || html) return unknownAnswer(request, statusCode);
+  if (!isUi5ServiceAnswer(response)) {
+    logger.error('UI5 deployment: SAP did not confirm a write', { app: request.app, cause: `HTTP ${statusCode}` });
+    return unknownAnswer(request, statusCode);
+  }
   return { ...(await confirmed(client, config, request, response, prepared.transport)), httpStatus: statusCode };
 }
 

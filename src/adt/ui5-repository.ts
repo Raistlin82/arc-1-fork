@@ -335,3 +335,19 @@ export async function deleteUi5App(
     UI5_WRITE_OPTIONS,
   );
 }
+
+const ATOM_ENTRY =
+  /^(?:[\s\uFEFF]|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*<(?:[\w.-]+:)?entry\s[^>]*["']http:\/\/www\.w3\.org\/2005\/Atom["']/;
+
+/**
+ * The 2xx of a write was written by the repository service. A proxy or dispatcher can answer 200 or 202 with a text of
+ * its own, and the app of an update can be read back whether or not anything was written.
+ */
+export function isUi5ServiceAnswer(response: AdtResponse): boolean {
+  const { statusCode, headers, body } = response;
+  if (statusCode < 200 || statusCode > 299) return false;
+  if (headers['sap-message'] || (statusCode === 204 && body === '')) return true;
+  const json = record(parseJson(body));
+  const entity = json.d;
+  return (!!entity && typeof entity === 'object') || parseSapErrorBody(body) !== undefined || ATOM_ENTRY.test(body);
+}

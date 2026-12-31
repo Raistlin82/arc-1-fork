@@ -277,6 +277,21 @@ describe('check_ui5', () => {
     ['end of a name with a space', { 'b.js': 'x', 'a b.js': 'x' }, ['. Create a b.js'], ['b.js']],
     ['refused', { 'data.unknown': 'x' }, ['. File data.unknown not uploaded'], ['data.unknown']],
     ['in a line without a known meaning', { 'a.js': 'x' }, ['. Checking a.js'], ['a.js']],
+    ['created, then failed', { 'x.js': 'x' }, ['. Create x.js', '. Create x.js failed'], ['x.js']],
+    ['failed, then created', { 'x.js': 'x' }, ['. Upload of x.js: error', '. Create x.js'], ['x.js']],
+    [
+      'created, then a word we do not know',
+      { 'x.js': 'x' },
+      ['. Create x.js', '. Create x.js fehlgeschlagen'],
+      ['x.js'],
+    ],
+    [
+      'refused, with a longer name that is fine',
+      { 'x.js': 'x', 'a x.js': 'x' },
+      ['. Create a x.js', '. Create x.js', '. File x.js not uploaded'],
+      ['x.js'],
+    ],
+    ['with a negative word in its own name', { 'no/error.js': 'x' }, ['. Create no/error.js'], []],
     ['named with quotes', { 'a.js': 'x' }, ['. Upload file "a.js"'], []],
     ['updated', { 'a.js': 'x' }, ['. Update File : a.js'], []],
   ])('counts a file in the log only by its own line: %s', async (_name, files, lines, missing) => {
@@ -493,6 +508,46 @@ describe('unknown outcome: one send, no second attempt', () => {
     });
   });
 
+  const ok =
+    (body: string | null, status = 200, headers: Record<string, string> = {}) =>
+    () =>
+      new Response(body === null ? null : new TextEncoder().encode(body), { status, headers });
+  const ENTRY = '<?xml version="1.0"?><entry xmlns="http://www.w3.org/2005/Atom"><id>x</id></entry>';
+  it.each([
+    ['text of a proxy', ok('OK', 200, { 'content-type': 'text/plain' })],
+    ['other JSON', ok('{"status":"ok"}', 200, { 'content-type': 'application/json' })],
+    ['JSON where d is empty', ok('{"d":null}', 200, { 'content-type': 'application/json' })],
+    ['other XML', ok('<x/>', 200, { 'content-type': 'application/xml' })],
+    ['an entry that is not Atom', ok('<entry/>', 200, { 'content-type': 'application/xml' })],
+    ['202 without a body', ok(null, 202)],
+    ['200 without a body', ok('', 200)],
+    ['206 with text', ok('part', 206)],
+  ])('a 2xx that the service did not write is not a success: %s', async (_name, fault) => {
+    // The app is there before, so rereading it would seem to confirm the write.
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.writeFault = fault;
+    const unknown = { outcome: 'unknown', changed: 'unknown', code: 'unexpected_answer', sent: true };
+    expect(await call(upload('deploy_ui5', 'update'))).toMatchObject(unknown);
+    sap.apps.clear();
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.writeFault = (_write, _save) => {
+      sap.apps.clear();
+      return fault();
+    };
+    expect(await call(removal())).toMatchObject(unknown);
+  });
+
+  it.each([
+    ['204', ok(null, 204)],
+    ['the entity in JSON', ok('{"d":{"Name":"ZAPP"}}', 200, { 'content-type': 'application/json' })],
+    ['the entity in Atom', ok(ENTRY, 200, { 'content-type': 'application/atom+xml' })],
+    ['sap-message', ok(null, 202, { 'sap-message': '{"code":"X/1","message":"ok","severity":"success"}' })],
+  ])('the service confirms with %s', async (_name, fault) => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.writeFault = fault;
+    expect(await call(upload('deploy_ui5', 'update'))).toMatchObject({ outcome: 'deployed', changed: 'yes' });
+  });
+
   it('a confirmed upload of an app that nobody sees afterwards is not a success', async () => {
     sap.writeFault = () => new Response(null, { status: 204 });
     expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ changed: 'unknown', code: 'not_visible' });
@@ -679,6 +734,13 @@ describe('archive', () => {
   const zipped = (zip: Buffer) => ({ archive: zip.toString('base64'), archiveSha256: sha256(zip) });
   const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, index) => [`f/${index}.js`, '']));
   const MIB = 1024 * 1024;
+  /** Bytes that no entry of the directory describes, before file number `index` (3 = after the last one). */
+  const gap = (index: number) => buildZip(FILES, { gapBefore: index });
+  const commented = (text: string) => {
+    const zip = Buffer.concat([buildZip(FILES), Buffer.from(text)]);
+    zip.writeUInt16LE(text.length, zip.length - text.length - 2);
+    return zip;
+  };
   /** Only the central directory keeps the name: readers that trust the local headers see another file. */
   const renamed = (from: string, to: string) => {
     const zip = buildZip(FILES);
@@ -690,6 +752,11 @@ describe('archive', () => {
     ['paths that differ only in case', () => buildZip({ ...FILES, 'Index.html': 'x' }), 'archive_invalid', 'in case'],
     ['an encrypted file', () => buildZip(FILES, { flags: 0x0801 }), 'archive_invalid', 'Encrypted'],
     ['another name in the local header', () => renamed('index.html', 'indeX.html'), 'archive_invalid', 'local header'],
+    ['bytes before the first file', () => gap(0), 'archive_invalid', 'outside'],
+    ['bytes between two files', () => gap(1), 'archive_invalid', 'outside'],
+    ['bytes before the directory', () => gap(3), 'archive_invalid', 'outside'],
+    ['a comment', () => commented('hidden'), 'archive_invalid', 'comment'],
+    ['a wrong data descriptor', () => buildZip(FILES, { descriptors: 'wrong' }), 'archive_invalid', 'outside'],
     ['a symbolic link', () => buildZip(FILES, { modes: { 'index.html': 0o120777 } }), 'archive_invalid', 'link'],
     ['more than 50,000 files', () => buildZip({ ...many, 'manifest.json': manifest() }), 'archive_too_large', '50000'],
     [
@@ -715,6 +782,34 @@ describe('archive', () => {
     expectNothingSent(answer, code);
     expect(answer.message).toContain(text);
     expect(sap.calls).toEqual([]);
+  });
+
+  it.each(['signed', 'plain'] as const)('accepts files with a %s data descriptor', async (descriptors) => {
+    const answer = await call(upload('check_ui5', 'create', zipped(buildZip(FILES, { descriptors }))));
+    expect(answer).toMatchObject({ testResult: 'ok', archiveFiles: 3 });
+  });
+
+  it('lets other calls run while it unpacks many small files', async () => {
+    const mib = Buffer.alloc(MIB);
+    const files = Object.fromEntries(Array.from({ length: 120 }, (_, index) => [`f/${index}.js`, mib]));
+    const file = await TempFile.create();
+    await file.append(buildZip({ ...files, 'manifest.json': manifest() }));
+    const begin = performance.now();
+    let last = begin;
+    let longest = 0;
+    let running = true;
+    const turn = () => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+      if (running) setImmediate(turn);
+    };
+    setImmediate(turn);
+    await inspectUi5Archive(file);
+    running = false;
+    longest = Math.max(longest, performance.now() - last);
+    await file.close();
+    // Without a pause almost the whole time is one block.
+    expect(longest).toBeLessThan((performance.now() - begin) / 2);
   });
 
   it('accepts folders and executable files', async () => {

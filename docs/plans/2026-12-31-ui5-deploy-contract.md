@@ -188,12 +188,12 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `ui5_deploy_disabled`, `writes_disabled` | a switch or the caller's scope is missing |
 | `package_not_allowed`, `transport_not_allowed` | outside the allowed lists |
 | `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
-| `archive_invalid` | not base64, not a ZIP, unsafe path, encrypted, symbolic link, two paths equal or different only in case, a local header that contradicts the directory, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside, `.Ui5RepositoryIgnore` inside (SAP would leave files out silently) |
+| `archive_invalid` | not base64, not a ZIP, unsafe path, encrypted, symbolic link, two paths equal or different only in case, a local header that contradicts the directory, a comment or bytes outside the files, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside, `.Ui5RepositoryIgnore` inside (SAP would leave files out silently) |
 | `archive_hash_mismatch`, `archive_too_large` | also an archive that unpacks to more than section 6 allows |
 | `busy` | another upload, check, deployment or removal is running or open; `retryAfterSeconds` |
 | `upload_not_found` | unknown, expired, of another caller, or sent to another instance: start again |
 | `upload_incomplete` | `check_ui5` or `deploy_ui5` before the last part; `received` |
-| `upload_out_of_order` | wrong `offset`; go on from `received` |
+| `upload_out_of_order` | wrong `offset`; go on from `received` with `uploadId`, both in the answer |
 | `chunk_invalid` | the part is empty, too large, not base64 or not the one of `chunkSha256`; the upload stays as it was |
 | `upload_failed` | the instance could not write or read its temporary file |
 | `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` (`null` when not known). For `create` ARC-1 also asks ADT (repository search and file store): it finds an app that the service does not show yet, and a classic BSP application of the same name |
@@ -218,7 +218,7 @@ After the write was sent:
 | `sap_reported_errors` | `unknown` | a 2xx whose messages (header or body) contain an error: severity `error`, `E`, `A` or `X` |
 | `not_visible` | `unknown` | a 2xx, but neither the service nor ADT finds the app afterwards |
 | `no_answer` | `unknown` | timeout, broken connection, 408, 429, 5xx |
-| `unexpected_answer` | `unknown` | a redirect, a 2xx whose `sap-message` cannot be read, or an answer that ARC-1 cannot interpret |
+| `unexpected_answer` | `unknown` | a redirect, a 2xx that the service did not write (it counts only with 204 and no body, `sap-message`, JSON with `d`, or an Atom entry), a 2xx whose `sap-message` cannot be read, or an answer that ARC-1 cannot interpret |
 | `still_present` | `unknown` | removal accepted, but the app is still readable |
 | `check_unclear` | `unknown` | `check_ui5` without SAP's test-run message, or with one that says neither good nor bad |
 
