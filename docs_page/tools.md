@@ -884,8 +884,10 @@ The deliberate retries of ARC-1 (session/CSRF, 406/415, and 429/503 where a tool
 **An answer that is not SAP's is an error:** when the session ends or a dispatcher answers in the place of SAP, ARC-1
 used to read a redirect, an HTML page without the HTML type, or an empty query result as "no rows", "no usages", "not
 found" or source code. These are now errors (`SAP sent a redirect (HTTP 302)…`, `SAP sent an HTML page…`, `SAP sent an
-empty body…`), and the next call logs on again. UI5/BSP files, dumps, gateway errors and XSLT sources, which can be
-HTML, stay readable; a UI5 file that contains a SAP logon form is reported as a logon page.
+empty body…`), and the next call logs on again. So are JSON where
+ARC-1 asked for XML or source, an HTML fragment, and an XML document in the place of an ABAP or CDS source. UI5 `.html`
+files, gateway errors and XSLT sources stay readable; a UI5 page that contains a SAP logon form is reported as a logon
+page. A plain text sent by a proxy in the place of a source cannot be recognized.
 A read that SAP always answers with an XML document (syntax check, ABAP Unit, object search, ATC results and variants,
 transport check, layers and targets, API state, domains, data elements, function groups, `CHANGED_AT`, components, dumps
 and similar) is an error when the document is missing. An empty **source** can be real: the answer carries a second text

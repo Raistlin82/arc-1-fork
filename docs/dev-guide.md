@@ -1538,7 +1538,9 @@ A new write action needs a row in `write-redirect-table.test.ts`.
 
 `src/adt/non-adt-answer.ts` (`isLogonAnswer`, `rejectNonAdtAnswer`), called by `handleResponse` in `src/adt/http.ts`; `tests/unit/adt/http-non-adt-answer.test.ts`.
 Every 3xx except 304, and an HTML page with any content type or none, is an error for reads and writes on `/sap/bc/adt/`, `/sap/opu/` and gCTS; an empty body is one for data preview and where-used.
-Real HTML stays readable on the paths in `HTML_CONTENT` (one UI5/BSP file, dump, gateway error, XSLT); their lists are not in it. A new endpoint that answers with HTML must be added there.
+Real HTML stays readable on the paths in `HTML_CONTENT` (a UI5 `.htm`/`.html` file, a gateway error detail, an XSLT source) and in a UI5 file whose type is not HTML. A new endpoint that answers with HTML must be added there.
+A logon form counts only in a body that begins with HTML and whose type is HTML or missing: sources quote such forms, and a false 401 clears the cookies.
+JSON where the `Accept` asks for something else, an HTML fragment without a type, and a document that begins with `<` in the place of an ABAP or CDS source are errors too. A plain text of a proxy in the place of a source cannot be told apart.
 `src/adt/expected-document.ts` (`documentOf`) is for a resource that always answers with an XML document: an empty body or another root is a `MissingDocumentError`, never "none". Use it per call, not in a parser: SAP does answer some reads with nothing (object transports, package tree, completion, activation).
 An empty source with HTTP 200 is possible in SAP: `handleSAPRead` adds a `[source]` block, `format="editable"` adds `emptySource`, `expand_includes` lists it.
 Direct GETs still follow redirects; the Connectivity route never does. A redirect also renews the logon for the next call, or an ended session is redirected for ever.

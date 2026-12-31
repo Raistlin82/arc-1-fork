@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdtClient } from '../../../src/adt/client.js';
-import { AdtHttpClient } from '../../../src/adt/http.js';
+import { AdtHttpClient, type AdtHttpConfig } from '../../../src/adt/http.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { CachingLayer } from '../../../src/cache/caching-layer.js';
 import { MemoryCache } from '../../../src/cache/memory.js';
@@ -50,9 +50,11 @@ afterEach(() => {
 });
 const port = () => (server.address() as AddressInfo).port;
 const ROUTES = {
-  direct: () => new AdtHttpClient({ baseUrl: `http://127.0.0.1:${port()}` }),
-  Connectivity: () =>
+  direct: (extra: Partial<AdtHttpConfig> = {}) =>
+    new AdtHttpClient({ baseUrl: `http://127.0.0.1:${port()}`, ...extra }),
+  Connectivity: (extra: Partial<AdtHttpConfig> = {}) =>
     new AdtHttpClient({
+      ...extra,
       baseUrl: 'http://virtual.example:443',
       btpProxy: { protocol: 'http', host: '127.0.0.1', port: port(), getProxyToken: async () => 't' },
     }),
@@ -142,6 +144,14 @@ const DOCUMENTS: [string, string, Record<string, unknown>, string?][] = [
   ['no dump', 'SAPDiagnose', { action: 'dumps' }, '<feed/>'],
   ['no gateway error', 'SAPDiagnose', { action: 'gateway_errors' }, '<feed/>'],
 ];
+const HTML_TYPE = { 'content-type': 'text/html' };
+/** Pages without a known logon form: a firewall, a script or meta redirect, the form of another product. */
+const FOREIGN_PAGES: [string, string][] = [
+  ['firewall', '<!DOCTYPE html><html><head><title>Access denied</title></head><body>Blocked</body></html>'],
+  ['script redirect', '<html><head><script>location.href="https://idp.example/sso"</script></head></html>'],
+  ['meta refresh', '<html><head><meta http-equiv="refresh" content="0;url=/logon"></head></html>'],
+  ['other form', '<!DOCTYPE html><html><form><input name="username"><input type="password"></form></html>'],
+];
 const xml = (body: string): Answer => [200, { 'content-type': 'application/xml', 'x-csrf-token': 'T' }, body];
 
 describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
@@ -158,6 +168,80 @@ describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
     answer = xml(empty as string);
     const result = await call(tool, args);
     expect(result.isError, result.content[0]?.text).toBeFalsy();
+  });
+  it('an XML document in the place of a source is not the source, nor "no draft"', async () => {
+    const { call } = await session(route);
+    answer = xml('<?xml version="1.0"?><error><message>x</message></error>');
+    for (const type of ['PROG', 'CLAS', 'INTF', 'DDLS', 'BDEF'])
+      expect((await call('SAPRead', { type, name: 'ZX' })).isError, type).toBe(true);
+    expect((await call('SAPDiagnose', { action: 'object_state', type: 'PROG', name: 'ZX' })).isError).toBe(true);
+  });
+  it.each(FOREIGN_PAGES)('a page (%s) is not a UI5 file, a folder, a dump or a source', async (_n, page) => {
+    const { call } = await session(route);
+    for (const type of [HTML_TYPE, {}])
+      for (const [tool, args] of [
+        ['SAPRead', { type: 'BSP', name: 'ZAPP', include: 'Component.js' }],
+        ['SAPRead', { type: 'BSP', name: 'ZAPP' }],
+        ['SAPDiagnose', { action: 'dumps', id: '20260101' }],
+        ['SAPRead', { type: 'PROG', name: 'ZX' }],
+        ['SAPQuery', { sql: 'SELECT * FROM T000' }],
+      ] as const) {
+        answer = [200, type, page];
+        expect((await call(tool, args)).isError, JSON.stringify([type, args])).toBe(true);
+      }
+  });
+  it.each(READS)('JSON, a fragment without a type, or another document is not "%s"', async (name, tool, args) => {
+    const { call } = await session(route);
+    const file = name.includes('UI5 file'); // Its content can be anything.
+    const wrong: Answer[] = [[200, {}, '<h1>500 Dispatching Error</h1><p>x</p>']];
+    if (!file) wrong.push([200, { 'content-type': 'application/json' }, '{"error":"upstream unavailable"}']);
+    for (const given of wrong) {
+      answer = given;
+      expect((await call(tool, args)).isError, given[2]).toBe(true);
+    }
+  });
+  it.each([
+    ['SAPQuery', { sql: 'SELECT * FROM T000' }],
+    ['SAPRead', { type: 'TABLE_CONTENTS', name: 'T000' }],
+    ['SAPRead', { type: 'TABLE_QUERY', name: 'T000' }],
+    ['SAPNavigate', { action: 'references', type: 'CLAS', name: 'ZCL_X' }],
+    ['SAPNavigate', { action: 'references', type: 'CLAS', name: 'ZCL_X', detail: 'objects' }],
+    ['SAPContext', { action: 'usages', type: 'CLAS', name: 'ZCL_X' }],
+    ['SAPRead', { type: 'INACTIVE_OBJECTS' }],
+    ['SAPDiagnose', { action: 'syntax', type: 'PROG', name: 'ZX' }],
+    ['SAPRead', { type: 'API_STATE', name: 'ZCL_X', objectType: 'CLAS' }],
+    ['SAPRead', { type: 'CHANGED_AT', name: 'ZX', objectType: 'PROG' }],
+  ])('%s %j needs its own document', async (tool, args) => {
+    const { call } = await session(route);
+    for (const body of ['<?xml version="1.0"?><error><message>x</message></error>', 'upstream connect error']) {
+      answer = xml(body);
+      expect((await call(tool, args)).isError, body).toBe(true);
+    }
+  });
+  it.each([
+    ['an XSLT source that describes a logon page', 'xslt/transformations/z/source/main', 'text/plain', PAGE],
+    [
+      'an ABAP source typed HTML that quotes a form',
+      'programs/programs/z/source/main',
+      'text/html',
+      'REPORT z. "loginForm',
+    ],
+    ['XML without a declaration, typed HTML', 'oo/classes/z/objectstructure', 'text/html', '<x:element xmlns:x="x"/>'],
+    ['a UI5 file of another type', 'filestore/ui5-bsp/objects/Z/content', 'application/octet-stream', '<html>x</html>'],
+    ['a UI5 page', 'filestore/ui5-bsp/objects/Z%2Fa.HTM/content', 'text/html', '<html>x</html>'],
+    ['the detail of a gateway error', 'gw/errorlog/1/2', 'text/html', '<h4 id="HEADER">x</h4>'],
+  ])('%s stays readable', async (_n, path, type, body) => {
+    answer = [200, { 'content-type': type }, body];
+    expect((await ROUTES[route]().get(`/sap/bc/adt/${path}`)).body).toBe(body);
+  });
+  it('a UI5 page with a logon form does not clear SAP_COOKIE_STRING, which cannot be read again', async () => {
+    const http = ROUTES[route]({ cookieString: 'MYSAPSSO2=good', cookies: { MYSAPSSO2: 'good' } });
+    answer = [200, HTML_TYPE, PAGE];
+    await expect(http.get('/sap/bc/adt/filestore/ui5-bsp/objects/Z%2Findex.html/content')).rejects.toThrow();
+    cookies = [];
+    answer = [200, { 'content-type': 'text/plain' }, 'REPORT z.'];
+    expect((await http.get('/sap/bc/adt/programs/programs/z/source/main')).body).toBe('REPORT z.');
+    expect(cookies[0]).toContain('MYSAPSSO2=good');
   });
   it.each([
     ['PROG', {}],
@@ -229,6 +313,7 @@ describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
     expect(result.isError, result.content[0]?.text).toBeFalsy();
     expect(cache.getCachedSource('PROG', 'ZX')?.source ?? '').not.toContain('<html');
   });
+  // SAP names the real type of a UI5 file: a page typed as text there is the text of the file.
   for (const [fault, given] of [
     ['redirect to logon', REDIRECT],
     ['redirect 307 with a page', [307, { location: '/logon', 'content-type': 'text/html' }, PAGE] as Answer],
@@ -236,11 +321,14 @@ describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
     ['logon page without a type', UNTYPED_PAGE],
     ['dispatcher page', DISPATCHER],
   ] as const)
-    it.each(READS)(`${fault}: not "%s"`, async (_n, tool, args) => {
-      const { call } = await session(route);
-      answer = given;
-      expect((await call(tool, args)).isError).toBe(true);
-    });
+    it.each(READS.filter(([name]) => fault !== 'logon page as text/plain' || !name.includes('UI5 file')))(
+      `${fault}: not "%s"`,
+      async (_n, tool, args) => {
+        const { call } = await session(route);
+        answer = given;
+        expect((await call(tool, args)).isError).toBe(true);
+      },
+    );
   it.each([
     ['SAPQuery', { sql: 'SELECT * FROM T000' }],
     ['SAPNavigate', { action: 'references', type: 'CLAS', name: 'ZCL_X' }],
@@ -270,6 +358,13 @@ describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
     answer = undefined;
     expect((await call('SAPRead', { type: 'PROG', name: 'ZX' })).content[0]?.text).toContain('REPORT zok.');
     expect(cookies[0]).toBeUndefined();
+  });
+  it('a HEAD that is redirected is not a success', async () => {
+    answer = REDIRECT;
+    const head = ROUTES[route]().head('/sap/bc/adt/x');
+    // The direct route follows it to the logon page, whose HEAD says nothing: unchanged.
+    if (route === 'Connectivity') await expect(head).rejects.toMatchObject({ statusCode: 302 });
+    else expect((await head).statusCode).toBe(200);
   });
   it('a real index.html of a UI5 app is read as it is', async () => {
     const { call } = await session(route);

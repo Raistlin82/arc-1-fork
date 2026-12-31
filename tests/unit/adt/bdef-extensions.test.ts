@@ -178,7 +178,7 @@ describe.each([false, true])('bounded BDEF candidate verification, Connectivity=
   });
 
   it.each([
-    ['source body', '<unexpected/>', 2],
+    ['source body', 'unexpected', 2],
     ['page, which stops the search', '<html>unexpected source response</html>', 1],
   ])('reports an unverifiable HTTP 200 %s as partial coverage', async (_label, source, sources) => {
     const { run } = await setup({ source });

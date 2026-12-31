@@ -115,7 +115,7 @@ describe('extension surfaces', () => {
   it('ctx.client reads by address keep a namespaced object and a version', async () => {
     const client = readOnly();
     mockFetch.mockReset();
-    mockFetch.mockImplementation(async () => mockResponse(200, '<x/>'));
+    mockFetch.mockImplementation(async () => mockResponse(200, '* text'));
     await client.getObjectMetadata('/sap/bc/adt/oo/classes/%2FDMO%2FZCL_X?version=inactive');
     await client.getSourceAtObjectUrl('/sap/bc/adt/oo/classes/%2FDMO%2FZCL_X', { version: 'inactive' });
     const urls = mockFetch.mock.calls.map((call) => String(call[0]));

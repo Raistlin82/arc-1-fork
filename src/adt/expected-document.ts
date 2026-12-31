@@ -15,9 +15,10 @@ export class MissingDocumentError extends AdtError {
 
 const ROOT = /^(?:[\s\uFEFF]|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*<(?:[\w.-]+:)?([\w.-]+)/;
 
-/** `body` when its root element is one of `roots` (any root when none is given), else MissingDocumentError. */
+/** `body` when its root element is one of `roots` (any but an error when none is given), else MissingDocumentError. */
 export function documentOf(body: string, what: string, ...roots: string[]): string {
   const root = ROOT.exec(body)?.[1];
-  if (root === undefined || (roots.length > 0 && !roots.includes(root))) throw new MissingDocumentError(what, root);
+  const expected = roots.length > 0 ? roots.includes(root ?? '') : !/^(?:error|exception)$/i.test(root ?? 'error');
+  if (!expected) throw new MissingDocumentError(what, root);
   return body;
 }

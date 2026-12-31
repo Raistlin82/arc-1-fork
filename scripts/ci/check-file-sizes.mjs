@@ -81,7 +81,7 @@ const BUDGETS = {
   // TABL write-route cache removed (never cache subtype routes for mutations); +9 for refusing TABL
   // mutations whose subtype cannot be verified on 7.50/7.51 (the resolver's error text).
   // +1: forward the arc-1/embed requestHeadersProvider. +1: forward its clientCertificate.
-  'src/adt/client.ts': 1622, // Fork +6: expected documents (expected-document.ts). Shared FUGR/URI/package modules, SQL work bounds and budgeted active DDLS reads.
+  'src/adt/client.ts': 1623, // Fork +7: expected documents (expected-document.ts). Shared FUGR/URI/package modules, SQL work bounds and budgeted active DDLS reads.
   // The single live ADT integration suite covers every read/write surface against a real system;
   // it passed the 3000-line default test budget with the ATC check-variant binding cases
   // (docs/research/2026-08-19-atc-default-check-variant.md). Split by domain before raising again.
@@ -97,7 +97,7 @@ const BUDGETS = {
   // +1: the same-cookie logoff also ends arc-1/embed logins, without the host's headers.
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
   // Fork: logon renewal and audit for writes answered with a redirect or 421; rules in unconfirmed-write.ts and non-adt-answer.ts.
-  'src/adt/http.ts': 1671, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1699, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.

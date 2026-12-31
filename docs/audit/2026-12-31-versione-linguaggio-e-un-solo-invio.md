@@ -98,7 +98,14 @@ HTML come sorgente. Ora è un errore, sulle due vie, e la chiamata successiva ri
 | Pagina di accesso, con qualunque tipo o senza | errore 401 |
 | Altra pagina HTML, anche se comincia con un commento | errore |
 | Corpo vuoto su data preview e where-used | errore |
-| File UI5/BSP, dump, errore Gateway, XSLT in HTML | leggibili; la pagina di errore del dispatcher no |
+| File UI5 `.htm`/`.html`, dettaglio Gateway, sorgente XSLT | leggibili; la pagina di errore del dispatcher no |
+| Pagina senza modulo noto al posto di un altro file UI5, di una cartella o di un dump | errore |
+| Sorgente ABAP o XSLT che cita un modulo di accesso, con tipo non HTML o senza cominciare con HTML | leggibile |
+| `SAP_COOKIE_STRING` e una pagina UI5 con un modulo | i cookie restano: non si possono rileggere |
+| JSON dove si è chiesto altro, frammento HTML senza tipo, XML al posto di un sorgente ABAP o CDS | errore |
+| Tabelle, where-used, oggetti inattivi con un altro documento | errore |
+| HEAD rinviato via Connectivity | errore |
+| Testo semplice di un proxy al posto di un sorgente | **non riconoscibile**: resta letto come sorgente |
 | 304 | il sorgente in cache, come prima |
 
 Prove: 31 letture per 5 forme sulle due vie in `http-non-adt-answer.test.ts`. Sei attese esistenti sono
@@ -121,6 +128,9 @@ vuoto di SAP (`<objectReferences/>`, `<resultList/>`…) resta una risposta vali
 Controprova di questa parte: senza il controllo dei 3xx 43 rosse, delle pagine 50, della pagina di accesso 8, del corpo
 vuoto 4, dei veri file HTML 2, della pagina del dispatcher 2, del rinnovo dell'accesso 11, dell'arresto delle estensioni una. Senza il documento obbligatorio 44, senza il segnale
 del sorgente vuoto 8, dell'include vuoto 2, della risposta vuota nella probe 2. Senza il controllo del 304 6.
+Dopo la seconda rilettura: HTML ammesso in ogni file UI5 e nei dump 8, modulo cercato ovunque 4, cookie di
+`SAP_COOKIE_STRING` 2, JSON 12, frammento 14, XML al posto di un sorgente 2, HEAD una, radice delle tabelle 10, tipo
+mancante via Connectivity 6.
 
 ## Controprova
 

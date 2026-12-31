@@ -950,7 +950,8 @@ export class AdtClient {
     const resp = await this.http.get('/sap/bc/adt/activation/inactiveobjects', {
       Accept: 'application/vnd.sap.adt.inactivectsobjects.v1+xml, application/xml;q=0.5',
     });
-    return parseInactiveObjects(resp.body);
+    const inactive = (body: string) => documentOf(body, 'inactive object list', 'inactiveObjects', 'objectReferences');
+    return parseInactiveObjects(resp.body.trim() && inactive(resp.body));
   }
 
   // ─── Search Operations ─────────────────────────────────────────────
@@ -1304,7 +1305,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
     signal?: AbortSignal,
   ): Promise<string> {
     const resp = await this.http.post(path, body, 'text/plain', undefined, { responseBudget: budget, signal });
-    return resp.body;
+    return documentOf(resp.body, 'data preview result', 'tableData', 'abap');
   }
 
   /** Get table contents via data preview */

@@ -35,7 +35,7 @@ import {
 import { parseRetryAfter } from './http-retry-after.js';
 import { prepareDataPreviewWireBody } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
-import { isLogonAnswer, rejectNonAdtAnswer } from './non-adt-answer.js';
+import { hasHtmlContent, isLogonAnswer, rejectNonAdtAnswer } from './non-adt-answer.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
 import { fetchWithAttemptBudget } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
@@ -704,7 +704,14 @@ export class AdtHttpClient {
 
           const retryResp = await this.doFetch(url, method, headers, wireBody, options);
           const retryBody = await readResponseText(retryResp, options);
-          const retryResult = this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
+          const retryResult = this.handleResponse(
+            method,
+            retryResp.status,
+            retryResp.headers,
+            retryBody,
+            auditPath,
+            headers.Accept,
+          );
 
           logger.emitAudit({
             timestamp: new Date().toISOString(),
@@ -759,7 +766,7 @@ export class AdtHttpClient {
           errorBody: `503 retry completed (${retryResp.status})`,
         });
 
-        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
+        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath, headers.Accept);
       }
 
       // Handle 429 Too Many Requests — emitted by SAP Web Dispatcher, BTP API
@@ -799,7 +806,7 @@ export class AdtHttpClient {
           errorBody: `429 retry completed (${retryResp.status})`,
         });
 
-        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
+        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath, headers.Accept);
       }
 
       // Handle 401 session timeout — reset session and retry once.
@@ -962,7 +969,14 @@ export class AdtHttpClient {
           const retryResp = await this.doFetch(url, method, fallbackHeaders, wireBody, options);
           const retryBody = await readResponseText(retryResp, options);
 
-          const retryResult = this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
+          const retryResult = this.handleResponse(
+            method,
+            retryResp.status,
+            retryResp.headers,
+            retryBody,
+            auditPath,
+            fallbackHeaders.Accept,
+          );
 
           const currentContentType = contentType ?? headers['Content-Type'];
           const negotiated: { accept?: string; contentType?: string } = {};
@@ -993,7 +1007,14 @@ export class AdtHttpClient {
         // No meaningful header change — fall through to normal error handling
       }
 
-      const result = this.handleResponse(method, response.status, response.headers, responseBody, auditPath);
+      const result = this.handleResponse(
+        method,
+        response.status,
+        response.headers,
+        responseBody,
+        auditPath,
+        headers.Accept,
+      );
 
       logger.emitAudit({
         timestamp: new Date().toISOString(),
@@ -1084,10 +1105,19 @@ export class AdtHttpClient {
   }
 
   /** Handle response: throw on error status, return normalized response */
-  private handleResponse(method: string, status: number, headers: Headers, body: string, path: string): AdtResponse {
+  private handleResponse(
+    method: string,
+    status: number,
+    headers: Headers,
+    body: string,
+    path: string,
+    accept?: string,
+  ): AdtResponse {
     const contentType = headers.get('content-type')?.toLowerCase();
     if (isLogonAnswer(status, contentType, body, path, isModifyingMethod(method))) {
-      if (this.isCookieAuthMode()) this.clearCookiesAndMark();
+      // SAP_COOKIE_STRING cannot be read again: a file that may itself hold a logon form must not clear it.
+      if (this.config.cookieString && !this.config.cookieFile && hasHtmlContent(path)) this.resetSession();
+      else if (this.isCookieAuthMode()) this.clearCookiesAndMark();
       else this.renewLogon();
       this.notifyUnauthorized(path);
       throw new AdtApiError(
@@ -1098,10 +1128,8 @@ export class AdtHttpClient {
       );
     }
 
-    if (method !== 'HEAD') {
-      rejectEmptyAdtHtmlResponse(status, contentType, body, path);
-      rejectNonAdtAnswer(method, status, contentType, body, path);
-    }
+    if (method !== 'HEAD') rejectEmptyAdtHtmlResponse(status, contentType, body, path);
+    rejectNonAdtAnswer(method, status, contentType, body, path, accept);
 
     if (status >= 400) {
       if (status === 401) {
