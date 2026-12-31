@@ -459,6 +459,19 @@ export { SAPQuerySchema, SAPQuerySchemaBtp } from './query-input.js';
 // Exported so tests/unit/handlers/schemas.test.ts can derive its read/write
 // symmetry guard from a single source of truth (audit Plan B / PR #224).
 
+const domainOutputFields = {
+  outputLength: z.coerce.number().optional(),
+  conversionExit: z.string().optional(),
+  signExists: looseOptionalBoolean,
+  lowercase: looseOptionalBoolean,
+  // Two digits, as SAPRead returns it.
+  outputStyle: z
+    .string()
+    .regex(/^\d\d$/)
+    .optional(),
+  ampmFormat: looseOptionalBoolean,
+};
+
 const ddicFixedValueSchema = z.object({
   low: z.string().max(10, 'Domain fixed-value low is limited to 10 characters (DD07L-DOMVALUE_L). Use a shorter code.'),
   high: z
@@ -690,10 +703,7 @@ const batchObjectSchemaOnprem = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -747,10 +757,7 @@ const batchObjectSchemaBtp = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -845,10 +852,7 @@ export const SAPWriteSchema = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),
@@ -957,10 +961,7 @@ export const SAPWriteSchemaBtp = z
     rowTypeDecimals: tableTypeDimensionSchema,
     length: z.coerce.number().optional(),
     decimals: z.coerce.number().optional(),
-    outputLength: z.coerce.number().optional(),
-    conversionExit: z.string().optional(),
-    signExists: looseOptionalBoolean,
-    lowercase: looseOptionalBoolean,
+    ...domainOutputFields,
     fixedValues: z.array(ddicFixedValueSchema).optional(),
     valueTable: z.string().optional(),
     typeKind: z.enum(['domain', 'predefinedAbapType']).optional(),

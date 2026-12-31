@@ -825,6 +825,8 @@ the operation stops.
 | `length` | number | No | DOMA/DTEL: data type length |
 | `decimals` | number | No | DOMA/DTEL: decimal places |
 | `outputLength` | number | No | DOMA: output length |
+| `outputStyle` | string | No | DOMA: output style, two digits as SAPRead returns it (`00` when omitted on `create`) |
+| `ampmFormat` | boolean | No | DOMA: times in 12-hour format. The `appendExists` of SAPRead is not an input: SAP sets it when a fixed value append of its own is activated, and the values of the appends are in `fixedValues` too |
 | `conversionExit` | string | No | DOMA: conversion exit (e.g., `ALPHA`) |
 | `signExists` | boolean | No | DOMA: whether signed values are allowed |
 | `lowercase` | boolean | No | DOMA: whether lowercase characters are allowed |

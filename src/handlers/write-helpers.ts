@@ -222,6 +222,8 @@ export function getMetadataWriteProperties(input: Record<string, unknown>): Reco
     conversionExit: input.conversionExit,
     signExists: input.signExists,
     lowercase: input.lowercase,
+    outputStyle: input.outputStyle,
+    ampmFormat: input.ampmFormat,
     fixedValues: input.fixedValues,
     valueTable: input.valueTable,
     typeKind: input.typeKind,
@@ -324,7 +326,11 @@ export async function mergeMetadataWriteProperties(
       conversionExit: provided.conversionExit ?? existing.conversionExit,
       signExists: provided.signExists ?? existing.signExists,
       lowercase: provided.lowercase ?? existing.lowercase,
-      ...requireStoredDomainAttributes(name, existing),
+      ...requireStoredDomainAttributes(name, {
+        outputStyle: (provided.outputStyle as string | undefined) ?? existing.outputStyle,
+        ampmFormat: toBoolean(provided.ampmFormat) ?? existing.ampmFormat,
+        appendExists: existing.appendExists,
+      }),
       fixedValues: provided.fixedValues ?? existing.fixedValues,
       valueTable: provided.valueTable ?? existing.valueTable,
     };

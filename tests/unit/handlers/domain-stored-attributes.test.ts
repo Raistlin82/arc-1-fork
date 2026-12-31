@@ -131,3 +131,53 @@ it('a new domain still starts with initial values', async () => {
     expect(xml).toContain(field);
   }
 });
+
+describe('SAPWrite create DOMA', () => {
+  const create = async (extra: Record<string, unknown>, action = 'create') => {
+    const posts: string[] = [];
+    mockFetch.mockImplementation(async (_url: string | URL, init?: { method?: string; body?: unknown }) => {
+      if (init?.method === 'POST' && String(init.body).includes('<doma:domain')) posts.push(String(init.body));
+      return mockResponse(200, CAPTURED, { 'x-csrf-token': 'T' });
+    });
+    const domain = { type: 'DOMA', name: 'ZCOPY', dataType: 'TIMS', length: 6, ...extra };
+    const args =
+      action === 'create' ? { action, package: '$TMP', ...domain } : { action, package: '$TMP', objects: [domain] };
+    return { result: await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPWrite', args), posts };
+  };
+
+  it.each(['create', 'batch_create'])(
+    '%s writes output style and AM/PM format as SAPRead returns them',
+    async (action) => {
+      const { posts } = await create({ outputStyle: '03', ampmFormat: true }, action);
+      expect(posts).toHaveLength(1);
+      expect(posts[0]).toContain('<doma:style>03</doma:style>');
+      expect(posts[0]).toContain('<doma:ampmFormat>true</doma:ampmFormat>');
+    },
+  );
+
+  it('without them the body stays as it was', async () => {
+    const { posts } = await create({});
+    expect(posts[0]).toContain('<doma:style>00</doma:style>');
+    expect(posts[0]).toContain('<doma:ampmFormat>false</doma:ampmFormat>');
+    expect(posts[0]).toContain('<doma:appendExists>false</doma:appendExists>');
+  });
+
+  it.each([
+    ['a style that is not two digits', { outputStyle: '3' }, 'outputStyle'],
+    // SAP derives it from the fixed value appends when it activates the domain.
+    ['the append flag', { appendExists: true }, 'appendExists'],
+  ])('refuses %s', async (_name, extra, text) => {
+    const { result, posts } = await create(extra);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(text);
+    expect(posts).toHaveLength(0);
+  });
+});
+
+it('an update can change output style and AM/PM format, also when SAP does not send the old ones', async () => {
+  stored = SET.replace(/<doma:(style|ampmFormat)>[^<]*<\/doma:\1>/g, '');
+  const result = await update({ outputStyle: '01', ampmFormat: false });
+  expect(result.isError, result.content[0]!.text).toBeUndefined();
+  expect(puts[0]).toContain('<doma:style>01</doma:style>');
+  expect(puts[0]).toContain('<doma:ampmFormat>false</doma:ampmFormat>');
+});

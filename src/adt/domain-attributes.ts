@@ -3,7 +3,7 @@ import type { DomainInfo } from './types.js';
 
 type StoredAttributes = Pick<DomainInfo, 'outputStyle' | 'ampmFormat' | 'appendExists'>;
 
-/** Attributes without a write input. A missing or unknown value is null: an update must not guess it. */
+/** Attributes that SAPWrite must not guess. A missing or unknown value is null. */
 export function storedDomainAttributes(
   output: Record<string, unknown>,
   values: Record<string, unknown>,
@@ -17,8 +17,8 @@ export function storedDomainAttributes(
 }
 
 /**
- * SAPWrite has no input for these three attributes, and the update replaces the whole XML: write back what SAP
- * stores, or refuse. SAP_BASIS 758 and 816 return all three (probe captures); 7.50 has no domain endpoint.
+ * The update replaces the whole XML: write back what the caller gave or SAP stores, or refuse. SAPWrite has no input
+ * for the append flag: SAP derives it from the fixed value appends, which are objects of their own. SAP_BASIS 758 and 816 return all three (probe captures); 7.50 has no domain endpoint.
  */
 export function requireStoredDomainAttributes(
   name: string,

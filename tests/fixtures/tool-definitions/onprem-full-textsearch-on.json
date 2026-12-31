@@ -610,6 +610,12 @@
           "type": "boolean",
           "description": "DOMA: lowercase characters allowed"
         },
+        "outputStyle": {
+          "type": "string"
+        },
+        "ampmFormat": {
+          "type": "boolean"
+        },
         "fixedValues": {
           "type": "array",
           "description": "DOMA: fixed value ranges",
@@ -1030,6 +1036,12 @@
                 "type": "boolean"
               },
               "lowercase": {
+                "type": "boolean"
+              },
+              "outputStyle": {
+                "type": "string"
+              },
+              "ampmFormat": {
                 "type": "boolean"
               },
               "fixedValues": {
