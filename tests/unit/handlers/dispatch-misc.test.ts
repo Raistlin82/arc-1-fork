@@ -1315,6 +1315,7 @@ describe('tool dispatch & cross-cutting handler behavior', () => {
     });
 
     it('routes SAP(search) with params', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAP', {
         action: 'search',
         version: 'auto',

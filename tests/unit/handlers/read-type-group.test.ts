@@ -150,7 +150,8 @@ describe('SAPRead TYPE', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
   it.each([
-    [mockResponse(200, '<div/>', { 'content-type': 'text/html' }), 'Expected HTTP 200 and text/plain'],
+    [mockResponse(200, '<div/>', { 'content-type': 'text/html' }), 'SAP sent an HTML page instead of an ADT answer'],
+    [mockResponse(200, 'x', { 'content-type': 'application/xml' }), 'Expected HTTP 200 and text/plain'],
     [mockResponse(206, 'fragment', { 'content-type': 'text/plain' }), 'Expected HTTP 200 and text/plain'],
     [mockResponse(404, 'missing'), '404'],
     [mockResponse(403, 'forbidden'), '403'],

@@ -7,6 +7,7 @@
 
 import { postCreate } from './create-request.js';
 import { AdtApiError, AdtNetworkError, AdtSafetyError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import type { AdtHttpClient, AdtRequestOptions } from './http.js';
 import { checkOperation, checkTransport, OperationType, type SafetyConfig } from './safety.js';
 import { getSystemInformationUser } from './system-information.js';
@@ -332,7 +333,7 @@ export async function listTransportLayers(http: AdtHttpClient, safety: SafetyCon
     Accept: 'application/vnd.sap.adt.nameditems.v1+xml',
   });
 
-  return parseTransportLayers(resp.body);
+  return parseTransportLayers(documentOf(resp.body, 'transport layer list', 'namedItemList'));
 }
 
 /** Parse a `nameditem:namedItemList` value-help response into transport layers. */
@@ -361,7 +362,7 @@ export async function listTransportTargets(http: AdtHttpClient, safety: SafetyCo
     Accept: 'application/vnd.sap.adt.nameditems.v1+xml',
   });
 
-  return parseNamedItems(resp.body)
+  return parseNamedItems(documentOf(resp.body, 'transport target list', 'namedItemList'))
     .filter((item) => item.name)
     .map((item) => ({ name: item.name, description: item.description }));
 }
@@ -1226,7 +1227,7 @@ export async function getTransportInfo(
     options,
   );
 
-  const info = parseTransportInfo(resp.body);
+  const info = parseTransportInfo(documentOf(resp.body, 'transport check', 'abap'));
   const fatalMessages = info.messages.filter((message) =>
     ['E', 'A', 'X'].includes(message.severity.trim().toUpperCase()),
   );

@@ -800,6 +800,7 @@ describe('AdtClient', () => {
 
   describe('system information', () => {
     it('getSystemInfo returns structured JSON with user', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<service/>', { 'x-csrf-token': 'T' }));
       const client = createClient();
       const info = await client.getSystemInfo();
       expect(typeof info).toBe('string');
@@ -814,6 +815,7 @@ describe('AdtClient', () => {
     });
 
     it('getEffectiveUser derives the user from the bearer JWT user_name when no SAP_USER (BTP, G-5)', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<service/>', { 'x-csrf-token': 'T' }));
       // BTP bearer auth has no SAP_USER — the ABAP user rides in the JWT user_name claim.
       const payload = Buffer.from(JSON.stringify({ user_name: 'marian@zeis.de' })).toString('base64url');
       const jwt = `h.${payload}.sig`;
@@ -1235,6 +1237,7 @@ describe('AdtClient', () => {
     });
 
     it('URL-encodes the object URI as a path segment', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<apiReleaseInfos/>', { 'x-csrf-token': 'T' }));
       const client = createClient();
       await client.getApiReleaseState('/sap/bc/adt/oo/classes/cl_salv_table');
       const calledUrl = String(mockFetch.mock.calls[0]?.[0] ?? '');
@@ -1243,6 +1246,7 @@ describe('AdtClient', () => {
     });
 
     it('sends correct Accept header', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<apiReleaseInfos/>', { 'x-csrf-token': 'T' }));
       const client = createClient();
       await client.getApiReleaseState('/sap/bc/adt/oo/classes/cl_test');
       const calledHeaders = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string> | undefined;
@@ -1370,6 +1374,7 @@ describe('AdtClient', () => {
     });
 
     it('encodes special characters in search query', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>', { 'x-csrf-token': 'T' }));
       const client = createClient();
       await client.searchObject('/NAMESPACE/*', 5);
       const params = new URL(String(mockFetch.mock.calls[0]?.[0])).searchParams;
@@ -2314,7 +2319,7 @@ describe('AdtClient', () => {
 
     it('searchObject clamps an oversized maxResults in the query string', async () => {
       mockFetch.mockReset();
-      mockFetch.mockResolvedValue(mockResponse(200, '<empty/>'));
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>'));
       const client = createClient();
       await client.searchObject('Z*', 999_999);
       expect(String(mockFetch.mock.calls[0]?.[0] ?? '')).toContain('maxResults=1000');

@@ -94,7 +94,7 @@ const LIMIT_REASONS: ReadonlySet<IncludeSkipReason | undefined> = new Set(['dept
 
 /** An include that is referenced but not shown in full. */
 export interface IncludeIssue {
-  kind: 'skipped' | 'absent' | 'unreadable' | 'cycle' | 'shortened';
+  kind: 'skipped' | 'absent' | 'unreadable' | 'empty' | 'cycle' | 'shortened';
   include: string;
   /** Block whose INCLUDE statement names the include. */
   parent: string;
@@ -380,6 +380,7 @@ export async function expandIncludes(
     const includedAt = at ? { includedAt: at } : {};
     if (!cut) {
       blocks.push({ name, source, ...includedAt });
+      if (at && source.trim() === '') issues.push({ kind: 'empty', include: name, ...at });
     } else {
       const rest = `lines ${cut.shownLines + 1}-${cut.totalLines} not shown (character limit)`;
       blocks.push({ name, source: `${cut.text}${cut.text ? '\n' : ''}[... ${rest}]`, ...includedAt });
@@ -613,6 +614,8 @@ export function expansionNotes(
   }
   const unreadable = of((issue) => issue.kind === 'unreadable');
   if (unreadable.length) lines.push(`Could not be read: ${listed(unreadable)}.`);
+  const empty = of((issue) => issue.kind === 'empty');
+  if (empty.length) lines.push(`SAP returned an empty source: ${listed(empty)}.`);
   const absent = of((issue) => issue.kind === 'absent');
   if (absent.length) lines.push(`Not present (INCLUDE ... IF FOUND): ${listed(absent)}.`);
   const cycle = of((issue) => issue.kind === 'cycle');

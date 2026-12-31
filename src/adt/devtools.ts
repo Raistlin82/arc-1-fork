@@ -14,6 +14,7 @@ import { logger } from '../server/logger.js';
 import { type AunitRunResult, parseAunitRunResult, withAunitCoverage } from './aunit.js';
 import { DataResponseBudget } from './data-result-context.js';
 import { AdtApiError, AdtNetworkError, AdtResponseLimitError, AdtSafetyError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import type { AdtHttpClient } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { canonicalHostRelativeAdtPath } from './path-safety.js';
@@ -136,7 +137,7 @@ export async function syntaxCheck(
     requestOptions,
   );
 
-  return parseSyntaxCheckResult(resp.body);
+  return parseSyntaxCheckResult(documentOf(resp.body, 'syntax check report'));
 }
 
 export interface PrettyPrinterSettings {
@@ -735,7 +736,7 @@ export async function runUnitTests(
     opts.requestOptions,
   );
 
-  const result = parseAunitRunResult(resp.body);
+  const result = parseAunitRunResult(documentOf(resp.body, 'ABAP Unit result', 'runResult'));
   if (!opts.coverage) return result;
 
   // Coverage is a second step: the run result references a coverage measurement, which we POST

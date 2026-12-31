@@ -1,3 +1,4 @@
+import { documentOf } from './expected-document.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 /**
  * Code intelligence for SAP ADT.
@@ -113,7 +114,7 @@ export async function findReferences(
     { Accept: 'application/xml' },
   );
 
-  const parsed = parseXml(resp.body);
+  const parsed = parseXml(documentOf(resp.body, 'where-used result'));
   const refs = findDeepNodes(parsed, 'objectReference');
   return refs.map((ref) => ({
     uri: String(ref['@_uri'] ?? ''),
@@ -193,7 +194,7 @@ export async function findWhereUsedWithScope(
   );
 
   validateResponse?.(resp.body);
-  return parseWhereUsedResponse(resp.body);
+  return parseWhereUsedResponse(documentOf(resp.body, 'where-used result', 'usageReferenceResult'));
 }
 
 /** Shared native response parser; expansion tokens stay opt-in. */

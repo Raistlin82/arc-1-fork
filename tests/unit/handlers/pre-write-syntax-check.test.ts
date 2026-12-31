@@ -280,7 +280,8 @@ describe('SAPWrite checkBeforeWrite outcome', () => {
     checkBody = CLEAN;
     mockFetch.mockImplementation((url: string | URL) => {
       const href = String(url);
-      const body = href.includes('_action=LOCK') ? LOCK_XML : href.includes('/checkruns') ? checkBody : '';
+      const domain = href.includes('/ddic/domains/') ? '<domain name="ZSJ_IT_DOMA_CBW"/>' : '';
+      const body = href.includes('_action=LOCK') ? LOCK_XML : href.includes('/checkruns') ? checkBody : domain;
       return Promise.resolve(mockResponse(200, body, { 'x-csrf-token': 'T' }));
     });
   });

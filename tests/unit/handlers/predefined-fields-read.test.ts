@@ -106,7 +106,8 @@ it('refuses the generic diff action before resolving an ADT path', async () => {
 
 it.each([
   { fixture: { metadataStatus: 404 }, error: '404', requests: 2 },
-  { fixture: { metadataBody: '<html/>' }, error: 'unexpected metadata', requests: 2 },
+  { fixture: { metadataBody: '<other/>' }, error: 'unexpected metadata', requests: 2 },
+  { fixture: { metadataBody: '<html/>' }, error: 'SAP sent an HTML page', requests: 2 },
   {
     fixture: { metadataBody: metadata('inactive').replace(name, '/EXAMPLE/OTHER') },
     error: 'name or type',
@@ -123,7 +124,8 @@ it.each([
     requests: 2,
   },
   { fixture: { metadataBody: metadata('current') }, error: 'active or inactive version', requests: 2 },
-  { fixture: { sourceBody: '<html/>' }, error: 'invalid JSON source', requests: 3 },
+  { fixture: { sourceBody: '<source/>' }, error: 'invalid JSON source', requests: 3 },
+  { fixture: { sourceBody: '<html/>' }, error: 'SAP sent an HTML page', requests: 3 },
   { fixture: { sourceMedia: 'text/plain' }, error: 'unexpected media type', requests: 3 },
   { fixture: { sourceBody: '{"arbitrary":true}' }, error: 'unexpected JSON source structure', requests: 3 },
   {

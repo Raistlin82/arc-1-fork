@@ -289,7 +289,7 @@ describe('SAPWrite action="generate"', () => {
       const s = sap({ runStatus: status });
       const result = await generate({});
       expect(result.isError).toBe(true);
-      expect(result.content[0].text).toContain(`status ${status} at`);
+      expect(result.content[0].text).toContain(`SAP answered with a redirect (HTTP ${status})`);
       expect(result.content[0].text).toContain('"state":"found"');
       expect(s.posts().filter((c) => c.path === RELEASES['758'].root)).toHaveLength(1);
     },
