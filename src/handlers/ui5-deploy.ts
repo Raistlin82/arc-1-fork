@@ -459,6 +459,11 @@ async function readBack(
   };
 }
 
+function listsApp(request: TransportRequest | null, app: string): boolean {
+  const objects = [...(request?.requestObjects ?? []), ...(request?.tasks.flatMap((task) => task.objects) ?? [])];
+  return objects.some((object) => object.type === 'WAPA' && object.name.trim().toUpperCase() === app);
+}
+
 async function readActualTransport(client: AdtClient, request: Request, before: TransportRequest): Promise<Fields> {
   const requested = before.id;
   // The lock first: a request can still list the app although a BAdI recorded this change elsewhere.
@@ -467,10 +472,10 @@ async function readActualTransport(client: AdtClient, request: Request, before: 
     const actual = requestIds(before).has(lock.id) ? requested : lock.id;
     return { requested, actual, source: 'transport_check' };
   }
+  // An entry that was there before this change, or a second holder, does not say where this change went.
+  if (lock?.ambiguous || listsApp(before, request.app)) return { requested, actual: null, source: 'not_known' };
   try {
-    const after = await getTransport(client.http, client.safety, requested, UI5_READ_OPTIONS);
-    const objects = [...(after?.requestObjects ?? []), ...(after?.tasks.flatMap((task) => task.objects) ?? [])];
-    if (objects.some((object) => object.type === 'WAPA' && object.name.trim().toUpperCase() === request.app)) {
+    if (listsApp(await getTransport(client.http, client.safety, requested, UI5_READ_OPTIONS), request.app)) {
       return { requested, actual: requested, source: 'request_contents' };
     }
   } catch (error) {

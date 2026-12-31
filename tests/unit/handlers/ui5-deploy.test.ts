@@ -597,6 +597,20 @@ describe('transport request', () => {
     });
   });
 
+  it.each([
+    ['the check does not answer', true],
+    ['the check names both requests', false],
+  ])('does not name the request when it already had the app and %s', async (_name, broken) => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.addRequest('DEVK900008');
+    sap.requests.get(REQUEST)!.objects.push(APP);
+    sap.recordIn = () => 'DEVK900008';
+    sap.lockCheckBroken = broken;
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expect(answer.outcome).toBe('deployed');
+    expect(answer.transport).toEqual({ requested: REQUEST, actual: null, source: 'not_known' });
+  });
+
   it('reads the request contents when the check does not answer, and never guesses', async () => {
     sap.lockCheckBroken = true;
     expect((await call(upload('deploy_ui5', 'create'))).transport).toEqual({
