@@ -149,6 +149,12 @@ export function createSafeHttpClient(
           'Use a non-ADT (OData/ICF) path; ADT object writes are a v2 ctx.write feature.',
       );
     }
+    // Its app has a package, a request and a switch of its own (ADR-0019): only the core action checks them.
+    if (/\/abap_repository_srv\b/i.test(decodedRequestPath(path) ?? '')) {
+      throw new AdtSafetyError(
+        `Extension tool '${opLabel}' may not publish or remove UI5 apps ('${path}'). Use SAPManage deploy_ui5 (SAP_ALLOW_UI5_DEPLOY).`,
+      );
+    }
     if (hasEncodedDotSegment(path)) {
       throw new AdtSafetyError(
         `Extension tool '${opLabel}' may not write to '${path}': the path hides a dot segment behind an encoded separator.`,

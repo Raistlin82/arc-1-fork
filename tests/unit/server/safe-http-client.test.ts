@@ -111,6 +111,22 @@ describe('createSafeHttpClient — gated non-ADT writes (SAP_ALLOW_PLUGIN_RAW_WR
     expect(u.post).toHaveBeenCalledTimes(4);
   });
 
+  it.each([
+    "/sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/Repositories('ZAPP')",
+    '/sap/opu/odata/ui5/abap_repository_srv;v=1/Repositories',
+    '/sap/opu/odata/UI5/ABAP%5FREPOSITORY%5FSRV/$batch',
+    'sap/opu/odata/sap/../UI5/ABAP_REPOSITORY_SRV/Repositories',
+  ])('refuses to publish a UI5 app through %s, whatever the switches', async (path) => {
+    const u = fakeUnderlying();
+    const safety = { ...unrestrictedSafetyConfig(), allowUi5Deploy: true };
+    const c = createSafeHttpClient(as(u), safety, 'Custom_W', 'write', true);
+    await expect(c.post(path, 'body')).rejects.toThrow('SAPManage deploy_ui5');
+    await expect(c.put(path, 'body')).rejects.toBeInstanceOf(AdtSafetyError);
+    await expect(c.delete(path)).rejects.toBeInstanceOf(AdtSafetyError);
+    expect(u.post.mock.calls.length + u.put.mock.calls.length + u.delete.mock.calls.length).toBe(0);
+    await expect(c.get(path)).resolves.toBe(resp);
+  });
+
   it('does NOT over-refuse a non-ADT path that merely contains the substring later', async () => {
     const u = fakeUnderlying();
     const c = createSafeHttpClient(as(u), unrestrictedSafetyConfig(), 'Custom_W', 'write', true);
