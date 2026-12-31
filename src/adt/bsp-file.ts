@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { bspContentPath } from './bsp-path.js';
 import { DataResponseBudget } from './data-result-context.js';
 import { AdtError } from './errors.js';
+import { documentOf, MissingDocumentError } from './expected-document.js';
 import type { AdtHttpClient } from './http.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { TempFile } from './temp-file.js';
@@ -120,8 +121,15 @@ export async function readBspExact(
     const folder = contentType.toLowerCase().startsWith('application/atom+xml');
     if (folder && !Buffer.isBuffer(content)) throw new AdtError('The folder listing of SAP is too large to be read.');
     if (folder && Buffer.isBuffer(content)) {
-      return { kind: 'folder', app, path: path ?? '', entries: parseBspFolderListing(content.toString('utf8'), app) };
+      return {
+        kind: 'folder',
+        app,
+        path: path ?? '',
+        entries: parseBspFolderListing(documentOf(content.toString('utf8'), 'folder listing', 'feed'), app),
+      };
     }
+    // The app itself is a folder: anything else is not its content, whatever its type.
+    if (!path) throw new MissingDocumentError('folder listing', undefined);
     if (contentType.toLowerCase().startsWith('text/html')) {
       // A logon page is small: only the start of a file that had to go to disk is looked at.
       const start = Buffer.isBuffer(content) ? content : await content.read(0, 64 * 1024);

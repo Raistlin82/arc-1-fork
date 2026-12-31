@@ -80,6 +80,30 @@ describe('SAPRead BSP format=structured', () => {
     expect(answer.text).toContain('Nothing was read');
   });
 
+  it.each([
+    ['manifest.json', 'application/json', '{"a":1}'],
+    ['view/a.fragment.html', 'application/octet-stream', '<div>x</div>'],
+    ['a.xsl', 'text/plain', '<html><body/></html>'],
+    ['empty.js', 'application/javascript', ''],
+  ])('the checks of the transport do not touch %s sent as %s', async (path, type, text) => {
+    sap.addApp('ZAPP', 'ZPKG', { [path]: text });
+    sap.contentType = () => type;
+    expect((await exact(path)).json()).toMatchObject({ kind: 'file', size: text.length });
+  });
+
+  it.each([
+    ['no type', () => new Response(new TextEncoder().encode('x'))],
+    ['JSON', () => new Response('{}', { headers: { 'content-type': 'application/json' } })],
+    ['Atom without a feed', () => new Response('<error/>', { headers: { 'content-type': 'application/atom+xml' } })],
+    ['an empty Atom', () => new Response('', { headers: { 'content-type': 'application/atom+xml' } })],
+  ])('the root of an app is a listing or an error: %s', async (_name, fault) => {
+    sap.addApp('ZAPP', 'ZPKG', { 'a.js': 'x' });
+    sap.filesFault = fault;
+    const answer = await exact(undefined);
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('folder listing');
+  });
+
   it('lists a folder', async () => {
     sap.addApp('ZAPP', 'ZPKG', { 'manifest.json': '{}', 'i18n/a.properties': 'x' });
     expect((await exact(undefined)).json()).toMatchObject({
