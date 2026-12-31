@@ -19,11 +19,15 @@ interface FeatureStore {
   features: Partial<ResolvedFeatures> | undefined;
   discovery: Map<string, string[]>;
   probeComplete: boolean;
+  /** The last full probe learned nothing and nobody denied it: SAP was down, or starting. */
+  outage?: boolean;
 }
 
 const FEATURE_KEYS = ['hana', 'abapGit', 'gcts', 'rap', 'ui5', 'transport', 'ui5repo', 'flp'] as const;
 // Non-ADT endpoints can respond independently of the caller's ADT access.
 const ADT_FEATURE_KEYS = ['hana', 'abapGit', 'rap', 'ui5', 'transport'] as const;
+
+const AUTH_FAILURE = /(authorization|auth failure|forbidden|\b401\b|\b403\b)/i;
 
 /** Key for single-target mode. Multi-target feature state uses the public SID/client ID. */
 const DEFAULT_KEY = '';
@@ -63,6 +67,11 @@ export function getCachedFeatures(destination?: string): Partial<ResolvedFeature
   return storeFor(destination).features;
 }
 
+/** Whether the last full probe found SAP down: worth another one. False after a denial, and before any probe. */
+export function startupProbeHadOutage(destination?: string): boolean {
+  return storeFor(destination).outage === true;
+}
+
 /** Lazy operation facts do not establish that the full feature probe completed. */
 export function hasCompletedFeatureProbe(destination?: string): boolean {
   return storeFor(destination).probeComplete;
@@ -70,6 +79,13 @@ export function hasCompletedFeatureProbe(destination?: string): boolean {
 
 /** Config-only probes stay retryable; safe partial facts do not imply every feature is known. */
 export function cacheProbedFeatures(features: ResolvedFeatures, perUser: boolean, destination?: string): void {
+  const said = [
+    ...FEATURE_KEYS.map((key) => features[key]?.message),
+    features.authProbe?.searchReason,
+    features.authProbe?.transportReason,
+  ];
+  storeFor(destination).outage =
+    !features.abapRelease && !features.discoveryMap?.size && !said.some((reason) => AUTH_FAILURE.test(reason ?? ''));
   if (cacheFeatureEvidence(features, perUser, destination) && !features.releaseProbePending)
     storeFor(destination).probeComplete = true;
 }
@@ -82,14 +98,13 @@ export function cacheFeatureEvidence(
 ): boolean {
   const evidence = { ...features };
   delete evidence.releaseProbePending;
-  const authFailure = /(authorization|auth failure|forbidden|\b401\b|\b403\b)/i;
   for (const key of FEATURE_KEYS) {
     const status = evidence[key];
     if (
       status?.mode === 'auto' &&
       !status.available &&
       (/network error|not probed|cannot determine/i.test(status.message ?? '') ||
-        (perUser && authFailure.test(status.message ?? '')))
+        (perUser && AUTH_FAILURE.test(status.message ?? '')))
     )
       delete evidence[key];
   }

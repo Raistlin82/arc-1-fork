@@ -86,6 +86,7 @@ import { createCachingLayer } from './server-cache.js';
 import { buildServerInstructions } from './server-instructions.js';
 import { closeHttpServer, registerShutdownHandlers } from './shutdown.js';
 import { FileSink } from './sinks/file.js';
+import { startupProbeRetry } from './startup-probe-retry.js';
 import { filterToolsByAuthScope } from './tool-auth.js';
 import type { ServerConfig } from './types.js';
 import { startLocalUiServer, type UiServerDeps } from './ui.js';
@@ -665,6 +666,8 @@ export interface CreateServerOptions {
   bearerTokenProvider?: () => Promise<string>;
   cachingLayer?: CachingLayer;
   startupProbePromise?: Promise<void>;
+  /** Single target: probes again when SAP was down at startup (startupProbeRetry). */
+  retryStartupProbe?: () => void;
   startupAuthPreflightPromise?: Promise<StartupAuthPreflightResult>;
   adtSemaphore?: Semaphore;
   dataResultSemaphore?: Semaphore;
@@ -852,6 +855,7 @@ export function createServer(config: ServerConfig, options: CreateServerOptions 
       }
     }
 
+    if (!multiTarget) options.retryStartupProbe?.();
     // Principal propagation: create per-user ADT client if enabled and user JWT available.
     // Resolve API-key provenance from the configured secret before checking JWT shape,
     // so dotted API keys remain supported without trusting the cross-verifier clientId field.
@@ -1363,6 +1367,7 @@ export async function createAndStartServer(
         checkedAt: new Date().toISOString(),
         reason: 'No single-target /mcp connection is configured.',
       });
+  const probeAtStartup = () => runStartupProbe(config, btpProxy, bearerTokenProvider, btpConfig, adtSemaphore);
   const startupProbePromise = shouldStartSingleTarget
     ? (async () => {
         const authPreflight = await startupAuthPreflightPromise;
@@ -1371,9 +1376,10 @@ export async function createAndStartServer(
           setCachedDiscovery(new Map());
           return;
         }
-        await runStartupProbe(config, btpProxy, bearerTokenProvider, btpConfig, adtSemaphore);
+        await probeAtStartup();
       })()
     : Promise.resolve();
+  const retryStartupProbe = startupProbeRetry(startupProbePromise, probeAtStartup, config.destinationName);
 
   // Retire transport state for new HTTP requests, preserving older requests and their late responses.
   // Configured cookies are reloaded, not revoked; see R21. Stdio builds its server only once.
@@ -1396,6 +1402,7 @@ export async function createAndStartServer(
       bearerTokenProvider,
       cachingLayer,
       startupProbePromise,
+      retryStartupProbe,
       startupAuthPreflightPromise,
       adtSemaphore,
       dataResultSemaphore,

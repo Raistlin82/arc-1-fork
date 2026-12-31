@@ -3230,7 +3230,7 @@ Probe and report SAP system capabilities, inspect the object cache state, manage
 classic FLP lifecycle operations, and set an object's API release contract.
 
 **Actions:**
-- `probe` — Re-probe the SAP system now (feature probes + auth checks + ADT discovery refresh). Detects optional features.
+- `probe` — Re-probe the SAP system now (feature probes + auth checks + ADT discovery refresh). Detects optional features. A single-target server that found SAP down at startup probes again by itself, in the background of a later tool call: after a minute, then more and more rarely, up to half an hour. It never does so after HTTP 401 or 403.
 - `features` — Get cached feature status from last probe (fast, no SAP round-trip).
 - `cache_stats` — Return request-driven cache statistics: cached sources, legacy dependency-graph rows, released APIs, and the per-username inactive-list session cache (`inactiveListCache.userCount`, `inactiveListCache.totalEntries`).
 - `create_package` — Create a package (`DEVC`) via `/sap/bc/adt/packages`.
