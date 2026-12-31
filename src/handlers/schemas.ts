@@ -464,7 +464,6 @@ const domainOutputFields = {
   conversionExit: z.string().optional(),
   signExists: looseOptionalBoolean,
   lowercase: looseOptionalBoolean,
-  // Two digits, as SAPRead returns it.
   outputStyle: z
     .string()
     .regex(/^\d\d$/)
