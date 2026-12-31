@@ -110,6 +110,7 @@ Every answer is one JSON object in one text block. `isError` is true only when `
 | `code` | see section 5; `ok` on success |
 | `message` | one sentence |
 | `httpStatus` | SAP's status, when there was one |
+| `cause` | with a failure, the short reason: `timeout`, `cancelled`, a network code such as `ECONNRESET`, or `HTTP 503` |
 | `sent` | whether the write request left ARC-1 |
 | `lockKnown` | after sending, outside `$` packages: `false` when SAP did not say whether another request holds the app |
 | `package`, `transport` | after a deployment, see below |

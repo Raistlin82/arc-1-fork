@@ -1,5 +1,5 @@
 /** SAPManage check_ui5 / deploy_ui5 / undeploy_ui5 against a pretend SAP that keeps the files (ADR-0019). */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
 import { FakeUi5Sap, icfInactive, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
@@ -7,6 +7,7 @@ import { buildZip, sha256, type ZipFiles } from '../../helpers/ui5-zip.js';
 import { AdtClient, mockFetch } from './setup-undici-mock.js';
 
 const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
+const { logger } = await import('../../../src/server/logger.js');
 
 const APP = 'ZAPP';
 const REQUEST = 'DEVK900001';
@@ -583,6 +584,40 @@ describe('switches, scopes and identity', () => {
     const answer = await call({ ...args(), action: 'check_ui5' }, { config: { minimalErrors: true } });
     expect(answer).toMatchObject({ testResult: 'ok', log: '', logTruncated: true });
     expect(answer.messages[0]).toMatchObject({ code: '/UI5/UI5_REP_LOAD/004', text: '' });
+  });
+});
+
+describe('no failure is silent', () => {
+  const broken = (code: string) => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('x'), { code }) });
+  };
+
+  it('says why there was no answer', async () => {
+    sap.writeFault = () => broken('ECONNRESET');
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ code: 'no_answer', cause: 'ECONNRESET' });
+    sap.writeFault = () => {
+      throw new DOMException('too late', 'TimeoutError');
+    };
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ code: 'no_answer', cause: 'timeout' });
+    mockFetch.mockImplementation(async () => broken('ENOTFOUND'));
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ code: 'sap_unreachable', cause: 'ENOTFOUND' });
+  });
+
+  it('logs a read that failed around the write, and the answer says what is not known', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    sap.lockCheckBroken = true;
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'deployed', lockKnown: false });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('UI5 deployment'),
+      expect.objectContaining({ step: 'transport lock', cause: 'HTTP 400' }),
+    );
+    sap.writeFault = (_write, save) => {
+      sap.serviceFault = () => new Response('', { status: 500 });
+      return save();
+    };
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expect(answer).toMatchObject({ outcome: 'deployed', package: { actual: null, changed: null } });
+    expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ step: 'package after the write' }));
   });
 });
 

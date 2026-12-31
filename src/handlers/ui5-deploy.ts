@@ -27,6 +27,7 @@ import {
   ui5ServiceMessage,
   uploadUi5App,
 } from '../adt/ui5-repository.js';
+import { logger } from '../server/logger.js';
 import type { ServerConfig } from '../server/types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
 import type { Ui5DeployAction } from './ui5-deploy-input.js';
@@ -57,6 +58,26 @@ class Refusal extends Error {
   ) {
     super(message);
   }
+}
+
+/** Short reason of a failure: safe to return and to log, unlike the text of SAP or of the network stack. */
+function causeOf(error: unknown): string {
+  if (error instanceof AdtApiError) return `HTTP ${error.statusCode}`;
+  if (error instanceof Ui5ServiceError) return error.code;
+  if (error instanceof AdtNetworkError) {
+    if (error.isTimeout) return 'timeout';
+    return error.isCancelled ? 'cancelled' : (error.lowLevelCause?.code ?? 'connection');
+  }
+  return error instanceof Error ? error.name : 'unknown';
+}
+
+/** A read around the write failed: the answer reports the value as not known, the log says why. */
+function notKnown(app: string, step: string, error: unknown): void {
+  logger.warn('UI5 deployment: a read failed and its value is reported as not known', {
+    app,
+    step,
+    cause: causeOf(error),
+  });
 }
 
 interface Request {
@@ -167,8 +188,9 @@ async function readLock(client: AdtClient, app: string, pkg: string): Promise<Lo
     const info = await getTransportInfo(client.http, client.safety, uri, pkg, 'I', UI5_READ_OPTIONS);
     if (info.lockedTransportAmbiguous) return { ambiguous: true };
     return info.lockedTransport ? { id: info.lockedTransport, owner: info.lockedTransportOwner } : {};
-  } catch {
+  } catch (error) {
     // Whether this check knows UI5 apps is not proven on every release: no answer is not "no lock".
+    notKnown(app, 'transport lock', error);
     return undefined;
   }
 }
@@ -343,8 +365,9 @@ async function readBack(client: AdtClient, request: Request, transport?: Transpo
   try {
     const state = await readUi5AppState(client.http, client.safety, request.app);
     if (state.app === 'present' && state.info.package) actual = state.info.package.toUpperCase();
-  } catch {
+  } catch (error) {
     // The write is confirmed; a failed read only leaves the package unknown.
+    notKnown(request.app, 'package after the write', error);
   }
   return {
     package: { requested: request.package, actual, changed: actual === null ? null : actual !== request.package },
@@ -368,8 +391,9 @@ async function readActualTransport(client: AdtClient, request: Request, before: 
     if (objects.some((object) => object.type === 'WAPA' && object.name.trim().toUpperCase() === request.app)) {
       return { requested, actual: requested, source: 'request_contents' };
     }
-  } catch {
+  } catch (error) {
     // Not known is an answer; never replace it with the requested number.
+    notKnown(request.app, 'request contents after the write', error);
   }
   return { requested, actual: null, source: 'not_known' };
 }
@@ -396,8 +420,9 @@ async function confirmed(
     let gone: boolean | undefined;
     try {
       gone = (await readUi5AppState(client.http, client.safety, request.app)).app === 'absent';
-    } catch {
+    } catch (error) {
       // Confirmed by SAP, not seen by ARC-1.
+      notKnown(request.app, 'app after the removal', error);
     }
     return gone === false
       ? {
@@ -463,11 +488,16 @@ async function write(client: AdtClient, config: ServerConfig, request: Request, 
     const checked = checking && error instanceof AdtApiError ? checkOutcome(request, config, raw, []) : undefined;
     if (checked) return { ...checked, ...status };
     const failure = writeFailure(error);
+    // Whoever reads the log must find the write whose result nobody confirmed.
+    if (failure.changed === 'unknown') {
+      logger.error('UI5 deployment: SAP did not confirm a write', { app: request.app, cause: causeOf(error) });
+    }
     const code = checking && failure.code === 'sap_rejected' ? 'check_unclear' : failure.code;
     return {
       outcome: failure.changed === 'no' ? 'refused' : 'unknown',
       ...failure,
       code,
+      cause: causeOf(error),
       ...status,
       ...messageFields(parseSapErrorBody(raw)?.messages ?? [], config, true),
     };
@@ -510,7 +540,10 @@ export async function handleUi5Deploy(
     if (error instanceof Ui5ServiceError) return refuse(error.code, error.message, { httpStatus: error.status });
     if (error instanceof AdtApiError || error instanceof AdtNetworkError) {
       const status = error instanceof AdtApiError ? { httpStatus: error.statusCode } : {};
-      return refuse('sap_unreachable', 'SAP could not be read before the write. Nothing was sent.', status);
+      return refuse('sap_unreachable', 'SAP could not be read before the write. Nothing was sent.', {
+        ...status,
+        cause: causeOf(error),
+      });
     }
     throw error;
   }
