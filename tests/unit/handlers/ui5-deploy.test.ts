@@ -833,4 +833,49 @@ describe('security token', () => {
     await call(upload('deploy_ui5', 'create'));
     expect(sap.writes[0]!.headers.get('x-csrf-token')).toBe('service-token');
   });
+
+  it('is fetched before the write when the service sends none, and nothing is sent without it', async () => {
+    const noToken = () => new Response(JSON.stringify({ d: { EntitySets: [] } }), { status: 200 });
+    sap.serviceFault = noToken;
+    await call(upload('deploy_ui5', 'create'));
+    const post = sap.calls.findIndex((entry) => entry.startsWith('POST /sap/opu'));
+    expect(sap.calls[post - 1]).toMatch(/^(HEAD|GET) \/sap\/bc\/adt\/core\/discovery/);
+    sap.writes.length = 0;
+    mockFetch.mockImplementation(async (url: unknown, init: any) =>
+      String(url).includes('/core/discovery') ? new Response('', { status: 500 }) : sap.fetch(url, init),
+    );
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'sap_unreachable');
+  });
+});
+
+describe('the write request', () => {
+  it('has seven minutes, the reads around it one', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const limits: Record<string, number> = {};
+    mockFetch.mockImplementation(async (url: unknown, init: any) => {
+      limits[`${init.method} ${new URL(String(url)).pathname}`] = timeout.mock.lastCall![0];
+      return sap.fetch(url, init);
+    });
+    await call(upload('deploy_ui5', 'create'));
+    expect(limits['POST /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/Repositories']).toBe(420_000);
+    expect(limits['GET /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/']).toBe(60_000);
+    timeout.mockRestore();
+  });
+
+  it('keeps the archive out of the HTTP debug log', async () => {
+    vi.stubEnv('ARC1_LOG_HTTP_DEBUG', 'true');
+    const audit = vi.spyOn(logger, 'emitAudit');
+    const args = upload('deploy_ui5', 'create');
+    try {
+      await call(args);
+      sap.writeFault = () => sapError(400, 'X/1', 'no');
+      await call({ ...args, mode: 'update', description: undefined });
+      const written = JSON.stringify(audit.mock.calls);
+      expect(written).toContain('/sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/Repositories');
+      expect(written).not.toContain(args.archive.slice(0, 40));
+    } finally {
+      audit.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });
