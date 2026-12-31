@@ -257,16 +257,21 @@ describe('check_ui5', () => {
   });
 
   it.each([
-    ['SAP Gateway', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization to access service')],
-    ['ICF', () => new Response('<html><title>403 Forbidden</title></html>', { status: 403 })],
-  ])('does not take a real 403 of %s for a good check', async (_name, fault) => {
+    [
+      'SAP Gateway',
+      () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization to access service'),
+      'not_authorized',
+      'no',
+    ],
+    [
+      'a server page',
+      () => new Response('<html><title>403 Forbidden</title></html>', { status: 403 }),
+      'check_unclear',
+      'unknown',
+    ],
+  ])('does not take a real 403 of %s for a good check', async (_name, fault, code, changed) => {
     sap.writeFault = fault;
-    expect(await call(upload('check_ui5', 'create'))).toMatchObject({
-      isError: true,
-      outcome: 'refused',
-      code: 'not_authorized',
-      changed: 'no',
-    });
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({ isError: true, code, changed });
   });
 
   it('is unclear without the test-run message, whatever the status', async () => {
@@ -353,6 +358,36 @@ describe('unknown outcome: one send, no second attempt', () => {
     sap.writeFault = fault;
     expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ isError: true, code, changed, sent: true });
     expect(sap.writes).toHaveLength(1);
+  });
+
+  it.each([
+    ['Gateway business exception', '/IWBEP/CX_MGW_BUSI_EXCEPTION', []],
+    ['Gateway technical exception', '/IWBEP/CX_MGW_TECH_EXCEPTION', []],
+    ['transport message', 'TK/136', []],
+    ['short dump text', 'SY/530', [{ code: '/UI5/UI5_REP_LOAD/050', message: 'x', severity: 'error' }]],
+    [
+      'a detail of the upload',
+      '/IWFND/CM_MGW/096',
+      [{ code: '/UI5/UI5_REP_LOAD/050', message: 'x', severity: 'error' }],
+    ],
+    ['no SAP code at all', undefined, []],
+  ])('a 403 after SAP saved is never "no": %s', async (_name, code, details) => {
+    sap.writeFault = (_write, save) => {
+      save();
+      return code ? sapError(403, code, 'Refused', details) : new Response('<html>403</html>', { status: 403 });
+    };
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'unknown', changed: 'unknown' });
+    expect(sap.apps.has(APP)).toBe(true);
+  });
+
+  it.each([
+    ['401', () => new Response('', { status: 401 })],
+    ['Gateway authorization', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization')],
+    ['Cloud Connector', () => pathClosed()],
+    ['ICF node off', () => icfInactive(403)],
+  ])('%s proves that nothing was processed', async (_name, fault) => {
+    sap.writeFault = fault;
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'refused', changed: 'no' });
   });
 
   it('a 2xx with an error message is not a success', async () => {

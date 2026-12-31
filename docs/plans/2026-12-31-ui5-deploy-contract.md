@@ -173,7 +173,7 @@ After the write was sent:
 | `different_app_id` | `no` | 412: SAP holds another `sap.app/id`; in a check also SAP's safe-mode messages |
 | `csrf_rejected` | `no` | SAP asked for a new security token and did not process the request |
 | `service_inactive`, `path_closed` | `no` | |
-| `not_authorized` | `no` when SAP Gateway or ICF refused; `unknown` when the refusal came from inside the upload | |
+| `not_authorized` | `no` only for 401 and for a 403 of the Gateway hub (`/IWFND/`); `unknown` for any other 403 about authorizations | the other 403 are `sap_rejected`, `unknown`: SAP can save and then answer 403 |
 | `sap_rejected` | `unknown` | any other 4xx, with SAP's messages |
 | `sap_reported_errors` | `unknown` | a 2xx whose messages contain an error |
 | `no_answer` | `unknown` | timeout, broken connection, 408, 429, 5xx |

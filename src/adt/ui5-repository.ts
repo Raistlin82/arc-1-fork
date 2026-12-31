@@ -131,21 +131,23 @@ export function parseSapMessageHeader(header: string | undefined): Ui5Message[] 
 }
 
 /**
- * Why SAP, SAP Gateway or the Cloud Connector refused, when the answer proves it. `undefined` means that
- * the answer came from inside the service or proves nothing.
+ * Which layer in front of the repository service refused, when the answer proves it: the request was not processed.
+ * `undefined` means that the answer came from inside the service or proves nothing.
  */
 export function classifyUi5Refusal(error: AdtApiError): Ui5ServiceCode | undefined {
   const body = error.responseBody ?? '';
   const plain = body.trim().toLowerCase();
   // "Access denied to system …" is verified in this repository, "… to resource …" is quoted by SAP KBAs.
   if (/^access denied to (?:system|resource) /.test(plain) && plain.includes('cloud connector')) return 'path_closed';
+  if (error.statusCode === 401) return 'not_authorized';
+  const sap = parseSapErrorBody(body);
+  // One message of the repository is enough to know that the service was reached.
+  if (sap?.messages.some((message) => message.code.startsWith('/UI5/'))) return undefined;
   const category = classifySapDomainError(error.statusCode, body, SERVICE_PATH)?.category;
   if (category === 'gateway-service-not-found' || category === 'icf-service-inactive') return 'service_inactive';
-  const code = parseSapErrorBody(body)?.code;
-  if (code?.startsWith('/IWFND/MED/')) return 'service_inactive';
-  if (error.statusCode === 401) return 'not_authorized';
-  // A repository message is the service's own refusal; every other 403 stopped before it.
-  if (error.statusCode === 403 && !code?.startsWith('/UI5/')) return 'not_authorized';
+  if (sap?.code.startsWith('/IWFND/MED/')) return 'service_inactive';
+  // /IWFND/ is the Gateway hub, in front of the service. /IWBEP/ and every other class run inside it.
+  if (error.statusCode === 403 && sap?.code.startsWith('/IWFND/')) return 'not_authorized';
   return undefined;
 }
 
@@ -163,7 +165,8 @@ export function ui5ServiceMessage(code: Ui5ServiceCode): string {
 
 function serviceError(error: unknown): unknown {
   if (!(error instanceof AdtApiError)) return error;
-  const code = classifyUi5Refusal(error) ?? 'service_unclear';
+  // A read changes nothing, so here a plain 403 may simply be named after its usual reason.
+  const code = classifyUi5Refusal(error) ?? (error.statusCode === 403 ? 'not_authorized' : 'service_unclear');
   return new Ui5ServiceError(code, error.statusCode, SERVICE_MESSAGES[code]);
 }
 
