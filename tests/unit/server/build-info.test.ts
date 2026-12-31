@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -32,6 +32,13 @@ describe('the commit of an MTA package', () => {
     git('add', '.');
     git('commit', '-qm', 'one');
     expect(builtCommit(root, { SAPCID_GIT_HEAD: SAP })).toBe(git('rev-parse', 'HEAD'));
+    // what mbt writes next to the sources while it builds
+    writeFileSync(join(root, 'Makefile_20261231.mta'), '');
+    expect(builtCommit(root, {})).toBe(git('rev-parse', 'HEAD'));
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src/new.ts'), '');
+    expect(builtCommit(root, {})).toBeUndefined();
+    rmSync(join(root, 'src'), { recursive: true });
     writeFileSync(join(root, 'a.ts'), 'two');
     expect(builtCommit(root, {})).toBeUndefined();
   });
