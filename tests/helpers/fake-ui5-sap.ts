@@ -63,6 +63,8 @@ export class FakeUi5Sap {
   skip = /\.unknown$/;
   /** The repository search does not answer. */
   searchBroken = false;
+  /** The ADT file store refuses the user. */
+  filesBroken = false;
   /** BSP applications that are no UI5 app for the service, by package. */
   readonly classic = new Map<string, string>();
   contentType = (path: string): string => (path.endsWith('.html') ? 'text/html' : 'application/octet-stream');
@@ -221,6 +223,7 @@ export class FakeUi5Sap {
   }
 
   private readFile(key: string): Response {
+    if (this.filesBroken) return new Response('', { status: 403 });
     const name = [...this.apps.keys()].find((app) => key === app || key.startsWith(`${app}/`));
     if (!name) return new Response('no app', { status: 404 });
     const path = key.slice(name.length + 1);

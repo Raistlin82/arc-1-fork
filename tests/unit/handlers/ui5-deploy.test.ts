@@ -164,6 +164,32 @@ describe('deploy_ui5', () => {
     expectNothingSent(await call({ ...upload('deploy_ui5', 'update'), mode: undefined }), 'invalid_request');
   });
 
+  it('does not create on an old "not found": the repository is asked too', async () => {
+    sap.addApp(APP, 'ZSECRET', OLD);
+    sap.appFault = () => sapError(404, '/IWBEP/CM_MGW_RT/020', 'Resource not found');
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expectNothingSent(answer, 'app_exists');
+    expect(answer.foundPackage).toBe('ZSECRET');
+    // The file store alone is enough, when the search does not answer.
+    sap.searchBroken = true;
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'app_exists');
+  });
+
+  it('does not create over a classic BSP application of the same name', async () => {
+    sap.classic.set(APP, 'ZOTHER');
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expectNothingSent(answer, 'app_exists');
+    expect(answer.foundPackage).toBe('ZOTHER');
+  });
+
+  it('does not create when only the service says "not found" and nothing else answers', async () => {
+    sap.searchBroken = true;
+    sap.filesBroken = true;
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'app_state_unclear');
+    sap.filesBroken = false;
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'deployed' });
+  });
+
   it('stops when the app appears between the caller’s check and the upload', async () => {
     sap.writeFault = (_write, save) => {
       sap.addApp(APP, 'ZOTHER', OLD);

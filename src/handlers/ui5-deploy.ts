@@ -214,6 +214,49 @@ function checkState(request: Request, state: Ui5AppState): string {
   return state.info.description;
 }
 
+type SecondLook = { present: true; package?: string } | { present: false } | undefined;
+
+/**
+ * Whether the repository has a BSP application of this name, from ADT and not from the deployment service, whose
+ * "not found" can be old or can mean a classic BSP application. `undefined` = neither read answered.
+ */
+async function lookInRepository(client: AdtClient, app: string): Promise<SecondLook> {
+  let answered = false;
+  try {
+    const hits = await client.searchObject(app, 100, undefined, UI5_READ_OPTIONS);
+    const hit = hits.find((entry) => /^WAPA\b/.test(entry.objectType) && entry.objectName.toUpperCase() === app);
+    if (hit) return { present: true, package: hit.packageName.toUpperCase() || undefined };
+    answered = true;
+  } catch (error) {
+    notKnown(app, 'repository search', error);
+  }
+  try {
+    await readBspExact(client.http, client.safety, app);
+    return { present: true };
+  } catch (error) {
+    if (error instanceof AdtApiError && error.statusCode === 404) answered = true;
+    else notKnown(app, 'file store', error);
+  }
+  return answered ? { present: false } : undefined;
+}
+
+/** A create needs two independent answers that the name is free: one of them can be old. */
+async function checkNameIsFree(client: AdtClient, app: string): Promise<void> {
+  const found = await lookInRepository(client, app);
+  if (found?.present) {
+    throw new Refusal(
+      'app_exists',
+      `A BSP application ${app} already exists, also if the UI5 service does not show it.`,
+      {
+        foundPackage: found.package ?? null,
+      },
+    );
+  }
+  if (!found) {
+    throw new Refusal('app_state_unclear', `Only the UI5 service says that ${app} does not exist: ADT did not answer.`);
+  }
+}
+
 interface Prepared {
   description: string;
   transport?: TransportRequest;
@@ -253,6 +296,7 @@ async function prepare(
       });
     }
   }
+  if (request.mode === 'create') await checkNameIsFree(client, request.app);
   // Last read before the write: freshest state, and the security token of this very service. For an
   // existing app `checkState` proves that the package checked above is the real one.
   const description = checkState(request, await readUi5AppState(client.http, client.safety, request.app, true));
@@ -384,32 +428,6 @@ function checkOutcome(request: Request, config: ServerConfig, raw: string, heade
       false,
     ),
   };
-}
-
-type SecondLook = { present: true; package?: string } | { present: false } | undefined;
-
-/**
- * Whether the repository has a BSP application of this name, from ADT and not from the deployment service, whose
- * "not found" can be old or can mean a classic BSP application. `undefined` = neither read answered.
- */
-async function lookInRepository(client: AdtClient, app: string): Promise<SecondLook> {
-  let answered = false;
-  try {
-    const hits = await client.searchObject(app, 100, undefined, UI5_READ_OPTIONS);
-    const hit = hits.find((entry) => /^WAPA\b/.test(entry.objectType) && entry.objectName.toUpperCase() === app);
-    if (hit) return { present: true, package: hit.packageName.toUpperCase() || undefined };
-    answered = true;
-  } catch (error) {
-    notKnown(app, 'repository search', error);
-  }
-  try {
-    await readBspExact(client.http, client.safety, app);
-    return { present: true };
-  } catch (error) {
-    if (error instanceof AdtApiError && error.statusCode === 404) answered = true;
-    else notKnown(app, 'file store', error);
-  }
-  return answered ? { present: false } : undefined;
 }
 
 /** Package and request as SAP has them after the write; `null` whenever that was not read. */

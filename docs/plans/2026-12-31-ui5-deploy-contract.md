@@ -157,7 +157,8 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `upload_out_of_order` | wrong `offset`; go on from `received` |
 | `chunk_invalid` | the part is empty, too large, not base64 or not the one of `chunkSha256`; the upload stays as it was |
 | `upload_failed` | the instance could not write or read its temporary file |
-| `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` |
+| `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` (`null` when not known). For `create` ARC-1 also asks ADT (repository search and file store): it finds an app that the service does not show yet, and a classic BSP application of the same name |
+| `app_state_unclear` | `create`: ADT did not answer, so nothing confirms that the name is free |
 | `package_mismatch`, `package_unreadable` | the first carries `foundPackage`, the real one |
 | `transport_required`, `transport_not_applicable` | |
 | `transport_not_found`, `transport_not_modifiable`, `transport_unreadable` | |
@@ -217,6 +218,7 @@ there, and the answer is then `unknown`.
 
 1. `GET /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/` with `X-CSRF-Token: Fetch`: is the service there; security token.
 2. `GET …/Repositories('<APP>')`: app and real package.
+   For `create`, before it: ADT repository search and file store of `<APP>`.
 3. ADT `transportrequests/<id>` and `transportchecks`: request state and lock.
 4. One `POST …/Repositories`, `PUT …/Repositories('<APP>')` or `DELETE …/Repositories('<APP>')`, with
    `CodePage='UTF8'`, `CondenseMessagesInHttpResponseHeader=X`, `TransportRequest`, `SafeMode=true` for
