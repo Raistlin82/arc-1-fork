@@ -236,8 +236,10 @@ outcome is unknown.
 | Write request to SAP | 7 minutes. **The caller should wait 10 minutes** |
 | Reads before and after | 60 seconds each; the exact file read 5 minutes |
 
-**Why parts.** One request of 100 MB would be read in full before ARC-1 knows whether it may be stored, and it does not fit
-the 512 MB instance. Peak memory of the whole server process, measured with a pretend SAP over HTTP, one operation at a time
+A body over 100 KiB is read only after ARC-1 verified the credentials of the caller. The scopes, the switches and the
+package are checked when the part has been read and before it is stored: a part is at most one request.
+
+**Why parts.** One request of 100 MB does not fit the 512 MB instance. Peak memory of the whole server process, measured with a pretend SAP over HTTP, one operation at a time
 and no other load; parts of 4 MiB:
 
 | Archive | One large request (discarded design) | Upload and deployment in parts | The same, heap capped at 384 MiB |

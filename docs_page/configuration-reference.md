@@ -367,6 +367,9 @@ public OAuth requests. Unsupported `Content-Encoding` returns JSON **415** with
 `Accept-Encoding: identity`; send plain JSON or form fields instead. This does not
 change response compression or outbound `SAP_GZIP_DATAPREVIEW_BODY`.
 
+An MCP body over 100 KiB, or without a declared length, is read only after its credentials were
+verified; until then the caller gets **401** and nothing is kept. Without authentication this does not apply.
+
 Before parsing, a JSON request reserves its `Content-Length`, capped at the configured
 limit. Unknown lengths reserve the full limit. Only reservations above 100 KiB count
 toward a shared 32 MiB budget; excess requests receive **503** with `Retry-After`.
