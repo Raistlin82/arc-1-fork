@@ -246,7 +246,7 @@ export const TOOL_SCHEMA_SCENARIOS: ToolSchemaScenario[] = [
   },
   {
     // UI5 deployment (fork, ADR-0019) with every gate on. The one case over the wall is documented, not hidden:
-    // with relations and a 160-character system label too, the list passes it by a few hundred bytes.
+    // with relations and a 160-character system label too, the list passes it by about 1 KB.
     name: 'standard-full-git-ui5',
     config: { ...FULL_ACCESS_CONFIG, allowUi5Deploy: true },
     textSearchAvailable: true,
