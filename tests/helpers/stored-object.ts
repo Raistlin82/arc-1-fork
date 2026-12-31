@@ -1,8 +1,16 @@
 /** One SAP metadata document behind lock, read, replace and unlock, for tests of full-XML updates. */
+import { readFileSync } from 'node:fs';
 import { mockResponse } from './mock-fetch.js';
 
 const LOCK =
   '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR/><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
+
+/** A live capture, with the session language as original language: an update refuses another one. */
+export const capturedDocument = (file: string): string =>
+  readFileSync(new URL(`../fixtures/xml/${file}`, import.meta.url), 'utf8').replace(
+    'masterLanguage="DE"',
+    'masterLanguage="EN"',
+  );
 
 export class StoredObject {
   xml = '';

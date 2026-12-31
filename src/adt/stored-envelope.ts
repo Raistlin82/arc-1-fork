@@ -19,9 +19,9 @@ export interface StoredEnvelope {
 }
 
 /** ADT media types of the documents; the DDIC readers of DOMA and DTEL leave the choice to discovery. */
-const ACCEPT: Record<string, string | undefined> = { DOMA: undefined };
+const ACCEPT: Record<string, string | undefined> = { DOMA: undefined, DTEL: undefined };
 /** Types whose ARC-1 body names an origin system. */
-const WITH_ORIGIN = new Set(['DOMA']);
+const WITH_ORIGIN = new Set(['DOMA', 'DTEL']);
 
 export function hasStoredEnvelope(type: string): boolean {
   return Object.hasOwn(ACCEPT, type);

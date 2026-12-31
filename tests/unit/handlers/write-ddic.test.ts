@@ -1,12 +1,14 @@
 /**
  * SAPWrite DDIC-write unit tests — split from the former intent.test.ts monolith.
- * The undici mock + AdtClient + createClient live in ./setup-undici-mock.ts — import that helper
+ * The undici mock + AdtClient + createClient live in ./setup-undici-mock.ts — import { readFileSync } from 'node:fs';
+import that helper
  * and keep all other src-module imports dynamic (see its header for the ordering rules).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
 import { mockResponse } from '../../helpers/mock-fetch.js';
+import { capturedDocument } from '../../helpers/stored-object.js';
 import { featuresOff } from './handler-test-config.js';
 import { AdtClient, createClient, mockFetch } from './setup-undici-mock.js';
 
@@ -980,7 +982,9 @@ describe('SAPWrite handler — DDIC writes', () => {
           if (method === 'POST' && String(url).includes('_action=LOCK')) {
             return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
           }
-          return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+          return Promise.resolve(
+            mockResponse(200, capturedDocument('dataelement-metadata.xml'), { 'x-csrf-token': 'T' }),
+          );
         },
       );
 
@@ -1001,7 +1005,7 @@ describe('SAPWrite handler — DDIC writes', () => {
 
     it('preserves stored DTEL metadata on a description-only update', async () => {
       const metadata = `<?xml version="1.0" encoding="utf-8"?>
-<blue:wbobj adtcore:name="ZSTATUS" adtcore:description="Existing" xmlns:blue="http://www.sap.com/wbobj/dictionary/dtel" xmlns:adtcore="http://www.sap.com/adt/core">
+<blue:wbobj adtcore:name="ZSTATUS" adtcore:description="Existing" adtcore:masterLanguage="EN" adtcore:responsible="DEV" adtcore:masterSystem="DEV" xmlns:blue="http://www.sap.com/wbobj/dictionary/dtel" xmlns:adtcore="http://www.sap.com/adt/core">
   <adtcore:packageRef adtcore:name="$TMP"/>
   <dtel:dataElement xmlns:dtel="http://www.sap.com/adt/dictionary/dataelements">
     <dtel:typeKind>predefinedAbapType</dtel:typeKind><dtel:typeName></dtel:typeName>
@@ -1010,7 +1014,7 @@ describe('SAPWrite handler — DDIC writes', () => {
     <dtel:mediumFieldLabel>Medium</dtel:mediumFieldLabel><dtel:mediumFieldLength>20</dtel:mediumFieldLength>
     <dtel:longFieldLabel>Long</dtel:longFieldLabel><dtel:longFieldLength>40</dtel:longFieldLength>
     <dtel:headingFieldLabel>Heading</dtel:headingFieldLabel><dtel:headingFieldLength>55</dtel:headingFieldLength>
-    <dtel:searchHelp>C_T001</dtel:searchHelp><dtel:searchHelpParameter>BUKRS</dtel:searchHelpParameter><dtel:setGetParameter>BUK</dtel:setGetParameter>
+    <dtel:searchHelp>C_T001</dtel:searchHelp><dtel:searchHelpParameter>BUKRS</dtel:searchHelpParameter><dtel:setGetParameter>BUK</dtel:setGetParameter><dtel:defaultComponentName/>
     <dtel:deactivateInputHistory>true</dtel:deactivateInputHistory><dtel:changeDocument>true</dtel:changeDocument><dtel:leftToRightDirection>true</dtel:leftToRightDirection><dtel:deactivateBIDIFiltering>true</dtel:deactivateBIDIFiltering>
   </dtel:dataElement>
 </blue:wbobj>`;
@@ -2710,10 +2714,7 @@ define role ZTEST_DCL {
       expect(packageCreatePostBody()).toContain('adtcore:responsible="MARIAN"');
     });
 
-    // The metadata-UPDATE call site is full-XML-replace via buildCreateXml, so it
-    // threads config.username too (not just the create paths). ADT keeps the
-    // create-time owner on update, but the body must still name a real user — the
-    // legacy "DEVELOPER" would otherwise re-trip [?/049] on a no-DEVELOPER system.
+    // ADT keeps the create-time owner on update, but the body must name a real user ([?/049] otherwise).
     it('threads config.username into the DTEL update PUT body', async () => {
       const lockBody =
         '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR></CORRNR><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
@@ -2725,14 +2726,15 @@ define role ZTEST_DCL {
           return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
         }
         if (method === 'PUT') putBody = String(opts?.body ?? '');
-        return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+        return Promise.resolve(
+          mockResponse(200, capturedDocument('dataelement-metadata.xml'), { 'x-csrf-token': 'T' }),
+        );
       });
 
       const result = await handleToolCall(createClient(), { ...DEFAULT_CONFIG, username: 'SRAHEMI' }, 'SAPWrite', {
         action: 'update',
         type: 'DTEL',
         name: 'ZSTATUS',
-        package: '$TMP',
         typeKind: 'domain',
         typeName: 'ZSTATUS',
       });

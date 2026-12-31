@@ -828,6 +828,7 @@ function buildCreateXmlBody(
         deactivateBIDIFiltering: toBoolean(properties?.deactivateBIDIFiltering),
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       };
       return buildDataElementXml(params);
     }

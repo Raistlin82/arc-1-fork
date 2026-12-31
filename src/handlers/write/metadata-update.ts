@@ -1,6 +1,7 @@
 /** Full XML replacements must merge the current metadata under the SAP lock. */
 import type { AdtClient } from '../../adt/client.js';
 import { lockObject, unlockObject, updateObject } from '../../adt/crud.js';
+import { requireDataElementFields } from '../../adt/data-element-fields.js';
 import {
   formatKtdWriteReport,
   type KtdShortText,
@@ -52,6 +53,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     const merged = await mergeMetadataWriteProperties(current, type, name, getMetadataWriteProperties(args), cloud);
     if (hasStoredEnvelope(type)) {
       const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
+      if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
       merged._stored = requireStoredEnvelope(type, name, root, { cloud, language: config.language });
     }
     const body = buildCreateXml(

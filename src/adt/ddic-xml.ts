@@ -72,6 +72,8 @@ export interface DataElementCreateParams {
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language` and `responsible`. */
+  stored?: StoredEnvelope;
 }
 
 export interface PackageCreateParams {
@@ -580,8 +582,7 @@ export function buildMessageClassXml(params: MessageClassCreateParams): string {
 }
 
 export function buildDataElementXml(params: DataElementCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params, '\n            ');
   const typeKind = params.typeKind ?? (params.dataType ? 'predefinedAbapType' : 'domain');
   const shortLabel = params.shortLabel ?? '';
   const mediumLabel = params.mediumLabel ?? '';
@@ -595,8 +596,7 @@ export function buildDataElementXml(params: DataElementCreateParams): string {
             adtcore:description="${escapeXmlAttr(params.description)}"
             adtcore:name="${escapeXmlAttr(params.name)}"
             adtcore:type="DTEL/DE"
-            adtcore:masterLanguage="${masterLanguage}"
-            adtcore:masterSystem="H00"${responsibleAttr}>
+            adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <dtel:dataElement xmlns:dtel="http://www.sap.com/adt/dictionary/dataelements">
     <dtel:typeKind>${escapeXmlAttr(typeKind)}</dtel:typeKind>
