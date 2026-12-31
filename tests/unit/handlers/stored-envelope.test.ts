@@ -27,6 +27,8 @@ const sap = new StoredObject();
 beforeEach(() => {
   sap.puts.length = 0;
   sap.calls.length = 0;
+  sap.languages.length = 0;
+  sap.byLanguage = {};
   mockFetch.mockReset();
   mockFetch.mockImplementation(sap.fetch);
 });
@@ -63,12 +65,37 @@ describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) =>
     });
   });
 
-  it('refuses to write texts of one language over another original language', async () => {
-    await refused(xml.replace('masterLanguage="EN"', 'masterLanguage="DE"'), 'original language DE');
+  const german = xml.replace('masterLanguage="EN"', 'masterLanguage="DE"');
+
+  it('repeats the whole update in the original language of the object', async () => {
+    const own = german
+      .replace('adtcore:language="EN"', 'adtcore:language="DE"')
+      .replace(/(<\w+:(?:text|shortFieldLabel)>)[^<]+/, '$1Deutscher Text');
+    sap.byLanguage = { DE: own };
+    const result = await update(german);
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(result.content[0]!.text).toContain('original language DE');
+    // Nothing is written in the first session; lock, read, write and unlock of the second one are all German.
+    expect(sap.languages.map((entry) => entry.replace(/ $/, ' EN'))).toEqual([
+      ...['LOCK EN', 'UNLOCK EN'],
+      ...['LOCK DE', 'PUT DE', 'UNLOCK DE'],
+    ]);
+    expect(rootAttributes(sap.puts[0]!)).toMatchObject({
+      'adtcore:masterLanguage': 'DE',
+      'adtcore:description': 'New text',
+    });
+    // The other texts are the German ones too, not their translation.
+    expect(sap.puts[0]!.includes('Deutscher Text')).toBe(own.includes('Deutscher Text'));
+  });
+
+  it('refuses when SAP does not work in the original language', async () => {
+    await refused(german, 'original language DE');
+    expect(sap.languages.slice(-2)).toEqual(['LOCK DE', 'UNLOCK DE']);
+    // Without the language in the answer nothing proves which texts were read.
+    await refused(german.replace(/ adtcore:language="\w+"/, ''), 'original language DE');
   });
 
   it('writes in the original language when the session has it', async () => {
-    const german = xml.replace('masterLanguage="EN"', 'masterLanguage="DE"');
     const result = await update(german.replace('adtcore:language="EN"', 'adtcore:language="DE"'), { language: 'DE' });
     expect(result.isError, result.content[0]!.text).toBeUndefined();
     expect(rootAttributes(sap.puts[0]!)['adtcore:masterLanguage']).toBe('DE');

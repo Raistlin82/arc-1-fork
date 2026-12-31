@@ -328,17 +328,17 @@ export class AdtHttpClient {
   async withStatefulSession<T>(
     fn: (client: AdtHttpClient) => Promise<T>,
     cleanup?: { timeoutMs: number; noReplay: boolean; onClose: (closed: boolean | undefined) => void },
+    language = this.config.language,
   ): Promise<T> {
-    const sessionConfig: AdtHttpConfig = {
-      ...this.config,
-      sessionType: 'stateful',
-    };
+    const sessionConfig: AdtHttpConfig = { ...this.config, language, sessionType: 'stateful' };
     // Share the connection pool while keeping the SAP session state separate.
     const sessionClient = new AdtHttpClient(sessionConfig, this.authenticationAttemptState, this.dispatcher);
     // Share CSRF token and cookies so we don't need to re-fetch
     sessionClient.csrfToken = this.csrfToken;
     sessionClient.cookieJar = new Map(this.cookieJar);
     sessionClient.cookieJar.delete('sap-contextid'); // A new write must open its own application context.
+    // This cookie repeats client and language; SAP sets it again for the language of the new requests.
+    if (language !== this.config.language) sessionClient.cookieJar.delete('sap-usercontext');
     sessionClient.discoveryMap = this.discoveryMap;
     sessionClient.negotiatedHeaders = new Map(this.negotiatedHeaders);
     sessionClient.reuseStatefulProxyClient = true;

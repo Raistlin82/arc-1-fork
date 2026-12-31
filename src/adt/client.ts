@@ -330,10 +330,10 @@ export class AdtClient {
   }
 
   /** Run existing readers in one isolated SAP session without mutating this client. */
-  withStatefulSession<T>(action: (client: AdtClient) => Promise<T>): Promise<T> {
-    return this.http.withStatefulSession((http) =>
-      action(Object.assign(Object.create(AdtClient.prototype) as AdtClient, this, { http })),
-    );
+  withStatefulSession<T>(action: (client: AdtClient) => Promise<T>, language?: string): Promise<T> {
+    const run = (http: AdtHttpClient) =>
+      action(Object.assign(Object.create(AdtClient.prototype) as AdtClient, this, { http }));
+    return this.http.withStatefulSession(run, undefined, language);
   }
 
   /**

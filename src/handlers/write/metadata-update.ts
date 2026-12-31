@@ -7,11 +7,17 @@ import {
   type KtdShortText,
   type KtdWriteReport,
   type MessageClassMessage,
+  normalizeAdtLanguage,
   rewriteKtdDocument,
 } from '../../adt/ddic-xml.js';
 import { checkOperation, OperationType } from '../../adt/safety.js';
 import { serviceBindingServices } from '../../adt/service-binding-update.js';
-import { hasStoredEnvelope, readStoredRoot, requireStoredEnvelope } from '../../adt/stored-envelope.js';
+import {
+  hasStoredEnvelope,
+  OriginalLanguageError,
+  readStoredRoot,
+  requireStoredEnvelope,
+} from '../../adt/stored-envelope.js';
 import { logger } from '../../server/logger.js';
 import { getCachedFeatures } from '../feature-cache.js';
 import { type ToolResult, textResult } from '../shared.js';
@@ -29,7 +35,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
   const { client, args, config, type, name, objectUrl, transport, invalidateWrittenObject } = ctx;
   const language = args.language as string | undefined;
   const dryRun = type === 'SKTD' && args.dryRun === true;
-  const prepare = async (current: AdtClient) => {
+  const prepare = async (current: AdtClient, originalLanguage?: string) => {
     if (type === 'SKTD') {
       // Omit version: the editable envelope includes pending node changes. An
       // explicit active read would revert them on the next update (2026-09-02).
@@ -56,7 +62,11 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
       if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
       if (type === 'SRVB') merged._services = serviceBindingServices(name, root, getMetadataWriteProperties(args));
-      merged._stored = requireStoredEnvelope(type, name, root, { cloud, language: config.language });
+      merged._stored = requireStoredEnvelope(type, name, root, {
+        cloud,
+        // Nothing but SAP's answer proves that it accepted another language for this session.
+        language: originalLanguage ? undefined : normalizeAdtLanguage(config.language),
+      });
     }
     const body = buildCreateXml(
       type,
@@ -76,18 +86,20 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       body,
       preserved,
       masterLanguage: merged._masterLanguage as string | undefined,
-      result: textResult(`Successfully updated ${type} ${name}.`),
+      result: textResult(
+        `Successfully updated ${type} ${name}.${originalLanguage ? ` Texts are in its original language ${originalLanguage}.` : ''}`,
+      ),
     };
   };
 
   // A preview validates the same transformation without reserving a snapshot.
   if (dryRun) return (await prepare(client)).result;
   checkOperation(client.safety, OperationType.Update, 'MetadataUpdate');
-  return client.withStatefulSession(async (current) => {
+  const update = async (current: AdtClient, originalLanguage?: string) => {
     const lock = await lockObject(current.http, current.safety, objectUrl, 'MODIFY', getCachedFeatures()?.abapRelease);
     let writeAttempted = false;
     try {
-      const { body, preserved = [], result, masterLanguage } = await prepare(current);
+      const { body, preserved = [], result, masterLanguage } = await prepare(current, originalLanguage);
       writeAttempted = true;
       await updateObject(
         current.http,
@@ -117,5 +129,13 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
         }
       }
     }
-  });
+  };
+  try {
+    return await client.withStatefulSession((current) => update(current));
+  } catch (error) {
+    if (!(error instanceof OriginalLanguageError)) throw error;
+    // Nothing was written and the lock is free: do it all again as ADT does, in the language of the object.
+    const { originalLanguage } = error;
+    return client.withStatefulSession((current) => update(current, originalLanguage), originalLanguage);
+  }
 }

@@ -912,9 +912,9 @@ This writes the BCMO’s KTD. Read the parent’s native JSON with
 Keep edits above the read-only metadata marker in a complete SAPRead result. For a root-only H2 edit, keep that context so the root heading is distinguishable from a visible Markdown title. When only the root has documentation, a bare body without its routing H2 also works. Ordinary unmatched headings remain prose and are reported; a node-shaped typo aborts the update. Prefix a reserved prose heading with one backslash (`\## …`) to keep it inside the current node.
 
 DOMA, DTEL, SRVB and TTYP updates keep SAP's original language and ABAP language version, and the origin
-system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value,
-and when the original language is not the one of the session (`SAP_LANGUAGE`): it would store translated texts as
-the original ones.
+system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value.
+When the original language is not `SAP_LANGUAGE`, ARC-1 updates the object in a session of its original language, as ADT
+does, and says so in the answer: write new texts in that language. It refuses when SAP does not answer in it.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,
 read the current editable metadata after acquiring the SAP lock, then merge and

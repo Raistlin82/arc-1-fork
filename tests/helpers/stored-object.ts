@@ -14,14 +14,22 @@ export const capturedDocument = (file: string): string =>
 
 export class StoredObject {
   xml = '';
+  /** Document by session language; a language that is not here gets `xml`, as SAP falls back to another one. */
+  byLanguage: Record<string, string> = {};
+  /** Languages of the requests that locked, wrote and unlocked. */
+  readonly languages: string[] = [];
   readonly puts: string[] = [];
   readonly calls: string[] = [];
 
   readonly fetch = async (url: unknown, init?: { method?: string; body?: unknown }) => {
     const action = /_action=(\w+)/.exec(String(url))?.[1];
     this.calls.push(action ?? init?.method ?? 'GET');
+    const language = new URL(String(url)).searchParams.get('sap-language') ?? '';
+    if (action || init?.method === 'PUT') this.languages.push(`${action ?? 'PUT'} ${language}`);
     if (init?.method === 'PUT') this.puts.push(String(init.body));
-    return mockResponse(200, action === 'LOCK' ? LOCK : this.xml, { 'x-csrf-token': 'T' });
+    return mockResponse(200, action === 'LOCK' ? LOCK : (this.byLanguage[language] ?? this.xml), {
+      'x-csrf-token': 'T',
+    });
   };
 }
 

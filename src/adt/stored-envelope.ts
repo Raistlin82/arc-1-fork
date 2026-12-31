@@ -46,10 +46,27 @@ export async function readStoredRoot(
   return root && typeof root === 'object' && !Array.isArray(root) ? (root as Record<string, unknown>) : {};
 }
 
+/** The object can only be updated in a session that works in its original language. Nothing was written. */
+export class OriginalLanguageError extends Error {
+  constructor(
+    type: string,
+    name: string,
+    readonly originalLanguage: string,
+    session: string,
+  ) {
+    super(
+      `Cannot update ${type} ${name}: it has original language ${originalLanguage} and SAP answered in ${session}. ` +
+        `The update would write ${session} texts as the original ones. Nothing was written. Change it in ADT or SAP GUI.`,
+    );
+    this.name = 'OriginalLanguageError';
+  }
+}
+
 /**
  * The stored attributes, or a refusal. Texts are read and written in the language of the session, and SAP files
- * them under the original language of the body (live on 758, #343). Another original language would therefore
- * either change or get a translation as its original text: such an object is not updated from this session.
+ * them under the original language of the body (live on 758, #343). In another original language the update would
+ * either change it or store a translation as its original text: `OriginalLanguageError`, so that the caller
+ * can repeat it in a session of that language.
  */
 export function requireStoredEnvelope(
   type: string,
@@ -70,13 +87,11 @@ export function requireStoredEnvelope(
   if (!masterLanguage || unread.length > 0) {
     return refuse(`SAP did not return its ${unread.join(', ')}, and the update would reset it.`);
   }
-  // The answer names the language of its texts; the configured one stands in where it does not.
-  const session = normalizeAdtLanguage(attribute('language') || language);
-  if (normalizeAdtLanguage(masterLanguage) !== session) {
-    refuse(
-      `it has original language ${masterLanguage} and this session works in ${session}. The update would write ` +
-        `${session} texts as the original ones; use a connection with SAP_LANGUAGE=${masterLanguage}.`,
-    );
+  // The answer names the language of its texts; without it only the language SAP has by configuration counts.
+  const session = attribute('language') || language;
+  const answered = session ? normalizeAdtLanguage(session) : 'an unknown language';
+  if (normalizeAdtLanguage(masterLanguage) !== answered) {
+    throw new OriginalLanguageError(type, name, masterLanguage, answered);
   }
   const abapLanguageVersion = attribute('abapLanguageVersion');
   return {
