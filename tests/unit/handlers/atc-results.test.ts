@@ -50,7 +50,7 @@ function mockRemoteRun(result = () => mockResponse(200, DETAIL.replaceAll(DISPLA
     if (method === 'HEAD') return mockResponse(200, '', { 'x-csrf-token': 'T' });
     if (path === '/sap/bc/adt/discovery') return mockResponse(200, discovery(...ALL_ATC));
     if (path.endsWith('/atc/variants'))
-      return mockResponse(200, '<namedItems><namedItem><name>ZS4_READINESS_REF</name></namedItem></namedItems>');
+      return mockResponse(200, '<namedItemList><namedItem><name>ZS4_READINESS_REF</name></namedItem></namedItemList>');
     if (method === 'POST' && path.endsWith('/worklists')) return mockResponse(200, 'WL1');
     if (method === 'POST' && path.endsWith('/runs'))
       return mockResponse(201, '', { location: '/sap/bc/adt/atc/runs/R1' });

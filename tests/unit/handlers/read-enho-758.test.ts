@@ -188,15 +188,15 @@ describe('direct ENHO reads avoid unsafe metadata probes on 758', () => {
 
   it.each([
     { feedStatus: 404 },
-    { feedBody: '<html>not a feed</html>' },
+    { feedBody: '<html>not a feed</html>', message: 'SAP sent an HTML page instead of an ADT answer' },
     { feedBody: feed.replace(include, 'OTHER') },
     { feedBody: feed.replace('<id>00000</id>', '<id>00001</id>') },
     { feedBody: feed.replace(content, '/sap/bc/adt/oo/classes/other/source/main') },
-  ])('does not retry unsafe metadata when active source is unavailable: %j', async (opts) => {
+  ])('does not retry unsafe metadata when active source is unavailable: %j', async ({ message = 'SE80', ...opts }) => {
     const calls = setup(opts);
     const result = await read();
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain('SE80');
+    expect(result.content[0]?.text).toContain(message);
     expect(calls).toEqual([search, base]);
   });
 

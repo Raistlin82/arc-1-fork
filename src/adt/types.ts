@@ -1017,6 +1017,8 @@ export interface ObjectChangeInfo {
   changedBy: string;
   /** adtcore:version of the document read: "active" or "inactive". */
   version: string;
+  /** adtcore:abapLanguageVersion of the root as SAP sends it, also empty; absent = not sent, which is not "standard". */
+  abapLanguageVersion?: string;
 }
 
 export interface ClassMetadata {

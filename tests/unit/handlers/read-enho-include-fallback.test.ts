@@ -130,7 +130,7 @@ describe('SAPRead ENHO: source plug-ins via the enhancement include (SAP_BASIS 7
   it.each([
     { feedStatus: 404, label: 'no revision feed' },
     { feedBody: emptyFeed, label: 'an empty revision feed' },
-    { feedBody: '<html>not a feed</html>', label: 'an invalid revision feed' },
+    { feedBody: '<feed>', label: 'an invalid revision feed' },
   ])('keeps the SAP failure and names every attempted route for $label', async (opts) => {
     setup(opts);
     const result = await read();
@@ -140,6 +140,13 @@ describe('SAPRead ENHO: source plug-ins via the enhancement include (SAP_BASIS 7
     expect(text).toContain('enhoxhb, enhoxh');
     expect(text).toContain(`programs/includes/${include}/source/main/versions`);
     expect(text).toContain('SE80');
+  });
+
+  it('reports an HTML page in the place of the revision feed as it is', async () => {
+    setup({ feedBody: '<html>not a feed</html>' });
+    const result = await read();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain('SAP sent an HTML page instead of an ADT answer');
   });
 
   it('propagates a denied revision content read instead of guessing further', async () => {

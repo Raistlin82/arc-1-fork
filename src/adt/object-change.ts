@@ -2,6 +2,7 @@
  * SAPRead type=CHANGED_AT: when an object was last changed, from the adtcore attributes of its ADT
  * object document (one GET, no source). Read-only.
  */
+import { documentOf } from './expected-document.js';
 import type { AdtHttpClient } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { canonicalAdtObjectUri } from './path-safety.js';
@@ -67,6 +68,7 @@ export function parseObjectChangeInfo(xml: string): ObjectChangeInfo {
     changedAt,
     changedBy: str('@_changedBy'),
     version,
+    ...(root['@_abapLanguageVersion'] == null ? {} : { abapLanguageVersion: str('@_abapLanguageVersion') }),
   };
 }
 
@@ -83,5 +85,5 @@ export async function readObjectChangeInfo(
     throw new Error('CHANGED_AT needs a host-relative ADT object URL under /sap/bc/adt/.');
   }
   const resp = await http.get(canonicalUrl, undefined, request);
-  return parseObjectChangeInfo(resp.body);
+  return parseObjectChangeInfo(documentOf(resp.body, 'ADT object document'));
 }

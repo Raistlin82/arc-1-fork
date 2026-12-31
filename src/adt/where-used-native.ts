@@ -4,6 +4,7 @@ import type { AdtClient } from './client.js';
 import { parseWhereUsedResponse } from './codeintel.js';
 import { DataResponseBudget } from './data-result-context.js';
 import { AdtApiError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { AdtAnalysisDeadlineError, isDeadlineFailure } from './request-attempt-budget.js';
 import { checkOperation, OperationType } from './safety.js';
@@ -111,7 +112,7 @@ export async function loadNativeUsages(client: AdtClient, uri: string, options: 
     requestOptions,
   );
   return {
-    ...parseWhereUsedResponse(response.body, true),
+    ...parseWhereUsedResponse(documentOf(response.body, 'where-used result', 'usageReferenceResult'), true),
     supportsSnippets,
     deadline: requestOptions.deadline!,
     scopeFiltering: scopeXml ? ('server' as const) : ('client' as const),

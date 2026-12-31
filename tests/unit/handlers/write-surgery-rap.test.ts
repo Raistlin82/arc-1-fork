@@ -1124,7 +1124,7 @@ ENDCLASS.`;
       mockFetch.mockReset();
       mockFetch.mockImplementation((url: string | URL) => {
         const urlStr = String(url);
-        if (urlStr.endsWith('/sap/bc/adt/oo/classes/ZCL_REGULAR')) {
+        if (new URL(urlStr).pathname === '/sap/bc/adt/oo/classes/ZCL_REGULAR') {
           return Promise.resolve(
             mockResponse(
               200,

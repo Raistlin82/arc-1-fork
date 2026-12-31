@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { DataResponseBudget } from './data-result-context.js';
 import { AdtApiError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import { type FeedFilter, prepareDumpFilterQuery } from './feed-schema.js';
 import type { AdtHttpClient } from './http.js';
 import { assertCanonicalHostRelativeAdtPath, encodeAdtIdSegment, encodeObjectNameSegment } from './path-safety.js';
@@ -256,7 +257,7 @@ export async function listDumps(
     const headers = { Accept: 'application/atom+xml;type=feed' };
     const resp = request ? await http.get(path, headers, request) : await http.get(path, headers);
     if (page === 0) options?.onFirstPage?.(resp.body);
-    const entries = parseDumpList(resp.body);
+    const entries = parseDumpList(documentOf(resp.body, 'dump list', 'feed'));
     const before = byId.size;
     for (const entry of entries) byId.set(entry.id, entry);
 
@@ -353,7 +354,7 @@ export async function listGatewayErrors(
     Accept: 'application/atom+xml;type=feed',
   });
 
-  return parseGatewayErrors(resp.body);
+  return parseGatewayErrors(documentOf(resp.body, 'gateway error list', 'feed'));
 }
 
 /**
@@ -398,7 +399,7 @@ export async function listTraces(http: AdtHttpClient, safety: SafetyConfig): Pro
     Accept: 'application/atom+xml;type=feed',
   });
 
-  return parseTraceList(resp.body);
+  return parseTraceList(documentOf(resp.body, 'trace list', 'feed'));
 }
 
 /**

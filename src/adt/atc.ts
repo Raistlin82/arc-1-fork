@@ -1,6 +1,7 @@
 /** ABAP Test Cockpit worklist execution and completeness-aware parsing. */
 
 import { AdtApiError, AdtNetworkError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import type { AdtHttpClient, AdtResponse } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { canonicalHostRelativeAdtPath } from './path-safety.js';
@@ -140,7 +141,7 @@ export async function listAtcVariants(
     { Accept: 'application/vnd.sap.adt.nameditems.v1+xml' },
     options,
   );
-  return parseNamedItems(resp.body).filter((item) => item.name);
+  return parseNamedItems(documentOf(resp.body, 'ATC variant list', 'namedItemList')).filter((item) => item.name);
 }
 
 /** Read the system default ATC check variant. */

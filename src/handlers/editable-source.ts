@@ -123,5 +123,6 @@ export async function readEditableSource(
     url = include ? classIncludeUrl(name, include) : sourceUrlForType(type, name);
   }
   const { body: source } = await readSource(client.http, client.safety, url);
-  return textResult(toolJson({ source, sourceHash: sourceHash(source) }));
+  const emptySource = source.trim() === '' ? { emptySource: true } : {};
+  return textResult(toolJson({ source, sourceHash: sourceHash(source), ...emptySource }));
 }

@@ -858,7 +858,7 @@ export async function updateServerDrivenObjectSource(
         serverDrivenSourceContentType(code),
         undefined,
         // Keep an uncertain index save as one attempt; report its state instead of replaying it.
-        code === 'TABL/DTI' ? { retryTransientErrors: false } : undefined,
+        { reportsNotModified: true, ...(code === 'TABL/DTI' ? { retryTransientErrors: false } : {}) },
       );
       // HTTP 200 and 204 confirm an existing resource's PUT (RFC 9110 §9.3.4).
       if (statusCode === 200 || statusCode === 204) opts.onSourceWrite?.('confirmed');
