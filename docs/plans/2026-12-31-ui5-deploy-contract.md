@@ -138,7 +138,7 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `log` | SAP's log lines, up to 256 KiB; `logTruncated` |
 | `archiveFiles` | number of files in the archive |
 | `filesNotInLog` | archive files that the log does not name (first 200), `filesNotInLogCount` |
-| `filesComplete` | `true` only when the log names every file. When `false`, do not read the log as a full list |
+| `filesComplete` | `true` only when every file has its own line, with its whole path, that says it is created or updated. SAP writes the log in the logon language and does not document its wording: a line ARC-1 does not understand counts as missing. When `false`, do not read the log as a full list |
 
 ## 5. Codes
 

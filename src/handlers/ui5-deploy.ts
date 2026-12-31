@@ -325,6 +325,30 @@ function logLines(messages: Ui5Message[]): string {
     .join('\n');
 }
 
+const FILE_LINE = /^\W*(?:creat|updat|upload|replac|overwrit)\w*\b(.*)$/i;
+const NEGATIVE = /\b(?:not|no|skip\w*|ignor\w*|fail\w*|error\w*|reject\w*)\b/i;
+
+/**
+ * Files that the log says it handles: one per line, the whole path at its end. SAP writes the log in the logon
+ * language and its wording is not documented, so a line that is not understood vouches for nothing.
+ */
+function filesInLog(log: string, files: Set<string>): Set<string> {
+  const found = new Set<string>();
+  for (const line of log.split(/\r?\n/)) {
+    // Paths in SAP are at most 255 characters; a longer line is not a line of the log.
+    const words = line.length <= 1024 && FILE_LINE.exec(line)?.[1]?.replace(/["'\s]+$/, '');
+    if (!words) continue;
+    // Longest first: "a b.js" is one file, not "b.js".
+    for (const start of words.matchAll(/(?<=^|[\s"'])[^\s"']/g)) {
+      const path = words.slice(start.index);
+      if (!files.has(path)) continue;
+      if (!NEGATIVE.test(words.slice(0, start.index))) found.add(path);
+      break;
+    }
+  }
+  return found;
+}
+
 function checkOutcome(request: Request, config: ServerConfig, raw: string, header: Ui5Message[]): Fields | undefined {
   const messages = [...(parseSapErrorBody(raw)?.messages ?? []), ...header];
   const codes = new Set(messages.map((message) => message.code));
@@ -333,7 +357,8 @@ function checkOutcome(request: Request, config: ServerConfig, raw: string, heade
   if (!testResult) return undefined;
   const log = logLines(messages);
   const files = request.archive?.files ?? [];
-  const notInLog = files.filter((file) => !log.includes(file));
+  const inLog = filesInLog(log, new Set(files));
+  const notInLog = files.filter((file) => !inLog.has(file));
   const otherId = messages.some((message) => OTHER_APP_ID.test(message.code) || OTHER_APP_ID.test(message.text));
   return {
     outcome: 'checked',

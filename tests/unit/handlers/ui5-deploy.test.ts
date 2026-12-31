@@ -227,6 +227,27 @@ describe('check_ui5', () => {
     });
   });
 
+  it.each([
+    ['part of a longer path', { 'a.js': 'x', 'lib/a.js': 'x' }, ['. Create lib/a.js'], ['a.js']],
+    [
+      'part of a longer name',
+      { 'Component.js': 'x', 'Component.json': 'x' },
+      ['. Create Component.json'],
+      ['Component.js'],
+    ],
+    ['end of a name with a space', { 'b.js': 'x', 'a b.js': 'x' }, ['. Create a b.js'], ['b.js']],
+    ['refused', { 'data.unknown': 'x' }, ['. File data.unknown not uploaded'], ['data.unknown']],
+    ['in a line without a known meaning', { 'a.js': 'x' }, ['. Checking a.js'], ['a.js']],
+    ['named with quotes', { 'a.js': 'x' }, ['. Upload file "a.js"'], []],
+    ['updated', { 'a.js': 'x' }, ['. Update File : a.js'], []],
+  ])('counts a file in the log only by its own line: %s', async (_name, files, lines, missing) => {
+    const log = ['. Create manifest.json', ...lines].join('<br />');
+    sap.writeFault = () =>
+      sapError(403, '/UI5/UI5_REP_LOAD/004', 'ok', [{ code: '', message: `<![CDATA[${log}]]>`, severity: '' }]);
+    const answer = await call(upload('check_ui5', 'create', {}, { 'manifest.json': manifest(), ...files } as ZipFiles));
+    expect(answer).toMatchObject({ filesNotInLog: missing, filesComplete: missing.length === 0 });
+  });
+
   it('reports a failed test run and the other app id', async () => {
     sap.addApp(APP, 'ZPKG', { 'manifest.json': manifest('other.app') });
     expect(await call(upload('check_ui5', 'update'))).toMatchObject({
