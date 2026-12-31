@@ -14,9 +14,10 @@ const CAPTURED = readFileSync(new URL('../../fixtures/xml/domain-with-fixvalues.
   'masterLanguage="DE"',
   'masterLanguage="EN"',
 );
-const SET = CAPTURED.replace('<doma:style>00<', '<doma:style>03<')
-  .replace('<doma:ampmFormat>false<', '<doma:ampmFormat>true<')
-  .replace('<doma:appendExists>false<', '<doma:appendExists>true<');
+const SET = CAPTURED.replace('<doma:style>00<', '<doma:style>03<').replace(
+  '<doma:ampmFormat>false<',
+  '<doma:ampmFormat>true<',
+);
 
 let stored = SET;
 let puts: string[] = [];
@@ -46,14 +47,14 @@ describe('SAPWrite update DOMA', () => {
     ['the description', { description: 'New text' }],
     ['the length', { length: 2 }],
     ['the fixed values', { fixedValues: [{ low: 'X', description: 'x' }] }],
-  ])('changing %s keeps output style, AM/PM format and append flag', async (_name, change) => {
+  ])('changing %s keeps output style and AM/PM format', async (_name, change) => {
     stored = SET;
     const result = await update(change);
     expect(result.isError, result.content[0]!.text).toBeUndefined();
     expect(puts).toHaveLength(1);
     expect(puts[0]).toContain('<doma:style>03</doma:style>');
     expect(puts[0]).toContain('<doma:ampmFormat>true</doma:ampmFormat>');
-    expect(puts[0]).toContain('<doma:appendExists>true</doma:appendExists>');
+    expect(puts[0]).toContain('<doma:appendExists>false</doma:appendExists>');
   });
 
   it('sends initial values back as they are', async () => {
@@ -70,7 +71,7 @@ describe('SAPWrite update DOMA', () => {
     ['output style', '<doma:style>03</doma:style>', '<doma:style>3x</doma:style>'],
     ['AM/PM format', '<doma:ampmFormat>true</doma:ampmFormat>', ''],
     ['AM/PM format', '<doma:ampmFormat>true</doma:ampmFormat>', '<doma:ampmFormat>X</doma:ampmFormat>'],
-    ['append flag', '<doma:appendExists>true</doma:appendExists>', ''],
+    ['append flag', '<doma:appendExists>false</doma:appendExists>', ''],
   ])('refuses when the %s cannot be read (%s -> "%s")', async (label, from, to) => {
     stored = SET.replace(from, to);
     const result = await update({ description: 'New text' });
@@ -103,6 +104,20 @@ describe('SAPWrite update DOMA', () => {
     expect(puts[0]).toContain('<doma:conversionExit></doma:conversionExit>');
   });
 
+  it.each([
+    ['only the length changes', { length: 2 }],
+    ['only the description changes', { description: 'New text' }],
+    ['the caller sends the fixed values', { fixedValues: [{ low: 'X', description: 'x' }] }],
+  ])('refuses a domain with fixed value appends when %s', async (_name, change) => {
+    stored = SET.replace('<doma:appendExists>false<', '<doma:appendExists>true<');
+    const result = await update(change);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('fixed value append');
+    expect(result.content[0]!.text).toContain('Nothing was written');
+    expect(puts).toHaveLength(0);
+    expect(calls.filter((entry) => entry === 'LOCK' || entry === 'UNLOCK')).toEqual(['LOCK', 'UNLOCK']);
+  });
+
   it('SAPRead always has the three fields, null when SAP does not send them', async () => {
     stored = SET.replace(/<doma:(style|ampmFormat|appendExists)>[^<]*<\/doma:\1>/g, '');
     const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });
@@ -114,7 +129,7 @@ describe('SAPWrite update DOMA', () => {
   });
 
   it('SAPRead shows what SAP stores', async () => {
-    stored = SET;
+    stored = SET.replace('<doma:appendExists>false<', '<doma:appendExists>true<');
     const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });
     expect(JSON.parse(read.content[0]!.text)).toMatchObject({
       outputStyle: '03',

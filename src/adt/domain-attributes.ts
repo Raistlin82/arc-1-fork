@@ -35,6 +35,14 @@ export function requireStoredDomainAttributes(
         'Nothing was written. Change this domain in ADT or SE11.',
     );
   }
+  if (appendExists) {
+    // The fixed values SAP returns include those of the appends, with nothing that tells them apart (position, low,
+    // high and text only). Written back, they could become the domain's own.
+    throw new Error(
+      `Cannot update DOMA ${name}: it has values added by a fixed value append, and SAP does not say which ones. ` +
+        "The update could make them the domain's own. Nothing was written. Change this domain by hand in ADT or SE11.",
+    );
+  }
   return { outputStyle, ampmFormat, appendExists };
 }
 

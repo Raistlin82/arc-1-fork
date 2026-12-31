@@ -917,6 +917,7 @@ DOMA, DTEL, SRVB and TTYP updates keep SAP's original language and ABAP language
 system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value.
 When the original language is not `SAP_LANGUAGE`, ARC-1 updates the object in a session of its original language, as ADT
 does, and says so in the answer: write new texts in that language. It refuses when SAP does not answer in it.
+A domain with fixed value appends (`appendExists: true`) is not updated: SAP does not say which values are its own.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,
 read the current editable metadata after acquiring the SAP lock, then merge and
