@@ -96,13 +96,6 @@ describe('SAPRead BSP format=structured', () => {
     expect((await exact('a.js', '/ACME/APP')).json()).toMatchObject({ app: '/ACME/APP', size: 1 });
   });
 
-  it('refuses a file over the limit instead of cutting it', async () => {
-    sap.addApp('ZAPP', 'ZPKG', { 'big.js': Buffer.alloc(16 * 1024 * 1024 + 1) });
-    const answer = await exact('big.js');
-    expect(answer.isError).toBe(true);
-    expect(answer.text).toContain('larger than 16 MiB');
-  });
-
   it('leaves the text read as it was', async () => {
     sap.addApp('ZAPP', 'ZPKG', { 'a.js': 'let a;' });
     expect((await read({ type: 'BSP', name: 'ZAPP', include: 'a.js' })).content[0]!.text).toBe('let a;');

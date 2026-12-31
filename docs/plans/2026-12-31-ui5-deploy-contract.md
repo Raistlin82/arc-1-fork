@@ -33,7 +33,29 @@ list is unchanged and the actions answer `ui5_deploy_disabled`.
 `sha256` and `size` are those of the bytes received from SAP; nothing is decoded or normalised. A folder answers
 `{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. **`entries[].path` starts with a slash**
 (`/Component.js`); the `path` of a file answer and the paths in an archive do not. `include` takes both forms. A file above
-16 MiB is an error, never a shortened file: a caller that must save the whole app first cannot do it, so it must not publish and delivers the package by hand. An HTML answer is an error, never content, when the path does not end in `.html` or `.htm`, when it is a logon page (SAP, SAML, identity provider), and when it is empty: an empty page can be a failed logon, so an app with a really empty HTML file cannot be saved this way.
+16 MiB comes in parts, see below. An HTML answer is an error, never content, when the path does not end in `.html` or `.htm`, when it is a logon page (SAP, SAML, identity provider), and when it is empty: an empty page can be a failed logon, so an app with a really empty HTML file cannot be saved this way.
+
+### A file from 16 to 100 MiB: parts
+
+The first call is the same as above. ARC-1 reads the file from SAP once, into a temporary file, and answers with another `kind`:
+
+```json
+{"kind":"file_part","app":"ZAPP","path":"model/big.json","size":31457280,"sha256":"<of the whole file>",
+ "contentType":"application/octet-stream","downloadId":"…","offset":0,"length":8388608,"partSha256":"…",
+ "nextOffset":8388608,"expiresInSeconds":900,"contentBase64":"…"}
+```
+
+Next calls: the same `name` and `include`, `downloadId`, `offset` = `nextOffset`, and if wanted `length` (at most 8 MiB, the
+default). `nextOffset` is `null` with the last part. **Check `sha256` over all parts together.** A part can be asked again.
+
+- Same permission as every file read, checked at every call; the deployment switch is not needed. The first call can take 5 minutes.
+- The file belongs to the caller that read it. It ends after 15 minutes without a call, 60 in all, or with a restart.
+- One at a time per instance, apart from deployments: a reader never stops a publication. When every part has been
+  delivered another caller may take the place.
+- Errors are JSON: `{"kind":"error","code","message"}` with `busy` (and `retryAfterSeconds`), `download_not_found`,
+  `file_too_large` (over 100 MiB), `download_failed`, `invalid_request`.
+- **Not known without a live system:** whether SAP's file store builds the whole answer in its own memory first. ARC-1
+  takes it as it arrives, and does not need it to have a declared length.
 
 ### Service and app state: `SAPRead(type="BSP_DEPLOY", name, format="structured")`
 
@@ -103,7 +125,10 @@ The ZIP travels in parts, in order, and waits in a temporary file of the instanc
 - **One at a time per instance.** While one caller uploads, checks, publishes or removes, everyone else is told `busy` at
   once, with `retryAfterSeconds`, and nothing is stored.
 - **One application instance.** The file is local: with several instances a part can reach another one and get
-  `upload_not_found`.
+  `upload_not_found`, whose message says so. Install the ARC-1 of the writes with `instances: 1`; the same holds for an
+  instance that reads files over 16 MiB.
+- **Temporary files.** They lose their name as soon as they are open: no other process can open them, and the system frees them
+  when they are closed or the process ends, crash included. Nothing on the disk names an app, a caller or a system.
 
 ## 4. Answers
 
@@ -207,18 +232,25 @@ outcome is unknown.
 | One part | 8 MiB decoded; in base64, with the rest of the call, it must fit `ARC1_MAX_HTTP_REQUEST_BYTES` |
 | Files in the archive | 50,000 |
 | Unpacked | 500 MiB in all, 100 MiB per file, and at most 200 times the packed size for a file over 1 MiB. ARC-1 unpacks to count, not to store |
-| Single file read | 16 MiB |
+| Single file read | 16 MiB in one answer, 100 MiB in parts of at most 8 MiB |
 | Write request to SAP | 7 minutes. **The caller should wait 10 minutes** |
-| Reads before and after | 60 seconds each |
+| Reads before and after | 60 seconds each; the exact file read 5 minutes |
 
-**Why parts.** One request of 100 MB would be read in full before ARC-1 knows who is calling, and it does not fit the
-512 MB instance. Peak memory measured on this code, one publication, no other load:
+**Why parts.** One request of 100 MB would be read in full before ARC-1 knows whether it may be stored, and it does not fit
+the 512 MB instance. Peak memory of the whole server process, measured with a pretend SAP over HTTP, one operation at a time
+and no other load; parts of 4 MiB:
 
-| Archive | (a) one large request | (b) parts, temporary file, body to SAP as a stream (prototype of the send) |
-|---|---|---|
-| 11 MiB | 243 MiB | 77 MiB |
-| 35 MiB | 425 MiB | — |
-| 100 MiB | 1,064 MiB (784 with the heap capped at 384) | 78 MiB |
+| Archive | One large request (discarded design) | Upload and deployment in parts | The same, heap capped at 384 MiB |
+|---|---|---|---|
+| 11 MiB | 243 MiB | 203 MiB | 217 MiB |
+| 35 MiB | 425 MiB | 273 MiB | 198 MiB |
+| 100 MiB | 1,064 MiB | 296 MiB | 209 MiB |
+
+Reading a file of 100 MiB in parts: 339 to 376 MiB, 250 to 281 MiB with the capped heap.
+
+**Recommended for the instance of the writes:** `memory: 512M`, better `1G` when it also serves other callers;
+`disk-quota: 1024M` (an archive and a file can wait together, 200 MiB); `instances: 1`;
+`ARC1_MAX_HTTP_REQUEST_BYTES=6291456` with parts of 4 MiB.
 
 Cloud Connector, Web Dispatcher and SAP have limits of their own, not known here: a large archive can still be refused
 there, and the answer is then `unknown`.

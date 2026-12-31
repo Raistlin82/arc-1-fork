@@ -42,6 +42,14 @@ export const pathClosed = (): Response =>
     { status: 403, headers: { 'content-type': 'text/plain' } },
   );
 
+/** A streamed body arrives with its declared length, and both must agree. */
+async function bodyText(body: unknown): Promise<string> {
+  if (body === undefined || body === null || typeof body === 'string') return body ?? '';
+  const pieces: Buffer[] = [];
+  for await (const piece of body as AsyncIterable<Uint8Array>) pieces.push(Buffer.from(piece));
+  return Buffer.concat(pieces).toString('latin1');
+}
+
 export class FakeUi5Sap {
   readonly apps = new Map<string, FakeApp>();
   readonly requests = new Map<string, { status: string; type: string; objects: string[] }>();
@@ -107,7 +115,7 @@ export class FakeUi5Sap {
       path: decodeURIComponent(path),
       query: url.searchParams,
       headers,
-      body: String(init.body ?? ''),
+      body: await bodyText(init.body),
     };
     this.writes.push(write);
     const save = () => this.write(write, name);

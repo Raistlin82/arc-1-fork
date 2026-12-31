@@ -1,6 +1,8 @@
 /** SAPManage check_ui5 / deploy_ui5 / undeploy_ui5 against a pretend SAP that keeps the files (ADR-0019). */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
+import { TempFile } from '../../../src/adt/temp-file.js';
+import { inspectUi5Archive } from '../../../src/adt/ui5-archive.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
 import { FakeUi5Sap, icfInactive, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
 import { buildZip, sha256, type ZipFiles } from '../../helpers/ui5-zip.js';
@@ -653,14 +655,14 @@ describe('archive', () => {
   });
 
   const zipped = (zip: Buffer) => ({ archive: zip.toString('base64'), archiveSha256: sha256(zip) });
-  const many = Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => [`f/${index}.js`, '']));
+  const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, index) => [`f/${index}.js`, '']));
   const MIB = 1024 * 1024;
   it.each([
     ['the same path twice', () => buildZip(FILES, { twice: 'index.html' }), 'archive_invalid', 'same path twice'],
     ['paths that differ only in case', () => buildZip({ ...FILES, 'Index.html': 'x' }), 'archive_invalid', 'in case'],
     ['an encrypted file', () => buildZip(FILES, { flags: 0x0801 }), 'archive_invalid', 'Encrypted'],
     ['a symbolic link', () => buildZip(FILES, { modes: { 'index.html': 0o120777 } }), 'archive_invalid', 'link'],
-    ['more than 10,000 files', () => buildZip({ ...many, 'manifest.json': manifest() }), 'archive_too_large', '10000'],
+    ['more than 50,000 files', () => buildZip({ ...many, 'manifest.json': manifest() }), 'archive_too_large', '50000'],
     [
       'a file that unpacks to 400 times its size',
       () => buildZip({ ...FILES, 'z.js': Buffer.alloc(8 * MIB) }),
@@ -686,16 +688,17 @@ describe('archive', () => {
     expect(sap.calls).toEqual([]);
   });
 
-  it('accepts folders, exactly 10,000 entries and executable files', async () => {
-    const { 'f/0.js': _a, 'f/1.js': _b, ...rest } = many;
-    const zip = buildZip(
-      { ...rest, 'manifest.json': manifest(), 'f/': '' },
-      { modes: { 'f/2.js': 0o100755, 'f/': 0o040755 } },
-    );
-    expect(await call(upload('check_ui5', 'create', zipped(zip)))).toMatchObject({
-      testResult: 'ok',
-      archiveFiles: 9999,
-    });
+  it('accepts folders and executable files', async () => {
+    const zip = buildZip({ ...FILES, 'f/': '' }, { modes: { 'index.html': 0o100755, 'f/': 0o040755 } });
+    expect(await call(upload('check_ui5', 'create', zipped(zip)))).toMatchObject({ testResult: 'ok', archiveFiles: 3 });
+  });
+
+  it('accepts exactly 50,000 files', async () => {
+    const { 'f/0.js': _first, ...rest } = many;
+    const file = await TempFile.create();
+    await file.append(buildZip({ ...rest, 'manifest.json': manifest() }));
+    expect((await inspectUi5Archive(file)).files).toHaveLength(50_000);
+    await file.close();
   });
 
   it('accepts the lists of text and binary types, which SAP documents for this service', async () => {

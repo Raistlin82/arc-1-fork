@@ -1317,7 +1317,7 @@ refresh mechanism; fix the contract in the same change.
 - **Priority / effort / status:** P1 / M / Needs environment
 - **Category:** Integration
 
-`SAPManage` `check_ui5`, `deploy_ui5` and `undeploy_ui5` and the exact BSP file read
+`SAPManage` `upload_ui5`, `check_ui5`, `deploy_ui5` and `undeploy_ui5` and the exact BSP file read
 ([ADR-0019](../docs/adr/0019-ui5-app-deployment-through-abap-repository-srv.md)) are tested only against a
 pretend SAP built from SAP documentation and SAP's public client.
 

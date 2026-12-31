@@ -9,7 +9,9 @@
 import { AdtApiError, classifySapDomainError } from './errors.js';
 import type { AdtHttpClient, AdtResponse } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
+import type { StreamedBody } from './http-wire-body.js';
 import { checkOperation, checkUi5Deploy, OperationType, type SafetyConfig } from './safety.js';
+import type { TempFile } from './temp-file.js';
 import type { BspDeployInfo } from './types.js';
 import { escapeXmlAttr } from './xml-parser.js';
 
@@ -251,7 +253,8 @@ export interface Ui5Upload {
   name: string;
   package: string;
   description: string;
-  archiveBase64: string;
+  /** The checked archive. */
+  archive: TempFile;
   transport?: string;
   testMode: boolean;
 }
@@ -267,9 +270,13 @@ function writeQuery(transport: string | undefined, extra: Record<string, string>
   }).toString();
 }
 
-function uploadEntry(upload: Ui5Upload): string {
+/** A multiple of three, so that the base64 of the pieces joins into the base64 of the whole. */
+const PIECE_BYTES = 3 * 64 * 1024;
+
+/** SAP takes the archive as base64 inside an Atom entry: it is read and encoded while it is sent. */
+function uploadEntry(upload: Ui5Upload): StreamedBody {
   const name = escapeXmlAttr(upload.name);
-  return (
+  const before =
     '<entry xmlns="http://www.w3.org/2005/Atom"' +
     ' xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"' +
     ` xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xml:base="${SERVICE_PATH}">` +
@@ -281,8 +288,19 @@ function uploadEntry(upload: Ui5Upload): string {
     `<content type="application/xml"><m:properties><d:Name>${name}</d:Name>` +
     `<d:Package>${escapeXmlAttr(upload.package)}</d:Package>` +
     `<d:Description>${escapeXmlAttr(upload.description)}</d:Description>` +
-    `<d:ZipArchive>${upload.archiveBase64}</d:ZipArchive><d:Info/></m:properties></content></entry>`
-  );
+    '<d:ZipArchive>';
+  const after = '</d:ZipArchive><d:Info/></m:properties></content></entry>';
+  const { archive } = upload;
+  return {
+    length: Buffer.byteLength(before) + Math.ceil(archive.size / 3) * 4 + Buffer.byteLength(after),
+    async *open() {
+      yield Buffer.from(before);
+      for await (const piece of archive.pieces(0, archive.size, PIECE_BYTES)) {
+        yield Buffer.from(piece.toString('base64'), 'latin1');
+      }
+      yield Buffer.from(after);
+    },
+  };
 }
 
 /** Upload or, with `testMode`, check an archive. The caller has verified app state and package. */
@@ -297,10 +315,10 @@ export async function uploadUi5App(http: AdtHttpClient, safety: SafetyConfig, up
   });
   // Header names and values as SAP's own deployment client sends them.
   const headers = { Accept: 'application/json', type: 'entry', charset: 'UTF8' };
-  const body = uploadEntry(upload);
+  const options = { ...UI5_WRITE_OPTIONS, streamedBody: uploadEntry(upload) };
   return create
-    ? http.post(`${SERVICE_PATH}/Repositories?${query}`, body, 'application/atom+xml', headers, UI5_WRITE_OPTIONS)
-    : http.put(`${repositoryPath(upload.name)}?${query}`, body, 'application/atom+xml', headers, UI5_WRITE_OPTIONS);
+    ? http.post(`${SERVICE_PATH}/Repositories?${query}`, '', 'application/atom+xml', headers, options)
+    : http.put(`${repositoryPath(upload.name)}?${query}`, '', 'application/atom+xml', headers, options);
 }
 
 export async function deleteUi5App(

@@ -46,11 +46,11 @@ const BUDGETS = {
   // +references packages/detail: keep two small parameter definitions beside SAPNavigate.
   // Fork +9: atc_results/atc_remote enum and guidance (W8), SAPTransport released_list/import_status advertising (ADR-0014/0017).
   // Fork +3: UI5 deployment surface (ADR-0019); definitions and gating live in ui5-deploy-input.ts.
-  'src/handlers/tools.ts': 1796,
+  'src/handlers/tools.ts': 1797,
   // Fork +30: atc_results/atc_remote, released_list/import_status and their scoping; inputs live in
   // diagnose-fields.ts, atc-results-input.ts and transport-history-input.ts.
   // Fork +5: UI5 deployment actions (ADR-0019), literal for the policy validator; fields in ui5-deploy-input.ts.
-  'src/handlers/schemas.ts': 1694, // MSAG fields and checks live in message-class-input.ts.
+  'src/handlers/schemas.ts': 1697, // MSAG fields and checks live in message-class-input.ts.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.

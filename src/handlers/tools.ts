@@ -393,6 +393,7 @@ export function getToolDefinitions(
     return withStrictSchemas([getHyperfocusedToolDefinition(config, resolvedFeatures)]);
 
   const btp = isBtpMode(config);
+  const ui5Deploy = ui5DeploySurface(config);
   const tools: ToolDefinition[] = [
     {
       name: 'SAPRead',
@@ -573,6 +574,7 @@ export function getToolDefinitions(
               required: ['field', 'op'],
             },
           },
+          ...ui5Deploy.readProperties,
         },
         required: ['type'],
       },
@@ -1458,7 +1460,6 @@ export function getToolDefinitions(
   });
 
   // SAPManage — always registered; mutating actions remain safety/scope-protected.
-  const ui5Deploy = ui5DeploySurface(config);
   const sapManageActions = config.allowWrites
     ? [...SAPMANAGE_ACTIONS_READ, ...SAPMANAGE_ACTIONS_WRITE, ...ui5Deploy.actions]
     : SAPMANAGE_ACTIONS_READ;

@@ -1519,11 +1519,11 @@ require an explicit administrator-controlled NameID claim; `email` additionally 
 
 Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or inert unless the administrator enables it.
 
-### UI5 app deployment (fork, ADR-0019; `check_ui5`, `deploy_ui5`, `undeploy_ui5`, BSP exact read)
+### UI5 app deployment (fork, ADR-0019; `upload_ui5`, `check_ui5`, `deploy_ui5`, `undeploy_ui5`, BSP exact read)
 
-`src/adt/ui5-repository.ts` (service state, refusal classes, one-send writes), `src/adt/ui5-archive.ts` (ZIP directory checks), `src/adt/bsp-file.ts` (exact bytes), `src/handlers/{ui5-deploy,ui5-deploy-input,ui5-read}.ts`, `checkUi5Deploy` in `src/adt/safety.ts`; tests `tests/unit/handlers/ui5-*.test.ts` with the pretend SAP in `tests/helpers/fake-ui5-sap.ts`. Contract: `docs/plans/2026-12-31-ui5-deploy-contract.md`.
+`src/adt/ui5-repository.ts` (service state, refusal classes, one-send writes), `src/adt/ui5-archive.ts` (ZIP checks, unpacks to count), `src/adt/temp-file.ts` (file without a name), `src/adt/bsp-file.ts` (exact bytes), `src/handlers/ui5-transfer.ts` (one place per instance, owner, expiry), `src/handlers/{ui5-deploy,ui5-upload,ui5-refusal,ui5-deploy-input,ui5-read}.ts`, `checkUi5Deploy` in `src/adt/safety.ts`; tests `tests/unit/handlers/ui5-*.test.ts` with the pretend SAP in `tests/helpers/fake-ui5-sap.ts`. Contract: `docs/plans/2026-12-31-ui5-deploy-contract.md`.
 
-Gotchas: SAP ends **every** test run with 403; only message `/UI5/UI5_REP_LOAD/004` (good) or `/006` (errors) tells it from a refusal. A 404 means "app absent" only after the service document answered and only with an OData error body. The write uses `noReplay`, so its token is fetched from this service just before. `allowUi5Deploy` is optional in `SafetyConfig` and absent refuses, also in `unrestrictedSafetyConfig()`. Bytes need `binaryBody` **and** a `responseBudget`: the unbudgeted Connectivity path decodes text. The exact read uses a label as `auditPath`, because the transport takes any HTML document under `/sap/bc/adt/` for a logon page. No live evidence yet (FEAT-112).
+Gotchas: SAP ends **every** test run with 403; only message `/UI5/UI5_REP_LOAD/004` (good) or `/006` (errors) tells it from a refusal. A 404 means "app absent" only after the service document answered and only with an OData error body. The write uses `noReplay`, so its token is fetched from this service just before. `allowUi5Deploy` is optional in `SafetyConfig` and absent refuses, also in `unrestrictedSafetyConfig()`. Bytes need `bodySink` **and** a `responseBudget`: the unbudgeted Connectivity path decodes text. A `streamedBody` needs `noReplay` and always declares its length. Nothing after `request.sent` may answer `sent:false`. The exact read uses a label as `auditPath`, because the transport takes any HTML document under `/sap/bc/adt/` for a logon page. No live evidence yet (FEAT-112).
 
 ### Nova SAP-note download extension (fork, ADR-0012)
 

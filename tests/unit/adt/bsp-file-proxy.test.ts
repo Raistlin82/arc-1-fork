@@ -30,7 +30,7 @@ it('keeps every byte', async () => {
     },
   });
   const file = await readBspExact(http, defaultSafetyConfig(), 'ZAPP', 'img/a b.png');
-  expect(file.kind === 'file' && Buffer.from(file.contentBase64, 'base64').equals(BYTES)).toBe(true);
+  expect(file.kind === 'file' && Buffer.isBuffer(file.content) && file.content.equals(BYTES)).toBe(true);
   expect(seen).toEqual([
     'http://virtual.example:443/sap/bc/adt/filestore/ui5-bsp/objects/ZAPP%2Fimg%2Fa%20b.png/content',
   ]);

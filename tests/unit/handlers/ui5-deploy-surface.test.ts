@@ -37,7 +37,7 @@ describe('SAP_ALLOW_UI5_DEPLOY', () => {
 
   it.each([false, true])('leaves no trace in the tool list while off (btp=%s)', (isBtp) => {
     const off = tools({ ...fullConfig(isBtp), allowUi5Deploy: false });
-    expect(JSON.stringify(off)).not.toMatch(/ui5_?deploy|deploy_ui5|check_ui5|archiveSha256/i);
+    expect(JSON.stringify(off)).not.toMatch(/ui5_?deploy|deploy_ui5|check_ui5|upload_ui5|archiveSha256|downloadId/i);
     // It also needs both write switches: alone it advertises nothing.
     for (const missing of [{ allowWrites: false }, { allowTransportWrites: false }]) {
       const config = { ...fullConfig(isBtp), ...missing };
@@ -45,13 +45,16 @@ describe('SAP_ALLOW_UI5_DEPLOY', () => {
     }
   });
 
-  it('adds only to SAPManage when on', () => {
+  it('adds only to SAPManage, and the parts of a large file to SAPRead, when on', () => {
     const off = tools({ ...fullConfig(false), allowUi5Deploy: false });
     const all = tools(fullConfig(false));
-    const others = (list: typeof all) => list.filter((tool) => tool.name !== 'SAPManage');
+    const others = (list: typeof all) => list.filter((tool) => !['SAPManage', 'SAPRead'].includes(tool.name));
     expect(others(all)).toEqual(others(off));
+    const readKeys = (list: typeof all) =>
+      Object.keys((list.find((tool) => tool.name === 'SAPRead')!.inputSchema as any).properties);
+    expect(readKeys(all).filter((key) => !readKeys(off).includes(key))).toEqual(['downloadId', 'offset', 'length']);
     const actions = (all.find((tool) => tool.name === 'SAPManage')!.inputSchema as any).properties.action.enum;
-    expect(actions.slice(-3)).toEqual(['check_ui5', 'deploy_ui5', 'undeploy_ui5']);
+    expect(actions.slice(-4)).toEqual(['upload_ui5', 'check_ui5', 'deploy_ui5', 'undeploy_ui5']);
   });
 
   it('warns when it cannot work', () => {
@@ -90,8 +93,8 @@ describe('checkUi5Deploy', () => {
   });
 });
 
-it('the archive never reaches the audit log', () => {
+it.each(['archive', 'chunk'])('the %s never reaches the audit log', (key) => {
   const archive = 'QUJD'.repeat(50);
-  expect(JSON.stringify(sanitizeArgs({ action: 'deploy_ui5', archive }))).not.toContain('QUJD');
-  expect(sanitizeArgs({ params: { archive } })).toEqual({ params: { archive: '[REDACTED content 200 chars]' } });
+  expect(JSON.stringify(sanitizeArgs({ action: 'deploy_ui5', [key]: archive }))).not.toContain('QUJD');
+  expect(sanitizeArgs({ params: { [key]: archive } })).toEqual({ params: { [key]: '[REDACTED content 200 chars]' } });
 });

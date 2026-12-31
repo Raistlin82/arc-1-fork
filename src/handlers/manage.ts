@@ -3,6 +3,7 @@
  * management.
  */
 
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import type { ApiReleaseVisibility } from '../adt/api-release.js';
 import type { AdtClient } from '../adt/client.js';
 import { createObject, deleteObject, lockObject, unlockObject } from '../adt/crud.js';
@@ -55,12 +56,13 @@ export async function handleSAPManage(
   args: Record<string, unknown>,
   cachingLayer?: CachingLayer,
   isPerUserClient?: boolean,
+  authInfo?: AuthInfo,
 ): Promise<ToolResult> {
   const action = String(args.action ?? '');
   const flpUnavailableMessage =
     'FLP customization service (PAGE_BUILDER_CUST) is not available on this system. Check ICF service activation in SICF.';
 
-  if (isUi5DeployAction(action)) return handleUi5Deploy(client, config, action, args, isPerUserClient);
+  if (isUi5DeployAction(action)) return handleUi5Deploy(client, config, action, args, authInfo, isPerUserClient);
 
   switch (action) {
     case 'features': {

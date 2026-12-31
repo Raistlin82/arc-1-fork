@@ -1,9 +1,11 @@
 import { appendReadExtensions, EXTENSION_READ_TYPES } from './extension-read.js';
+
 /**
  * SAPRead handler — read ABAP source + DDIC metadata, version/draft resolution, grep, table
  * preview. Exports version helpers shared with the write handler.
  */
 
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { resolveBspNameAndPath } from '../adt/bsp-path.js';
 import type { AdtClient, SourceReadResult, TextElementPart } from '../adt/client.js';
 import { DataSourcePolicyError } from '../adt/data-source-policy.js';
@@ -272,6 +274,7 @@ export async function handleSAPRead(
   minimalErrors: boolean,
   config?: ServerConfig,
   useSingleIdentityDiscovery = false,
+  authInfo?: AuthInfo,
 ): Promise<ToolResult> {
   const captured: { version: SourceVersion; source?: string; group?: string } = { version: 'active' };
   const base = await handleSAPReadBase(
@@ -283,6 +286,7 @@ export async function handleSAPRead(
     captured,
     useSingleIdentityDiscovery,
     config,
+    authInfo,
   );
   const type = normalizeObjectType(String(args.type ?? ''));
   if (
@@ -310,6 +314,7 @@ async function handleSAPReadBase(
   extensionBase: { version: SourceVersion; source?: string; group?: string },
   useSingleIdentityDiscovery: boolean,
   config?: ServerConfig,
+  authInfo?: AuthInfo,
 ): Promise<ToolResult> {
   const configuredRelease = config?.abapRelease;
   const type = normalizeObjectType(String(args.type ?? ''));
@@ -628,8 +633,7 @@ async function handleSAPReadBase(
   const grepArg = args.grep ? String(args.grep) : undefined;
 
   // Structured ordinary reads: class metadata or a package listing envelope.
-  if (args.format === 'structured' && type === 'BSP')
-    return readBspStructured(client, name, args.include as string | undefined);
+  if (args.format === 'structured' && type === 'BSP') return readBspStructured(client, name, args, config, authInfo);
   if (args.format === 'structured' && type === 'BSP_DEPLOY') return readUi5DeployState(client, name);
   if (args.format === 'structured' && type !== 'CLAS' && type !== 'DEVC') {
     return errorResult(

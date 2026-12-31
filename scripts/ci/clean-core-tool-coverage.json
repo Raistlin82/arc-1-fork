@@ -5,6 +5,7 @@
     "SAP.*": "Hyperfocused single-tool mode. Its 'actions' are the tool names, not capabilities.",
     "SAPGit.*": "gCTS/abapGit repository delivery. The chain governs objects and transports; git delivery is the operator's pipeline.",
     "SAPManage.flp_*": "Fiori launchpad content (catalogs, groups, tiles). UI delivery, not Clean Core classification.",
+    "SAPManage.upload_ui5": "Parts of a UI5 app archive kept on the server (ADR-0019). UI delivery, not Clean Core classification.",
     "SAPManage.check_ui5": "Test run of a UI5 app upload (ADR-0019). UI delivery, not Clean Core classification.",
     "SAPManage.deploy_ui5": "UI5 app upload (ADR-0019). UI delivery, not Clean Core classification.",
     "SAPManage.undeploy_ui5": "UI5 app removal (ADR-0019). UI delivery, not Clean Core classification.",

@@ -16,9 +16,9 @@ This ADR replaces its Tasks 4a–4e; app generation is not adopted.
 
 ## Decision
 
-1. **Existing SAP API, inside core.** Three `SAPManage` actions, `check_ui5`, `deploy_ui5` and
-   `undeploy_ui5`, take a ready ZIP archive. ARC-1 never builds, generates or executes an app.
-2. **Own switch, off by default:** `SAP_ALLOW_UI5_DEPLOY`. The three actions need it **and**
+1. **Existing SAP API, inside core.** `SAPManage` actions `upload_ui5`, `check_ui5`, `deploy_ui5` and
+   `undeploy_ui5` take a ready ZIP archive. ARC-1 never builds, generates or executes an app.
+2. **Own switch, off by default:** `SAP_ALLOW_UI5_DEPLOY`. They need it **and**
    `SAP_ALLOW_WRITES` **and** `SAP_ALLOW_TRANSPORT_WRITES`, plus the `write` and `transports` scopes. In
    `SafetyConfig` an absent value refuses. While it is off the listed tools are byte-identical to before.
    Multi-target routes never admit the actions.
@@ -34,7 +34,7 @@ This ADR replaces its Tasks 4a–4e; app generation is not adopted.
    the BAdI `/UI5/BADI_REPOSITORY_LOAD` can change it.
 7. **One send.** Writes use `noReplay`: no retry for 401, CSRF, 406/415, 429, 503 or a timeout, and no
    redirect. An unconfirmed result is `unknown`. The caller rereads and decides.
-8. **Structured answers.** Every answer of the three actions, once they start, is one JSON object with
+8. **Structured answers.** Every answer of these actions, once they start, is one JSON object with
    `outcome`, `changed` (`yes`, `no`, `unknown`) and `code`. The three meanings of "not found" and the two
    meanings of 403 have different codes.
 9. **Reads do not depend on the switch.** `SAPRead(type="BSP", format="structured")` returns exact bytes and
@@ -50,8 +50,10 @@ This ADR replaces its Tasks 4a–4e; app generation is not adopted.
 
 ## Consequences
 
-- The archive is bounded by the MCP request limit: at most 11 MiB, and the operator must raise
-  `ARC1_MAX_HTTP_REQUEST_BYTES`.
+- Archives up to 100 MiB travel in parts (`upload_ui5`) into an unnamed temporary file and leave as a stream, so memory does not
+  grow with them. One large request was measured and discarded: over 1 GB of memory for 100 MiB. The price is state between
+  calls: one place per instance, bound to its caller, with an end, and a single application instance.
+- Files from 16 to 100 MiB are read in parts the same way, in a place of their own.
 - A stale CSRF token fails the call instead of being replayed. The token is fetched from this very service
   immediately before the write.
 - SAP Cloud: the documented technical scenario `SAP_COM_0B28` only updates. ARC-1 refuses `create` on BTP

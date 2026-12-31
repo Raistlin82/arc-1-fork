@@ -1,20 +1,21 @@
 /**
- * SAPManage check_ui5 / deploy_ui5 / undeploy_ui5 (ADR-0019).
+ * SAPManage upload_ui5 / check_ui5 / deploy_ui5 / undeploy_ui5 (ADR-0019).
  *
  * Every answer is one JSON object. `changed` is the field callers decide on: "no" only when nothing can
  * have been saved, "yes" only when SAP confirmed, otherwise "unknown". Contract:
  * docs/plans/2026-12-31-ui5-deploy-contract.md.
  */
 
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { readBspExact } from '../adt/bsp-file.js';
 import { BSP_OBJECTS_PATH } from '../adt/bsp-path.js';
 import type { AdtClient } from '../adt/client.js';
-import { AdtApiError, AdtNetworkError, AdtSafetyError } from '../adt/errors.js';
+import { AdtApiError, AdtNetworkError } from '../adt/errors.js';
 import type { AdtResponse } from '../adt/http.js';
-import { checkOperation, checkPackage, checkUi5Deploy, isTransportInWhitelist, OperationType } from '../adt/safety.js';
+import { isTransportInWhitelist } from '../adt/safety.js';
 import { getTransport, getTransportInfo } from '../adt/transport.js';
 import type { TransportRequest } from '../adt/types.js';
-import { readUi5Archive, type Ui5Archive, Ui5ArchiveError } from '../adt/ui5-archive.js';
+import { Ui5ArchiveError } from '../adt/ui5-archive.js';
 import {
   classifyUi5Refusal,
   deleteUi5App,
@@ -32,10 +33,21 @@ import { logger } from '../server/logger.js';
 import type { ServerConfig } from '../server/types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
 import type { Ui5DeployAction } from './ui5-deploy-input.js';
+import {
+  appAndPackage,
+  causeOf,
+  checkAllowedPackage,
+  checkSwitches,
+  type Fields,
+  invalid,
+  onlyArgs,
+  Refusal,
+  textArg,
+} from './ui5-refusal.js';
+import { TransferBusy, transferOwner } from './ui5-transfer.js';
+import { closeInline, deployPlace, openArchive, type Ui5Archive, uploadPart } from './ui5-upload.js';
 import { resolveWriteSystemType } from './write-helpers.js';
 
-const APP_NAME = /^(?=.{1,30}$)(?:\/[A-Z0-9_]{1,8}\/)?[A-Z][A-Z0-9_]*$/;
-const PACKAGE_NAME = /^(?=.{1,30}$)(?:\/[A-Z0-9_]+\/)?[A-Z0-9_$]+$/;
 const TRANSPORT_REQUEST = /^[A-Z0-9]{3}K[0-9]{6}$/;
 const MAX_DESCRIPTION = 60;
 const MAX_LOG_CHARS = 256 * 1024;
@@ -47,30 +59,6 @@ const TEST_OK = '/UI5/UI5_REP_LOAD/004';
 const TEST_ERRORS = '/UI5/UI5_REP_LOAD/006';
 /** SafeMode protection inside the log of a test run: messages 172–174 of /UI5/APP_API. */
 const OTHER_APP_ID = /\/UI5\/APP_API[/ ]17[234]\b/;
-
-type Fields = Record<string, unknown>;
-
-/** A decision taken before the write request: nothing was sent. */
-class Refusal extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-    readonly fields: Fields = {},
-  ) {
-    super(message);
-  }
-}
-
-/** Short reason of a failure: safe to return and to log, unlike the text of SAP or of the network stack. */
-function causeOf(error: unknown): string {
-  if (error instanceof AdtApiError) return `HTTP ${error.statusCode}`;
-  if (error instanceof Ui5ServiceError) return error.code;
-  if (error instanceof AdtNetworkError) {
-    if (error.isTimeout) return 'timeout';
-    return error.isCancelled ? 'cancelled' : (error.lowLevelCause?.code ?? 'connection');
-  }
-  return error instanceof Error ? error.name : 'unknown';
-}
 
 /** A read around the write failed: the answer reports the value as not known, the log says why. */
 function notKnown(app: string, step: string, error: unknown): void {
@@ -89,74 +77,38 @@ interface Request {
   description: string;
   transport?: string;
   archive?: Ui5Archive;
+  /** The write request left: from here on no error can say that nothing happened. */
+  sent?: boolean;
 }
 
 function parseRequest(action: Ui5DeployAction, args: Fields): Request {
-  const invalid = (message: string): never => {
-    throw new Refusal('invalid_request', message);
-  };
-  const value = (key: string): string => (typeof args[key] === 'string' ? (args[key] as string).trim() : '');
-  const app = value('name').toUpperCase();
-  if (!APP_NAME.test(app)) invalid('"name" must be the app (BSP application) name, with its namespace if it has one.');
-  const pkg = value('package').toUpperCase();
-  if (!PACKAGE_NAME.test(pkg)) invalid('"package" is required and must be a package name.');
-  const local = pkg.startsWith('$');
-  const transport = value('transport').toUpperCase();
-  if (!local && !transport) throw new Refusal('transport_required', `Package ${pkg} needs a transport request.`);
+  const target = appAndPackage(args);
+  const local = target.package.startsWith('$');
+  const transport = textArg(args, 'transport').toUpperCase();
+  if (!local && !transport) {
+    throw new Refusal('transport_required', `Package ${target.package} needs a transport request.`);
+  }
   if (local && transport) {
-    throw new Refusal('transport_not_applicable', `Package ${pkg} is local: send no transport request.`);
+    throw new Refusal('transport_not_applicable', `Package ${target.package} is local: send no transport request.`);
   }
   if (transport && !TRANSPORT_REQUEST.test(transport)) invalid('"transport" must be a request number like SIDK123456.');
 
-  const allowed = new Set(['action', 'name', 'package', 'transport']);
-  if (action !== 'undeploy_ui5')
-    for (const key of ['mode', 'archive', 'archiveSha256', 'description']) allowed.add(key);
-  const extra = Object.keys(args).filter((key) => args[key] !== undefined && !allowed.has(key));
-  if (extra.length > 0) invalid(`${action} does not accept: ${extra.join(', ')}.`);
-  const request = { action, app, package: pkg, description: '', ...(transport ? { transport } : {}) };
-  if (action === 'undeploy_ui5') return request;
-
+  const common = ['name', 'package', 'transport'];
+  const request = { action, ...target, description: '', ...(transport ? { transport } : {}) };
+  if (action === 'undeploy_ui5') {
+    onlyArgs(action, args, common);
+    return request;
+  }
+  onlyArgs(action, args, [...common, 'mode', 'description', 'archive', 'uploadId', 'archiveSha256']);
   const mode =
     args.mode === 'create' || args.mode === 'update' ? args.mode : invalid('"mode" must be create or update.');
-  const description = value('description');
+  const description = textArg(args, 'description');
   if (mode === 'create' && !description) invalid('"description" is required to create an app.');
   if (mode === 'update' && description) invalid('"description" is not accepted with update: SAP keeps its own.');
   // Counted as SAP counts them, and never cut silently.
   if (description.length > MAX_DESCRIPTION) invalid(`"description" is longer than ${MAX_DESCRIPTION} characters.`);
-  if (!/^[0-9a-f]{64}$/i.test(value('archiveSha256')))
-    invalid('"archiveSha256" must be the SHA-256 of the ZIP in hex.');
-  if (typeof args.archive !== 'string') invalid('"archive" is required.');
-  return { ...request, mode, description, archive: readUi5Archive(args.archive as string, value('archiveSha256')) };
-}
-
-function checkSwitches(client: AdtClient, config: ServerConfig, request: Request): void {
-  const { safety } = client;
-  if (!config.allowUi5Deploy || safety.allowUi5Deploy !== true || safety.multiTargetWrite) {
-    throw new Refusal(
-      'ui5_deploy_disabled',
-      'UI5 app deployment is off on this server. An administrator enables it with SAP_ALLOW_UI5_DEPLOY=true.',
-    );
-  }
-  const operation = request.action === 'undeploy_ui5' ? OperationType.Delete : OperationType.Update;
-  try {
-    checkOperation(safety, operation, request.action);
-    checkUi5Deploy(safety, request.action);
-  } catch (error) {
-    if (error instanceof AdtSafetyError) throw new Refusal('writes_disabled', error.message);
-    throw error;
-  }
-  if (request.transport && !isTransportInWhitelist(safety, request.transport)) {
-    throw new Refusal('transport_not_allowed', `Transport request ${request.transport} is not in the allowed list.`);
-  }
-}
-
-async function checkAllowedPackage(client: AdtClient, pkg: string): Promise<void> {
-  try {
-    await checkPackage(client.safety, pkg, client.getPackageHierarchyResolver());
-  } catch (error) {
-    if (error instanceof AdtSafetyError) throw new Refusal('package_not_allowed', error.message);
-    throw error;
-  }
+  if (Boolean(args.archive) === Boolean(textArg(args, 'uploadId'))) invalid('Send either "archive" or "uploadId".');
+  return { ...request, mode, description };
 }
 
 /** Request and task numbers that mean "this request". */
@@ -271,7 +223,9 @@ async function prepare(
   request: Request,
   isPerUserClient: boolean | undefined,
 ): Promise<Prepared> {
-  checkSwitches(client, config, request);
+  if (request.transport && !isTransportInWhitelist(client.safety, request.transport)) {
+    throw new Refusal('transport_not_allowed', `Transport request ${request.transport} is not in the allowed list.`);
+  }
   if (request.mode === 'create' && !isPerUserClient && resolveWriteSystemType(config, client) === 'btp') {
     throw new Refusal(
       'create_not_supported',
@@ -568,7 +522,7 @@ async function send(client: AdtClient, request: Request, description: string): P
     name: request.app,
     package: request.package,
     description,
-    archiveBase64: request.archive.base64,
+    archive: request.archive.file,
     transport: request.transport,
     testMode: request.action === 'check_ui5',
   });
@@ -626,37 +580,73 @@ async function write(client: AdtClient, config: ServerConfig, request: Request, 
   return { ...(await confirmed(client, config, request, response, prepared.transport)), httpStatus: statusCode };
 }
 
+/** Checks, write and rereading of one request, inside `deployPlace`. */
+async function deploy(
+  client: AdtClient,
+  config: ServerConfig,
+  request: Request,
+  args: Fields,
+  owner: string,
+  isPerUserClient: boolean | undefined,
+): Promise<Fields> {
+  const archive = request.mode ? await openArchive(args, request, owner) : undefined;
+  try {
+    request.archive = archive;
+    const prepared = await prepare(client, config, request, isPerUserClient);
+    const lock = prepared.lockKnown === undefined ? {} : { lockKnown: prepared.lockKnown };
+    request.sent = true;
+    return { sent: true, ...lock, ...(await write(client, config, request, prepared)) };
+  } finally {
+    // Sent once: whatever SAP answered, the same archive is not sent again without a new decision.
+    if (request.sent && request.action === 'deploy_ui5' && !archive?.inline) await deployPlace.drop();
+    if (archive?.inline) await closeInline(archive.file);
+  }
+}
+
+function refusalOf(error: unknown): Refusal | undefined {
+  if (error instanceof Refusal) return error;
+  if (error instanceof TransferBusy) {
+    return new Refusal('busy', `${error.message} Try again later.`, { retryAfterSeconds: error.retryAfterSeconds });
+  }
+  if (error instanceof Ui5ArchiveError) return new Refusal(error.code, error.message);
+  if (error instanceof Ui5ServiceError) return new Refusal(error.code, error.message, { httpStatus: error.status });
+  if (error instanceof AdtApiError || error instanceof AdtNetworkError) {
+    return new Refusal('sap_unreachable', 'SAP could not be read before the write. Nothing was sent.', {
+      ...(error instanceof AdtApiError ? { httpStatus: error.statusCode } : {}),
+      cause: causeOf(error),
+    });
+  }
+  return undefined;
+}
+
 export async function handleUi5Deploy(
   client: AdtClient,
   config: ServerConfig,
   action: Ui5DeployAction,
   args: Fields,
+  auth: AuthInfo | undefined,
   isPerUserClient?: boolean,
 ): Promise<ToolResult> {
   const base: Fields = { action, app: String(args.name ?? ''), ...(args.mode ? { mode: args.mode } : {}) };
-  const refuse = (code: string, message: string, fields: Fields = {}): ToolResult =>
-    errorResult(toolJson({ ...base, outcome: 'refused', changed: 'no', code, message, sent: false, ...fields }));
-  let request: Request;
-  let prepared: Prepared;
+  const owner = transferOwner(config, auth);
+  let request: Request | undefined;
+  let result: Fields;
   try {
-    request = parseRequest(action, args);
-    base.app = request.app;
-    prepared = await prepare(client, config, request, isPerUserClient);
-  } catch (error) {
-    if (error instanceof Refusal) return refuse(error.code, error.message, error.fields);
-    if (error instanceof Ui5ArchiveError) return refuse(error.code, error.message);
-    if (error instanceof Ui5ServiceError) return refuse(error.code, error.message, { httpStatus: error.status });
-    if (error instanceof AdtApiError || error instanceof AdtNetworkError) {
-      const status = error instanceof AdtApiError ? { httpStatus: error.statusCode } : {};
-      return refuse('sap_unreachable', 'SAP could not be read before the write. Nothing was sent.', {
-        ...status,
-        cause: causeOf(error),
-      });
+    if (action === 'upload_ui5') {
+      result = await uploadPart(client, config, args, owner);
+    } else {
+      const parsed = parseRequest(action, args);
+      request = parsed;
+      base.app = parsed.app;
+      checkSwitches(client, config, action);
+      result = await deployPlace.run(owner, () => deploy(client, config, parsed, args, owner, isPerUserClient));
     }
-    throw error;
+  } catch (error) {
+    const refusal = request?.sent ? undefined : refusalOf(error);
+    if (!refusal) throw error;
+    const { code, message, fields } = refusal;
+    result = { outcome: 'refused', changed: 'no', code, message, sent: false, ...fields };
   }
-  const lock = prepared.lockKnown === undefined ? {} : { lockKnown: prepared.lockKnown };
-  const result: Fields = { ...base, sent: true, ...lock, ...(await write(client, config, request, prepared)) };
-  const done = ['deployed', 'removed', 'checked'].includes(String(result.outcome));
-  return done ? textResult(toolJson(result)) : errorResult(toolJson(result));
+  const failed = result.outcome === 'refused' || result.outcome === 'unknown';
+  return (failed ? errorResult : textResult)(toolJson({ ...base, ...result }));
 }

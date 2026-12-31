@@ -248,6 +248,7 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPManage.change_package': { scope: 'write', opType: OperationType.Update },
   'SAPManage.set_api_state': { scope: 'write', opType: OperationType.Update },
   // UI5 deployment (ADR-0019). The handler also needs the `transports` scope, through allowTransportWrites.
+  'SAPManage.upload_ui5': { scope: 'write', opType: OperationType.Update, featureGate: 'ui5-repo' },
   'SAPManage.check_ui5': { scope: 'write', opType: OperationType.Update, featureGate: 'ui5-repo' },
   'SAPManage.deploy_ui5': { scope: 'write', opType: OperationType.Update, featureGate: 'ui5-repo' },
   'SAPManage.undeploy_ui5': { scope: 'write', opType: OperationType.Delete, featureGate: 'ui5-repo' },

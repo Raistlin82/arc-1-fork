@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DataResponseBudget } from './data-result-context.js';
 import { AdtNetworkError } from './errors.js';
+import type { StreamedBody } from './http-wire-body.js';
 import type { RequestAttemptBudget } from './request-attempt-budget.js';
 
 export interface RequestDeadlineOptions {
@@ -11,6 +12,8 @@ export interface RequestDeadlineOptions {
 export interface AdtRequestOptions extends RequestDeadlineOptions {
   /** Internal resource family safe for diagnostics. Suppresses wire-debug headers and bodies. */
   auditPath?: string;
+  /** Sent instead of the string body of a POST or PUT; needs `noReplay`. */
+  streamedBody?: StreamedBody;
   /** Scoped mutations must not replay for auth, CSRF, negotiation or availability errors. */
   noReplay?: boolean;
   /** Override the 120-second per-fetch cap for a known long-running ADT operation. */
@@ -23,8 +26,8 @@ export interface AdtRequestOptions extends RequestDeadlineOptions {
   responseBudget?: DataResponseBudget;
   /** Retain the UTF-8 byte order mark in successful verbatim source responses. */
   preserveUtf8Bom?: boolean;
-  /** Return a successful body as latin1 text, one character per byte. Use with `responseBudget`. */
-  binaryBody?: boolean;
+  /** Receives a successful body as it arrives, byte for byte; the response text is then empty. Use with `responseBudget`. */
+  bodySink?: (bytes: Uint8Array) => Promise<void>;
   /** Disable availability/DB-session replays when a mutation may already have completed. */
   retryTransientErrors?: boolean;
   /** Disable only 503 replay; retain rate-limit and DB-session recovery. */

@@ -33,7 +33,7 @@ import {
   withoutResponseBudget,
 } from './http-deadline.js';
 import { parseRetryAfter } from './http-retry-after.js';
-import { prepareDataPreviewWireBody } from './http-wire-body.js';
+import { prepareDataPreviewWireBody, wirePayload } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
 import { fetchWithAttemptBudget, sendDispatcher } from './request-attempt-budget.js';
@@ -1548,7 +1548,7 @@ export class AdtHttpClient {
         {
           method,
           headers: outbound,
-          body,
+          ...wirePayload(method, body, outbound, options),
           signal: requestSignal(options),
           // Automatic redirects would send outside the caller's allowance or replay a no-replay mutation.
           ...(options?.attemptBudget || (options?.noReplay && method !== 'GET') ? { redirect: 'manual' as const } : {}),
@@ -1630,7 +1630,7 @@ export class AdtHttpClient {
         // Full URL as path — standard HTTP proxy protocol
         path: url,
         headers: proxyHeaders,
-        body: body ?? undefined,
+        body: wirePayload(method, body, proxyHeaders, options).body,
         signal,
         // A reused client's first request must not determine later requests' parser timeouts.
         // The per-request abort signal still enforces fetchTimeoutMs and the caller deadline.

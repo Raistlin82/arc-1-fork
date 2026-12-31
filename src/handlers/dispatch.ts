@@ -762,6 +762,7 @@ export function getToolRegistry(): ToolRegistry {
       ctx.config.minimalErrors,
       ctx.config,
       !ctx.config.ppEnabled && !ctx.config.targetId && !ctx.cacheSecurity.isPerUserClient,
+      ctx.authInfo,
     ),
   );
   reg('SAPSearch', (ctx) => handleSAPSearch(ctx.client, ctx.args, ctx.config.minimalErrors));
@@ -794,7 +795,9 @@ export function getToolRegistry(): ToolRegistry {
   reg('SAPTransport', (ctx) => handleSAPTransport(ctx.client, ctx.args, ctx.config));
   reg('SAPGit', (ctx) => handleSAPGit(ctx.client, ctx.args, ctx.authInfo));
   reg('SAPContext', (ctx) => handleSAPContext(ctx.client, ctx.args, ctx.cache, ctx.cacheSecurity));
-  reg('SAPManage', (ctx) => handleSAPManage(ctx.client, ctx.config, ctx.args, ctx.cache, ctx.isPerUserClient));
+  reg('SAPManage', (ctx) =>
+    handleSAPManage(ctx.client, ctx.config, ctx.args, ctx.cache, ctx.isPerUserClient, ctx.authInfo),
+  );
   reg('SAP', async (ctx) => {
     const expanded = expandHyperfocusedArgs(ctx.args);
     if ('error' in expanded) return errorResult(expanded.error);
