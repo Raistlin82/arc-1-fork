@@ -25,13 +25,13 @@ describe('BTP UI AppRouter config', () => {
     expect(packageJson.engines.node).toBe('^22.12.0 || ^24.0.0');
     expect(packageJson.dependencies['@sap/approuter']).toBe('23.5.0');
     expect(packageJson.overrides).toMatchObject({
-      '@sap/approuter@23.5.0': { ws: '8.23.0' },
+      '@sap/approuter@23.5.0': { ws: '8.23.4' },
       '@sap/logging': '9.2.3',
-      axios: '1.20.0',
+      axios: '1.22.0',
       'body-parser': '2.4.0',
     });
     // Include nested copies: checking only the hoisted package can hide a vulnerable duplicate.
-    for (const [name, version] of Object.entries({ axios: '1.20.0', '@sap/logging': '9.2.3', moment: '2.31.0' })) {
+    for (const [name, version] of Object.entries({ axios: '1.22.0', '@sap/logging': '9.2.3', moment: '2.31.0' })) {
       const entries = Object.entries(packageLock.packages).filter(([path]) => path.endsWith(`node_modules/${name}`));
       expect(entries.length).toBeGreaterThan(0);
       for (const [, entry] of entries) expect(entry.version).toBe(version);
@@ -43,7 +43,7 @@ describe('BTP UI AppRouter config', () => {
     const wsEntries = Object.entries(packageLock.packages).filter(([path]) => path.endsWith('node_modules/ws'));
     expect(wsEntries.length).toBeGreaterThan(0);
     for (const [, entry] of wsEntries) {
-      expect(entry.version).toBe('8.23.0');
+      expect(entry.version).toBe('8.23.4');
     }
 
     // 23.2+ uses native X509Certificate and raw query handling. Check every tree
