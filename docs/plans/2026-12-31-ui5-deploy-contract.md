@@ -67,6 +67,14 @@ Without `format`, both types answer exactly as before.
 must equal the one SAP returns; the description stays SAP's. The object type is always `WAPA`.
 There is no argument for SafeMode, retry or force.
 
+**Local packages without `$`.** Only a name that starts with `$` counts as local. A package of software component `LOCAL`
+with another name (`DLVUNIT` = `LOCAL`) still needs a request here, and SAP may record nothing in it: `transport.actual` is
+then `null` (`not_known`).
+
+**First removal.** SAP really answers 400 to a first `DELETE` at times; its own deployment client sends it again. ARC-1 does
+not: the answer is `sap_rejected`, `changed:"unknown"`. The caller reads the app back and, if it is still there, a person
+decides on a second removal.
+
 ### Large archives: `upload_ui5`, up to 100 MiB
 
 The ZIP travels in parts, in order, and waits in a temporary file of the instance. Nothing reaches SAP.
