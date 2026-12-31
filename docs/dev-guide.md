@@ -200,6 +200,10 @@ npx vitest run \
 npm run btp:validate
 ```
 
+### Full-XML updates (DOMA, DTEL, TTYP, SRVB): what the update must give back
+
+`src/adt/stored-envelope.ts`, `src/handlers/write/metadata-update.ts`, `adminAttributes` in `src/adt/ddic-xml.ts`, `tests/unit/handlers/stored-envelope.test.ts` — the root attributes `masterLanguage`, `masterSystem` and `abapLanguageVersion` are read under the lock and written back; a create still sets its own. If SAP does not send the original language or the origin, the update is refused. `responsible` stays the user of the connection on purpose: ADT keeps the owner anyway, and refuses a stored owner who is no longer a user. An object whose original language is not the session's is refused too: texts are read and saved in the session language, and SAP files them under the body's `masterLanguage` (live on 758, `docs/research/2026-06-04-issue-343-masterlanguage-on-create.md`), so keeping the attribute alone would store a translation as the original text. On BTP the body carries neither owner nor origin. Not live-verified on updates.
+
 ### Update a domain (DOMA): stored attributes without an input
 
 `src/adt/domain-attributes.ts`, `src/adt/{xml-parser,ddic-xml}.ts`, `src/handlers/write-helpers.ts` (`mergeMetadataWriteProperties`), `tests/unit/handlers/domain-stored-attributes.test.ts` — the update replaces the whole XML, so output style, AM/PM format and append flag are read under the lock and written back. If SAP does not return one, the update is refused: never send a default. 758 and 816 return all three (probe captures), 7.50 has no domain endpoint. Whether SAP keeps `appendExists` as sent is not live-verified.

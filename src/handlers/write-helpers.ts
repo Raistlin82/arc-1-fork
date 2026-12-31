@@ -55,6 +55,7 @@ import {
   serverDrivenUnavailableMessage,
   updateServerDrivenObjectSource,
 } from '../adt/server-driven.js';
+import type { StoredEnvelope } from '../adt/stored-envelope.js';
 import { tableIndexParentUrl } from '../adt/table-index.js';
 import type { ResolvedFeatures, SystemType } from '../adt/types.js';
 import { escapeXmlAttr } from '../adt/xml-parser.js';
@@ -749,6 +750,7 @@ function buildCreateXmlBody(
         valueTable: properties?.valueTable ? String(properties.valueTable) : undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       };
       return buildDomainXml(params);
     }

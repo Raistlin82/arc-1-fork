@@ -9,6 +9,7 @@ import {
   rewriteKtdDocument,
 } from '../../adt/ddic-xml.js';
 import { checkOperation, OperationType } from '../../adt/safety.js';
+import { hasStoredEnvelope, readStoredRoot, requireStoredEnvelope } from '../../adt/stored-envelope.js';
 import { logger } from '../../server/logger.js';
 import { getCachedFeatures } from '../feature-cache.js';
 import { type ToolResult, textResult } from '../shared.js';
@@ -49,6 +50,10 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     const cloud = resolveWriteSystemType(config, current) === 'btp';
     if (cloud && language) throw new Error('MSAG language requires a single on-premise target.');
     const merged = await mergeMetadataWriteProperties(current, type, name, getMetadataWriteProperties(args), cloud);
+    if (hasStoredEnvelope(type)) {
+      const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
+      merged._stored = requireStoredEnvelope(type, name, root, { cloud, language: config.language });
+    }
     const body = buildCreateXml(
       type,
       name,

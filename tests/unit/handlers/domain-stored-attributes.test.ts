@@ -9,8 +9,11 @@ const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
 
 const LOCK =
   '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR/><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
-/** Live capture with all three attributes at their initial values. */
-const CAPTURED = readFileSync(new URL('../../fixtures/xml/domain-with-fixvalues.xml', import.meta.url), 'utf8');
+/** Live capture with all three attributes at their initial values, in the language of the session. */
+const CAPTURED = readFileSync(new URL('../../fixtures/xml/domain-with-fixvalues.xml', import.meta.url), 'utf8').replace(
+  'masterLanguage="DE"',
+  'masterLanguage="EN"',
+);
 const SET = CAPTURED.replace('<doma:style>00<', '<doma:style>03<')
   .replace('<doma:ampmFormat>false<', '<doma:ampmFormat>true<')
   .replace('<doma:appendExists>false<', '<doma:appendExists>true<');

@@ -5,6 +5,7 @@
  * structured XML payloads on create/update.
  */
 
+import type { StoredEnvelope } from './stored-envelope.js';
 import type { MessageClassMessage } from './types.js';
 import { escapeXmlAttr, getNestedArray, parseXml } from './xml-parser.js';
 
@@ -35,6 +36,8 @@ export interface DomainCreateParams {
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
 }
 
 export interface DataElementCreateParams {
@@ -235,13 +238,31 @@ function formatLabelLength(label: string, maxLength: number, explicitLength?: nu
   return String(Math.min(label.length, maxLength)).padStart(2, '0');
 }
 
+/** Administrative root attributes: SAP's own on an update (`stored`), new ones on a create. */
+function adminAttributes(
+  params: { language?: string; responsible?: string; stored?: StoredEnvelope },
+  originIndent?: string,
+) {
+  const { stored } = params;
+  const responsible = adtResponsibleAttr(params.responsible);
+  if (!stored) {
+    const origin = originIndent === undefined ? '' : `${originIndent}adtcore:masterSystem="H00"`;
+    return { masterLanguage: normalizeAdtLanguage(params.language), rest: `${origin}${responsible}` };
+  }
+  const attribute = (name: string, value: string | undefined) =>
+    value === undefined ? '' : ` adtcore:${name}="${escapeXmlAttr(value)}"`;
+  return {
+    masterLanguage: escapeXmlAttr(stored.masterLanguage),
+    rest: `${attribute('abapLanguageVersion', stored.abapLanguageVersion)}${attribute('masterSystem', stored.masterSystem)}${responsible}`,
+  };
+}
+
 function boolToXml(value: boolean | undefined): string {
   return value ? 'true' : 'false';
 }
 
 export function buildDomainXml(params: DomainCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params, '\n             ');
   const fixedValues = params.fixedValues ?? [];
   const valueTable = params.valueTable?.trim();
   const fixValuesXml =
@@ -266,8 +287,7 @@ export function buildDomainXml(params: DomainCreateParams): string {
              adtcore:description="${escapeXmlAttr(params.description)}"
              adtcore:name="${escapeXmlAttr(params.name)}"
              adtcore:type="DOMA/DD"
-             adtcore:masterLanguage="${masterLanguage}"
-             adtcore:masterSystem="H00"${responsibleAttr}>
+             adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <doma:content>
     <doma:typeInformation>

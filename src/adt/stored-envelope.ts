@@ -1,0 +1,82 @@
+/**
+ * Administrative attributes that a full-XML update must write back as SAP has them: original language, origin
+ * system and ABAP language version. A create sets its own (#343).
+ *
+ * The person responsible is not one of them: ADT keeps the owner of the create whatever an update says, and it
+ * refuses a name that is no longer a user (#379, #636). The body keeps naming the user of the connection.
+ */
+import { normalizeAdtLanguage } from './ddic-xml.js';
+import type { AdtHttpClient } from './http.js';
+import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
+import { parseXml } from './xml-parser.js';
+
+export interface StoredEnvelope {
+  masterLanguage: string;
+  /** Only for the types whose body carries it, and never on SAP Cloud. */
+  masterSystem?: string;
+  /** Absent on releases without ABAP language versions (7.50). */
+  abapLanguageVersion?: string;
+}
+
+/** ADT media types of the documents; the DDIC readers of DOMA and DTEL leave the choice to discovery. */
+const ACCEPT: Record<string, string | undefined> = { DOMA: undefined };
+/** Types whose ARC-1 body names an origin system. */
+const WITH_ORIGIN = new Set(['DOMA']);
+
+export function hasStoredEnvelope(type: string): boolean {
+  return Object.hasOwn(ACCEPT, type);
+}
+
+/** Root element of the stored document. Read under the lock that protects the update. */
+export async function readStoredRoot(
+  http: AdtHttpClient,
+  safety: SafetyConfig,
+  type: string,
+  objectUrl: string,
+): Promise<Record<string, unknown>> {
+  checkOperation(safety, OperationType.Read, 'GetStoredEnvelope');
+  const accept = ACCEPT[type];
+  const resp = await http.get(objectUrl, accept ? { Accept: accept } : undefined);
+  const root = Object.entries(parseXml(resp.body)).find(([key]) => !key.startsWith('?'))?.[1];
+  return root && typeof root === 'object' && !Array.isArray(root) ? (root as Record<string, unknown>) : {};
+}
+
+/**
+ * The stored attributes, or a refusal. Texts are read and written in the language of the session, and SAP files
+ * them under the original language of the body (live on 758, #343). Another original language would therefore
+ * either change or get a translation as its original text: such an object is not updated from this session.
+ */
+export function requireStoredEnvelope(
+  type: string,
+  name: string,
+  root: Record<string, unknown>,
+  { cloud, language }: { cloud: boolean; language: string | undefined },
+): StoredEnvelope {
+  const attribute = (key: string) => (typeof root[`@_${key}`] === 'string' ? (root[`@_${key}`] as string) : undefined);
+  const refuse = (why: string): never => {
+    throw new Error(`Cannot update ${type} ${name}: ${why} Nothing was written. Change it in ADT or SAP GUI.`);
+  };
+  const masterLanguage = attribute('masterLanguage');
+  const masterSystem = cloud || !WITH_ORIGIN.has(type) ? undefined : attribute('masterSystem');
+  const unread = [
+    ...(masterLanguage ? [] : ['original language']),
+    ...(cloud || !WITH_ORIGIN.has(type) || masterSystem !== undefined ? [] : ['origin system']),
+  ];
+  if (!masterLanguage || unread.length > 0) {
+    return refuse(`SAP did not return its ${unread.join(', ')}, and the update would reset it.`);
+  }
+  // The answer names the language of its texts; the configured one stands in where it does not.
+  const session = normalizeAdtLanguage(attribute('language') || language);
+  if (normalizeAdtLanguage(masterLanguage) !== session) {
+    refuse(
+      `it has original language ${masterLanguage} and this session works in ${session}. The update would write ` +
+        `${session} texts as the original ones; use a connection with SAP_LANGUAGE=${masterLanguage}.`,
+    );
+  }
+  const abapLanguageVersion = attribute('abapLanguageVersion');
+  return {
+    masterLanguage,
+    ...(masterSystem !== undefined ? { masterSystem } : {}),
+    ...(abapLanguageVersion ? { abapLanguageVersion } : {}),
+  };
+}

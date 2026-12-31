@@ -1,0 +1,101 @@
+/** An update replaces the whole XML: original language, language version and origin stay SAP's. */
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from '../../../src/server/types.js';
+import { rootAttributes, StoredObject } from '../../helpers/stored-object.js';
+import { createClient, mockFetch } from './setup-undici-mock.js';
+
+const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
+const { buildCreateXml } = await import('../../../src/handlers/write-helpers.js');
+
+/** Live captures, with values that ARC-1's own create body never has. */
+const captured = (file: string) =>
+  readFileSync(new URL(`../../fixtures/xml/${file}`, import.meta.url), 'utf8')
+    .replace(/adtcore:masterLanguage="\w+"/, 'adtcore:masterLanguage="EN"')
+    .replace(/adtcore:responsible="\w+"/, 'adtcore:responsible="OWNER"')
+    .replace(/adtcore:masterSystem="\w+"/, 'adtcore:masterSystem="DEV"')
+    .replace(/adtcore:abapLanguageVersion="\w+"/, 'adtcore:abapLanguageVersion="keyUser"');
+
+const TYPES = [
+  { type: 'DOMA', xml: captured('domain-with-fixvalues.xml'), create: { dataType: 'CHAR', length: 1 }, origin: true },
+];
+
+const sap = new StoredObject();
+beforeEach(() => {
+  sap.puts.length = 0;
+  sap.calls.length = 0;
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(sap.fetch);
+});
+
+describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) => {
+  const update = (stored: string, config = {}) => {
+    sap.xml = stored;
+    return handleToolCall(createClient(), { ...DEFAULT_CONFIG, username: 'WRITER', ...config }, 'SAPWrite', {
+      action: 'update',
+      type,
+      name: 'ZOBJ',
+      description: 'New text',
+    });
+  };
+  const refused = async (stored: string, reason: string, config = {}) => {
+    const result = await update(stored, config);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(reason);
+    expect(result.content[0]!.text).toContain('Nothing was written');
+    expect(sap.puts).toHaveLength(0);
+    expect(sap.calls).toContain('UNLOCK');
+  };
+
+  it('keeps language version and origin, and names the user of the connection', async () => {
+    const result = await update(xml);
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(rootAttributes(sap.puts[0]!)).toMatchObject({
+      'adtcore:description': 'New text',
+      'adtcore:masterLanguage': 'EN',
+      // ADT keeps the stored owner whatever the body says; a stored owner may no longer be a user.
+      'adtcore:responsible': 'WRITER',
+      'adtcore:abapLanguageVersion': 'keyUser',
+      ...(origin ? { 'adtcore:masterSystem': 'DEV' } : {}),
+    });
+  });
+
+  it('refuses to write texts of one language over another original language', async () => {
+    await refused(xml.replace('masterLanguage="EN"', 'masterLanguage="DE"'), 'original language DE');
+  });
+
+  it('writes in the original language when the session has it', async () => {
+    const german = xml.replace('masterLanguage="EN"', 'masterLanguage="DE"');
+    const result = await update(german.replace('adtcore:language="EN"', 'adtcore:language="DE"'), { language: 'DE' });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(rootAttributes(sap.puts[0]!)['adtcore:masterLanguage']).toBe('DE');
+  });
+
+  it('refuses when SAP does not send what the body needs', async () => {
+    await refused(xml.replace(/adtcore:masterLanguage="\w+"/, ''), 'original language');
+    if (origin) await refused(xml.replace(/adtcore:masterSystem="\w+"/, ''), 'origin system');
+  });
+
+  it('sends no language version when the release has none (7.50)', async () => {
+    const result = await update(xml.replace(/adtcore:abapLanguageVersion="\w+"/, ''));
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(sap.puts[0]).not.toContain('abapLanguageVersion');
+  });
+
+  it('on SAP Cloud keeps the version and sends neither owner nor origin', async () => {
+    const cloud = xml.replace('"keyUser"', '"cloudDevelopment"').replace(/adtcore:responsible="\w+"/, '');
+    const result = await update(cloud, { systemType: 'btp' });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    const root = rootAttributes(sap.puts[0]!);
+    expect(root['adtcore:abapLanguageVersion']).toBe('cloudDevelopment');
+    expect(root).not.toHaveProperty('adtcore:responsible');
+    expect(root).not.toHaveProperty('adtcore:masterSystem');
+  });
+
+  it('leaves a create as it was', () => {
+    const root = rootAttributes(buildCreateXml(type, 'ZOBJ', '$TMP', 'd', create, 'DE', 'WRITER'));
+    expect(root).toMatchObject({ 'adtcore:masterLanguage': 'DE', 'adtcore:responsible': 'WRITER' });
+    expect(root['adtcore:masterSystem']).toBe(origin ? 'H00' : undefined);
+    expect(root).not.toHaveProperty('adtcore:abapLanguageVersion');
+  });
+});
