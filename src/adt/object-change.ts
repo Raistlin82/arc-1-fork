@@ -67,6 +67,7 @@ export function parseObjectChangeInfo(xml: string): ObjectChangeInfo {
     changedAt,
     changedBy: str('@_changedBy'),
     version,
+    ...(root['@_abapLanguageVersion'] == null ? {} : { abapLanguageVersion: str('@_abapLanguageVersion') }),
   };
 }
 
