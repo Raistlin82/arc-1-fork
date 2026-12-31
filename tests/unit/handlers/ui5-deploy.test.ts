@@ -192,6 +192,7 @@ describe('deploy_ui5', () => {
       () => icfInactive(404),
       () => pathClosed(404),
       () => new Response('', { status: 404 }),
+      () => new Response('<html>Service off</html>', { status: 404, headers: { 'sap-cache-control': '+0' } }),
       () => missingResource(APP, {}),
     ];
     for (const fault of [forbidden, ...other404]) {
