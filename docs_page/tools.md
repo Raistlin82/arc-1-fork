@@ -886,6 +886,11 @@ used to read a redirect, an HTML page without the HTML type, or an empty query r
 found" or source code. These are now errors (`SAP sent a redirect (HTTP 302)…`, `SAP sent an HTML page…`, `SAP sent an
 empty body…`), and the next call logs on again. UI5/BSP files, dumps, gateway errors and XSLT sources, which can be
 HTML, stay readable; a UI5 file that contains a SAP logon form is reported as a logon page.
+A read that SAP always answers with an XML document (syntax check, ABAP Unit, object search, ATC results and variants,
+transport check, layers and targets, API state, domains, data elements, function groups, `CHANGED_AT`, components, dumps
+and similar) is an error when the document is missing. An empty **source** can be real: the answer carries a second text
+block that starts with `[source]`, `format="editable"` adds `"emptySource": true`, and `expand_includes` names the
+include. `SAPManage probe` does not report a feature as available when SAP answers with nothing.
 
 <a id="pre-write-syntax-checks"></a>
 **Pre-write syntax checks.** Pass `checkBeforeWrite=true` to see the outcome, including in

@@ -1,7 +1,7 @@
 /** Mid-session a redirect, an HTML page or an empty answer must never read as source, "none" or "does not exist". */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdtClient } from '../../../src/adt/client.js';
 import { AdtHttpClient } from '../../../src/adt/http.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
@@ -17,16 +17,20 @@ const REDIRECT: Answer = [302, { location: '/logon' }, ''];
 const UNTYPED_PAGE: Answer = [200, {}, PAGE];
 const DISPATCHER: Answer = [200, { 'content-type': 'text/html' }, '<!-- ICM --><h1>500 Dispatching Error</h1>'];
 let server: Server;
+const OBJECT = '<p:abapProgram xmlns:p="x" name="ZX"><packageRef name="$TMP"/></p:abapProgram>';
 let answer: Answer | undefined;
+let answerFor: ((url: string) => Answer) | undefined;
 let cookies: (string | undefined)[] = [];
 beforeEach(async () => {
   answer = undefined;
+  answerFor = undefined;
   server = createServer(async (req, res) => {
     for await (const _ of req);
     cookies.push(req.headers.cookie);
     const [status, headers, body] = req.url?.endsWith('/logon')
       ? ([200, { 'content-type': 'text/html' }, PAGE] as Answer)
-      : (answer ?? [
+      : (answerFor?.(req.url ?? '') ??
+        answer ?? [
           200,
           {
             'x-csrf-token': 'T',
@@ -63,7 +67,14 @@ async function session(route: keyof typeof ROUTES) {
   const call = (tool: string, args: Record<string, unknown>) =>
     handleToolCall(
       client,
-      { ...DEFAULT_CONFIG, allowDataPreview: true, allowFreeSQL: true, allowTransportHistoryRead: true },
+      {
+        ...DEFAULT_CONFIG,
+        allowWrites: true,
+        allowedPackages: ['*'],
+        allowDataPreview: true,
+        allowFreeSQL: true,
+        allowTransportHistoryRead: true,
+      },
       tool,
       args,
       undefined,
@@ -105,7 +116,94 @@ const READS: [string, string, Record<string, unknown>][] = [
   ['no ATC variant', 'SAPDiagnose', { action: 'atc_variants' }],
   ['no transport needed', 'SAPTransport', { action: 'check', type: 'PROG', name: 'ZX', package: 'ZP' }],
 ];
+/** Reads whose answer is always a document. SAP's own empty answer, when "none" is a possible answer. */
+const DOCUMENTS: [string, string, Record<string, unknown>, string?][] = [
+  ['no syntax error', 'SAPDiagnose', { action: 'syntax', type: 'PROG', name: 'ZX' }],
+  ['no unit test', 'SAPDiagnose', { action: 'unittest', type: 'PROG', name: 'ZX' }],
+  ['object missing', 'SAPSearch', { searchType: 'tadir_lookup', names: ['ZX'] }, '<objectReferences/>'],
+  ['no object found', 'SAPSearch', { query: 'ZX*' }, '<adtcore:objectReferences xmlns:adtcore="x"/>'],
+  ['no ATC result', 'SAPDiagnose', { action: 'atc_results' }, '<?xml version="1.0"?><resultList/>'],
+  ['no ATC variant', 'SAPDiagnose', { action: 'atc_variants' }, '<namedItemList/>'],
+  ['no transport layer', 'SAPTransport', { action: 'layers' }, '<namedItemList/>'],
+  ['no transport target', 'SAPTransport', { action: 'targets' }, '<namedItemList/>'],
+  ['no transport needed', 'SAPTransport', { action: 'check', type: 'PROG', name: 'ZX', package: 'ZP' }],
+  ['not released', 'SAPRead', { type: 'API_STATE', name: 'ZCL_X', objectType: 'CLAS' }],
+  ['domain', 'SAPRead', { type: 'DOMA', name: 'ZD' }],
+  ['data element', 'SAPRead', { type: 'DTEL', name: 'ZE' }],
+  ['function group', 'SAPRead', { type: 'FUGR', name: 'ZFG' }],
+  ['message class', 'SAPRead', { type: 'MSAG', name: 'ZM' }],
+  ['service binding', 'SAPRead', { type: 'SRVB', name: 'ZS' }],
+  ['transaction', 'SAPRead', { type: 'TRAN', name: 'ZT' }],
+  ['class metadata', 'SAPRead', { type: 'CLAS', name: 'ZCL_X', format: 'structured' }],
+  ['never changed', 'SAPRead', { type: 'CHANGED_AT', name: 'ZX', objectType: 'PROG' }],
+  ['no component', 'SAPRead', { type: 'COMPONENTS' }, '<atom:feed xmlns:atom="x"/>'],
+  ['system', 'SAPRead', { type: 'SYSTEM' }],
+  ['no UI5 app', 'SAPRead', { type: 'BSP', name: '' }, '<feed/>'],
+  ['no dump', 'SAPDiagnose', { action: 'dumps' }, '<feed/>'],
+  ['no gateway error', 'SAPDiagnose', { action: 'gateway_errors' }, '<feed/>'],
+];
+const xml = (body: string): Answer => [200, { 'content-type': 'application/xml', 'x-csrf-token': 'T' }, body];
+
 describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
+  it.each(DOCUMENTS)('without a document: not "%s"', async (_n, tool, args) => {
+    const { call } = await session(route);
+    for (const body of ['', '\n', '<?xml version="1.0"?>', 'not a document']) {
+      answer = xml(body);
+      expect((await call(tool, args)).isError, JSON.stringify(body)).toBe(true);
+    }
+  });
+  it.each(DOCUMENTS.filter((row) => row[3]))('the empty document of SAP is still an answer: %s', async (...row) => {
+    const [, tool, args, empty] = row;
+    const { call } = await session(route);
+    answer = xml(empty as string);
+    const result = await call(tool, args);
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+  });
+  it.each([
+    ['PROG', {}],
+    ['CLAS', {}],
+    ['INTF', {}],
+    ['PROG', { grep: 'WRITE' }],
+  ])('an empty %s source is given with a signal, not as an error', async (type, extra) => {
+    const { call } = await session(route);
+    answer = [200, { 'content-type': 'text/plain' }, ''];
+    const result = await call('SAPRead', { type, name: 'ZX', ...extra });
+    expect(result.isError).toBeFalsy();
+    expect(result.content.map((c) => c.text).join('\n')).toContain('SAP answered HTTP 200 with an empty source');
+  });
+  it('an empty source for editing says so in its JSON', async () => {
+    const { call } = await session(route);
+    answer = [200, { 'content-type': 'text/plain' }, ''];
+    const result = await call('SAPRead', { type: 'PROG', name: 'ZX', format: 'editable' });
+    expect(JSON.parse(result.content[0]!.text!)).toMatchObject({ source: '', emptySource: true });
+  });
+  it('a page after an activation leaves the activated source in the cache, within the 120 seconds and after', async () => {
+    const { call, cache } = await session(route);
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now });
+    try {
+      cache.markActivated('PROG', 'ZX', 'REPORT zactivated.');
+      answer = UNTYPED_PAGE;
+      expect((await call('SAPRead', { type: 'PROG', name: 'ZX' })).content[0]?.text).toContain('REPORT zactivated.');
+      vi.setSystemTime(now + 121_000);
+      expect((await call('SAPRead', { type: 'PROG', name: 'ZX' })).isError).toBe(true);
+      expect(cache.getCachedSource('PROG', 'ZX')?.source).toBe('REPORT zactivated.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('SAPActivate does not keep a page read in the place of the draft', async () => {
+    const { call, cache } = await session(route);
+    answerFor = (url) =>
+      url.includes('/activation')
+        ? xml('<chkl:messages xmlns:chkl="x"/>')
+        : url.includes('/source/')
+          ? UNTYPED_PAGE
+          : xml(OBJECT);
+    const result = await call('SAPActivate', { type: 'PROG', name: 'ZX' });
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+    expect(cache.getCachedSource('PROG', 'ZX')?.source ?? '').not.toContain('<html');
+  });
   for (const [fault, given] of [
     ['redirect to logon', REDIRECT],
     ['redirect 307 with a page', [307, { location: '/logon', 'content-type': 'text/html' }, PAGE] as Answer],

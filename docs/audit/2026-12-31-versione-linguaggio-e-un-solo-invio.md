@@ -105,6 +105,19 @@ Prove: 31 letture per 5 forme sulle due vie in `http-non-adt-answer.test.ts`. Se
 cambiate, tutte con una pagina al posto della risposta: ENHO su 7.58 e su 7.50, gruppo di tipi, metadati e sorgente PCFN
 (resta un errore, con un altro testo) e le estensioni BDEF (resta «incomplete», ma la ricerca si ferma alla prima pagina).
 
+Dove SAP manda sempre un documento XML, un corpo vuoto o un'altra radice è un errore: syntax, unittest, tadir_lookup e
+ricerca, atc_results, atc_variants, transport check, livelli e destinazioni di trasporto, API_STATE, DOMA, DTEL, FUGR,
+MSAG, SRVB, TRAN, metadati di classe, CHANGED_AT, COMPONENTS, SYSTEM, elenco UI5, dump, errori Gateway, tracce. Il documento
+vuoto di SAP (`<objectReferences/>`, `<resultList/>`…) resta una risposta valida.
+
+- **Sorgente vuoto con 200:** SAP può averlo davvero (parti di classe vuote, versione attiva non ancora scritta). Non è un
+  errore: la risposta lo segnala.
+- **`expand_includes`:** un include con una pagina, un rinvio o vuoto è nominato in fondo.
+- **`probe`:** una risposta vuota non vale «disponibile», né per una funzione né per un'autorizzazione.
+- **Cache:** una pagina non sostituisce il sorgente buono, neanche nei 120 secondi dopo un'attivazione o alla loro fine.
+- **Non cambiati**, perché SAP risponde davvero con un corpo vuoto o non c'è prova: oggetti inattivi, trasporti di un
+  oggetto, albero dei pacchetti, completamento, testi.
+
 Controprova di questa parte: senza il controllo dei 3xx 43 rosse, delle pagine 50, della pagina di accesso 8, del corpo
 vuoto 4, dei veri file HTML 2, della pagina del dispatcher 2, del rinnovo dell'accesso 11, dell'arresto delle estensioni una.
 

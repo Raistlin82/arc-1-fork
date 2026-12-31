@@ -26,6 +26,7 @@ import { CDS_DEPENDENCY_GRAPH_PATH, DataSourceBlocklistGuard, parseTableReplacem
 import { parseTableType, type TableTypeInfo } from './ddic-xml.js';
 import { readEnhancementImplementation } from './enhancements.js';
 import { AdtApiError, AdtError, AdtSafetyError, isNotFoundError } from './errors.js';
+import { documentOf } from './expected-document.js';
 import { AdtHttpClient, type AdtHttpConfig, type AdtResponse } from './http.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 import { readFunctionGroupExpanded } from './include-expansion.js';
@@ -451,7 +452,7 @@ export class AdtClient {
   async getClassMetadata(name: string): Promise<ClassMetadata> {
     checkOperation(this.safety, OperationType.Read, 'GetClassMetadata');
     const resp = await this.http.get(`/sap/bc/adt/oo/classes/${encodeURIComponent(name)}`);
-    return parseClassMetadata(resp.body);
+    return parseClassMetadata(documentOf(resp.body, 'class metadata', 'abapClass'));
   }
 
   /** Get structured class response with metadata + decomposed includes */
@@ -562,7 +563,7 @@ export class AdtClient {
       const resp = await this.http.get(`/sap/bc/adt/functions/groups/${encodeURIComponent(name)}/objectstructure`, {
         Accept: accept,
       });
-      return parseFunctionGroup(resp.body);
+      return parseFunctionGroup(documentOf(resp.body, 'function group', 'objectStructureElement'));
     } catch (err) {
       // NW 7.50/7.51 don't ship the per-group objectstructure sub-resource (404 under every
       // Accept), but the GENERIC repository resource works there and carries the same FF/I
@@ -669,7 +670,9 @@ export class AdtClient {
       ...opts,
       accept: opts?.accept ?? 'application/vnd.sap.adt.businessservices.servicebinding.v2+xml',
     });
-    return result.notModified ? result : { ...result, source: parseServiceBinding(result.source) };
+    return result.notModified
+      ? result
+      : { ...result, source: parseServiceBinding(documentOf(result.source, 'service binding', 'serviceBinding')) };
   }
 
   /** Get table definition source code */
@@ -824,7 +827,7 @@ export class AdtClient {
   async getDomain(name: string): Promise<DomainInfo> {
     checkOperation(this.safety, OperationType.Read, 'GetDomain');
     const resp = await this.http.get(`/sap/bc/adt/ddic/domains/${encodeURIComponent(name)}`);
-    return parseDomainMetadata(resp.body);
+    return parseDomainMetadata(documentOf(resp.body, 'domain', 'domain'));
   }
 
   /** Get table type (TTYP) metadata: row type, access type, key kind. */
@@ -841,7 +844,7 @@ export class AdtClient {
     checkOperation(this.safety, OperationType.Read, 'GetDataElement');
     const versionQuery = version ? `?version=${version}` : '';
     const resp = await this.http.get(`/sap/bc/adt/ddic/dataelements/${encodeURIComponent(name)}${versionQuery}`);
-    return parseDataElementMetadata(resp.body);
+    return parseDataElementMetadata(documentOf(resp.body, 'data element', 'wbobj'));
   }
 
   // ─── Authorization & Switch Framework ───────────────────────────
@@ -907,7 +910,7 @@ export class AdtClient {
   async getTransaction(name: string): Promise<TransactionInfo> {
     checkOperation(this.safety, OperationType.Read, 'GetTransaction');
     const resp = await this.http.get(`/sap/bc/adt/vit/wb/object_type/trant/object_name/${encodeURIComponent(name)}`);
-    return parseTransactionMetadata(resp.body);
+    return parseTransactionMetadata(documentOf(resp.body, 'transaction', 'mainObject'));
   }
 
   /** Get API release state for an object (clean core / ABAP Cloud compliance) */
@@ -916,7 +919,7 @@ export class AdtClient {
     const resp = await this.http.get(`/sap/bc/adt/apireleases/${encodeURIComponent(objectUri)}`, {
       Accept: 'application/vnd.sap.adt.apirelease.v10+xml',
     });
-    return parseApiReleaseState(resp.body);
+    return parseApiReleaseState(documentOf(resp.body, 'API release state'));
   }
 
   /**
@@ -967,7 +970,7 @@ export class AdtClient {
       undefined,
       request,
     );
-    return parseSearchResults(resp.body);
+    return parseSearchResults(documentOf(resp.body, 'search result', 'objectReferences'));
   }
 
   /**
@@ -1009,7 +1012,10 @@ export class AdtClient {
       });
       if (objectType && !requiresUnfilteredIncludeSearch(objectType)) params.set('objectType', objectType);
       const resp = await this.http.get(`/sap/bc/adt/repository/informationsystem/search?${params.toString()}`);
-      return filterIncludeHits(parseSearchResults(resp.body), objectType);
+      return filterIncludeHits(
+        parseSearchResults(documentOf(resp.body, 'search result', 'objectReferences')),
+        objectType,
+      );
     };
 
     const results: AdtObjectLookupResult[] = [];
@@ -1173,7 +1179,7 @@ export class AdtClient {
     const resp = await this.http.get(
       `/sap/bc/adt/repository/informationsystem/search?operation=quickSearch&query=*&packageName=${encodeURIComponent(packageName)}&maxResults=${limit}`,
     );
-    return parseSearchResults(resp.body).map((ref) => ({
+    return parseSearchResults(documentOf(resp.body, 'search result', 'objectReferences')).map((ref) => ({
       type: ref.objectType,
       name: ref.objectName,
       description: ref.description,
@@ -1472,7 +1478,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
   async getSystemInfo(): Promise<string> {
     checkOperation(this.safety, OperationType.Read, 'GetSystemInfo');
     const resp = await this.http.get('/sap/bc/adt/core/discovery');
-    const info = parseSystemInfo(resp.body, await this.getEffectiveUser());
+    const info = parseSystemInfo(documentOf(resp.body, 'ADT discovery', 'service'), await this.getEffectiveUser());
     return JSON.stringify({ ...info, ...(await getReachedSystem(this.http, this.safety)) });
   }
 
@@ -1481,7 +1487,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
     checkOperation(this.safety, OperationType.Read, 'GetInstalledComponents');
     try {
       const resp = await this.http.get('/sap/bc/adt/system/components', { Accept: 'application/atom+xml;type=feed' });
-      return parseInstalledComponents(resp.body);
+      return parseInstalledComponents(documentOf(resp.body, 'component list', 'feed'));
     } catch (err) {
       if (err instanceof AdtApiError && err.statusCode === 406) return [];
       throw err;
@@ -1551,7 +1557,7 @@ WHERE d~TABNAME = '${table}' AND d~AS4LOCAL = 'A'`;
     const qs = params.toString();
     const path = `${BSP_OBJECTS_PATH}${qs ? `?${qs}` : ''}`;
     const resp = await this.http.get(path, { Accept: 'application/atom+xml' });
-    return parseBspAppList(resp.body);
+    return parseBspAppList(documentOf(resp.body, 'UI5 app list', 'feed'));
   }
 
   /** @deprecated Use getBspPathContent(); throws when SAP identifies the path as a file. */
