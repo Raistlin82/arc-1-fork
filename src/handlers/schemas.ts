@@ -68,6 +68,7 @@ import {
 } from './tool-registry.js';
 import * as History from './transport-history-input.js';
 import * as Transport from './transport-input.js';
+import { bspPartFields, ui5DeployFields, validateBspParts } from './ui5-deploy-input.js';
 import { BATCH_CREATE_MAX_OBJECTS } from './write/batch-results.js';
 
 // Re-export the write-type matrix for schema consumers.
@@ -146,6 +147,7 @@ function validateSapReadInput(
       return;
     }
   }
+  validateBspParts(input as Record<string, unknown>, ctx);
   const methodError = readMethodOptionError(input, input.type);
   if (methodError) ctx.addIssue({ code: 'custom', path: ['method'], message: methodError });
   const validateType = SAPREAD_INPUT_CHECKS.get(input.type ?? '');
@@ -349,6 +351,7 @@ const sapReadBase = z
     objectType: z.string().optional(),
     source: z.string().optional(),
     versionUri: z.string().optional(),
+    ...bspPartFields,
     /** For type=FUNC: when true, response is JSON {source, signature: {importing, exporting, ...}}. */
     includeSignature: looseOptionalBoolean,
     /** For TABLE_QUERY: columns to select (default: all). */
@@ -1596,7 +1599,12 @@ export const SAPManageSchema = z
       'flp_add_tile_to_group',
       'flp_delete_catalog',
       'set_api_state',
+      'upload_ui5',
+      'check_ui5', // UI5_DEPLOY_ACTIONS, spelled out for scripts/validate-action-policy.ts
+      'deploy_ui5',
+      'undeploy_ui5',
     ]),
+    ...ui5DeployFields,
     apiState: z.enum(['RELEASED', 'NOT_RELEASED']).optional(),
     apiVisibility: z
       .array(z.enum(API_RELEASE_VISIBILITIES))

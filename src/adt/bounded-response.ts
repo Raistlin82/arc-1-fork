@@ -7,6 +7,11 @@ import type { AdtRequestOptions } from './http-deadline.js';
 
 export async function readResponseText(response: Response, options?: AdtRequestOptions): Promise<string> {
   if (options?.discardResponseBody) return '';
+  if (options?.bodySink && response.ok) {
+    // Reading piece by piece waits for the sink, so a slow disk slows the download instead of filling the memory.
+    if (response.body) for await (const bytes of response.body) await options.bodySink(bytes as Uint8Array);
+    return '';
+  }
   if (options?.preserveUtf8Bom && response.ok) {
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   }

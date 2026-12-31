@@ -3,6 +3,7 @@
  * management.
  */
 
+import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import type { ApiReleaseVisibility } from '../adt/api-release.js';
 import type { AdtClient } from '../adt/client.js';
 import { createObject, deleteObject, lockObject, unlockObject } from '../adt/crud.js';
@@ -35,6 +36,8 @@ import { VERSION } from '../version.js';
 import { cacheProbedFeatures, getCachedFeatures, isPackagesEndpointAvailable } from './feature-cache.js';
 import { functionModuleObjectUrl, inferObjectType, normalizeObjectType, objectUrlForType } from './object-types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
+import { handleUi5Deploy } from './ui5-deploy.js';
+import { isUi5DeployAction } from './ui5-deploy-input.js';
 import {
   DEVC_WRITE_UNAVAILABLE_HINT,
   enforceAllowedPackageForObjectUrl,
@@ -55,10 +58,13 @@ export async function handleSAPManage(
   args: Record<string, unknown>,
   cachingLayer?: CachingLayer,
   isPerUserClient?: boolean,
+  authInfo?: AuthInfo,
 ): Promise<ToolResult> {
   const action = String(args.action ?? '');
   const flpUnavailableMessage =
     'FLP customization service (PAGE_BUILDER_CUST) is not available on this system. Check ICF service activation in SICF.';
+
+  if (isUi5DeployAction(action)) return handleUi5Deploy(client, config, action, args, authInfo, isPerUserClient);
 
   switch (action) {
     case 'features': {

@@ -33,7 +33,7 @@ import {
   withoutResponseBudget,
 } from './http-deadline.js';
 import { parseRetryAfter } from './http-retry-after.js';
-import { prepareDataPreviewWireBody } from './http-wire-body.js';
+import { prepareDataPreviewWireBody, wirePayload } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
 import { hasHtmlContent, isLogonAnswer, rejectNonAdtAnswer } from './non-adt-answer.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
@@ -887,7 +887,7 @@ export class AdtHttpClient {
 
       // Handle CSRF token refresh on 403 (modifying requests only). Pinned writes resend only on SAP's
       // CSRF challenge, never after a plain authorization 403.
-      const csrfChallenge = response.headers.get('x-csrf-token')?.trim().toLowerCase() === 'required';
+      const csrfChallenge = isCsrfChallenge(response.headers);
       if (
         options?.noReplay !== true &&
         response.status === 403 &&
@@ -1120,12 +1120,14 @@ export class AdtHttpClient {
       else if (this.isCookieAuthMode()) this.clearCookiesAndMark();
       else this.renewLogon();
       this.notifyUnauthorized(path);
-      throw new AdtApiError(
+      const error = new AdtApiError(
         'ADT call returned HTML login page — authentication required. If using cookies, they may have expired. If using Basic auth, credentials may be invalid or not authorized for ADT (S_ADT_RES missing). If on an SSO-only system, try SAP_DISABLE_SAML=true or see docs/enterprise-auth.md. Re-run arc-1 after fixing.',
         401,
         path,
         body.slice(0, 500),
       );
+      error.logonPage = true;
+      throw error;
     }
 
     if (method !== 'HEAD') rejectEmptyAdtHtmlResponse(status, contentType, body, path);
@@ -1135,7 +1137,10 @@ export class AdtHttpClient {
       if (status === 401) {
         this.notifyUnauthorized(path);
       }
-      throw new AdtApiError(body.slice(0, 500), status, path, body, { sapCache: headers.get('sap-cache-control') });
+      throw new AdtApiError(body.slice(0, 500), status, path, body, {
+        sapCache: headers.get('sap-cache-control'),
+        csrfRequired: isCsrfChallenge(headers),
+      });
     }
 
     // Flatten headers to Record<string, string>
@@ -1579,7 +1584,7 @@ export class AdtHttpClient {
         {
           method,
           headers: outbound,
-          body,
+          ...wirePayload(method, body, outbound, options),
           signal: requestSignal(options),
           // Automatic redirects would send outside the caller's allowance, or give the logon page as a write's answer.
           ...(options?.attemptBudget || isModifyingMethod(method) || (options?.noReplay && method !== 'GET')
@@ -1664,7 +1669,7 @@ export class AdtHttpClient {
         // Full URL as path — standard HTTP proxy protocol
         path: url,
         headers: proxyHeaders,
-        body: body ?? undefined,
+        body: wirePayload(method, body, proxyHeaders, options).body,
         signal,
         // A reused client's first request must not determine later requests' parser timeouts.
         // The per-request abort signal still enforces fetchTimeoutMs and the caller deadline.
@@ -1690,6 +1695,11 @@ export class AdtHttpClient {
 /** HTTP methods that modify server state and require CSRF token */
 function isModifyingMethod(method: string): boolean {
   return ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method.toUpperCase());
+}
+
+/** SAP refused the token itself, before processing the request. */
+function isCsrfChallenge(headers: Headers): boolean {
+  return headers.get('x-csrf-token')?.trim().toLowerCase() === 'required';
 }
 
 /** A token on an unsuccessful response is not proof of authentication. */

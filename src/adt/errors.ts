@@ -122,15 +122,19 @@ export class AdtApiError extends AdtError {
    * 7.50 omits the header; 7.58 and 8.16 send "+0".
    */
   notFoundMayBeReplayed?: boolean;
+  /** The 401 stands for a logon page sent with HTTP 200: unlike a real 401, it does not prove that nothing ran. */
+  logonPage?: boolean;
   /** SAP's cache lifetime on a 404, when supplied. */
   readonly sapCacheControl?: string | null;
+  /** SAP answered with its CSRF challenge: the request was not processed. */
+  readonly csrfRequired: boolean;
 
   constructor(
     message: string,
     public readonly statusCode: number,
     public readonly path: string,
     public readonly responseBody?: string,
-    options: { plainText?: boolean; sapCache?: string | null } = {},
+    options: { plainText?: boolean; sapCache?: string | null; csrfRequired?: boolean } = {},
   ) {
     // Extract a human-readable message, stripping raw XML/HTML — but only from a raw SAP body.
     // Try the truncated message first; if that only yields a generic title (e.g., "Application Server Error"),
@@ -148,6 +152,7 @@ export class AdtApiError extends AdtError {
     }
     super(`ADT API error: status ${statusCode} at ${path}: ${clean}`);
     this.name = 'AdtApiError';
+    this.csrfRequired = options.csrfRequired === true;
     if (statusCode === 404) {
       this.sapCacheControl = options.sapCache;
       if (options.sapCache === null) this.notFoundMayBeReplayed = true;

@@ -103,6 +103,9 @@ the complete inherited API.
 | `toLabel` | string | No | For `action="diff"`: optional display label for the NEW side in the summary and patch header, e.g. `active` or `inactive draft`. Does not affect source resolution. |
 | `format` | string | No | Output format: `"text"` (default), `"structured"`, or `"editable"` (fresh source + SHA-256 for guarded writes; see [Source preconditions](#source-preconditions)). For `action="diff"`, structured returns a machine-readable diff envelope; for ordinary reads, structured supports CLAS metadata and DEVC package listings (see below). |
 | `include` | string | No | For CLAS: `main`, `testclasses`, `definitions`, `implementations`, `macros`. With `method=`, an explicit include selects that exact source (including `main`) before method extraction. For DDLS: `elements` (extract CDS view elements). For TEXT_ELEMENTS: `symbols`, `selections`, or `headings` — one part of the text pool; omit for the whole PROG/FUGR pool or CLAS symbols. |
+| `downloadId` | string | No | BSP with `format="structured"`: id from the first answer (`kind="file_part"`) of a file over 16 MiB; read the next part with it |
+| `offset` | number | No | With `downloadId`: where the part starts, the `nextOffset` of the last answer |
+| `length` | number | No | With `downloadId`: bytes of the part, at most 8 MiB (the default) |
 | `method` | string | No | For CLAS: method name to read (e.g., `get_name`), a qualified local-class method (e.g., `lhc_travel~accept`), or `*` to list methods. With no `include=`, `lhc_*`/`lcl_*` automatically read `implementations`, `ltc_*` reads `testclasses`, and other names read MAIN. For SOBJ: BOR method name, or `*` to list methods. ARC-1 trims surrounding spaces and rejects spaces within object and method names. |
 | `methodView` | string | No | `"signature"`: return one method declaration owned by the global CLAS MAIN source, including parameter and exception clauses. Requires a bare `method` name; omit for the existing implementation-body read. No `method="*"`, locals, interface-qualified or inherited signatures; only omitted/`main` include and plain text format. Incompatible with grep, ranges, diff and editable reads. |
 | `grep` | string | No | Case-insensitive regex; returns only matching source lines (+3 lines of context, with line numbers) instead of the full object — token-efficient search over source-bearing types (`PROG, CLAS, INTF, FUNC, FUGR, INCL, DDLS, DCLS, BDEF, SRVD, SRVB, SKTD/KTD, DDLX, TABL, VIEW, TYPE`). For CLAS, matches are annotated with the owning class/method; combine with `include=` to scope a section, but not with `method=`. For FUGR, `grep` implies `expand_includes` and searches each include on its own: matches are grouped under `=== <include> ===` with line numbers counted within that include. For PROG and INCL, `grep` searches the object itself unless `expand_includes=true`; the response then names the includes that the expansion would also search. Falls back to a literal search when the pattern is not valid regex. |
@@ -350,7 +353,8 @@ approval. `SAPDiagnose` remains mixed and hyperfocused `SAP` remains unannotated
 | `PCFN` | Predefined Field Enabling. Read-only metadata and native AFF JSON with persistence, predefined fields and related views. Accepts the native spelling `PCFN/PCF`. Omit `version` or use `auto` for SAP's developer view. Explicit `active` and `inactive` require confirmation in SAP metadata. Metadata and source have a combined 2 MiB response limit. Instance reads verified on SAP_BASIS 758 SP02 and 816 SP01. BTP ABAP 2611 (921 SP03) advertises the collection and full schema, with instance reads pending a visible fixture. The tested 750 SP02 system omits the collection. |
 | `TRAN` | Classic transaction metadata on-premises. Use `include="transaction_definition"` for the active native definition when ADT advertises `trant`. BTP requires this include. |
 | `SOBJ` | BOR business object (list methods when `method` is omitted or `*`, or read the implementing program source with `method`). Needs `read` scope plus either table preview (`SAP_ALLOW_DATA_PREVIEW=true` + `data` scope) or freestyle SQL (`SAP_ALLOW_FREE_SQL=true` + `sql` scope). Reads `SWOTLV` via SQL when enabled or a structured table query otherwise (both use the ADT freestyle data preview endpoint). |
-| `BSP` | BSP/UI5 filestore. List apps without `name`; browse or read with `name="<app>"` and optional case-sensitive `include="<path>"`. `name="<app>/<path>"` is also accepted. |
+| `BSP` | BSP/UI5 filestore. List apps without `name`; browse or read with `name="<app>"` and optional case-sensitive `include="<path>"`. `name="<app>/<path>"` is also accepted. The plain read returns text. `format="structured"` returns exact bytes, binaries included: `{kind, app, path, size, sha256, contentType, contentBase64}` for a file up to 16 MiB, `kind:"file_part"` with a `downloadId` for a larger one (up to 100 MiB), `{kind:"folder", entries}` for a folder. |
+| `BSP_DEPLOY` | Name, package and description of a deployed UI5 app from `/UI5/ABAP_REPOSITORY_SRV`. `format="structured"` returns `{service, app, info}` and tells an absent app from an inactive service, a closed Cloud Connector path and a missing authorization. |
 | `API_STATE` | API release state (clean core compliance — contract states C0-C4, successor info) |
 | `TABLE_CONTENTS` | Legacy table preview. Useful for an unfiltered sample; filtering and exact row caps are backend-dependent (see parameters above). Prefer `TABLE_QUERY` for deterministic structured projection/filtering. With experimental `SAP_BLOCKED_DATA_SOURCES` active, only unfiltered requests are supported — a `sqlFilter` returns `DATA_SQL_UNSUPPORTED`, so use `TABLE_QUERY`. |
 | `TABLE_QUERY` | Structured table/CDS query through data preview (`columns`, `where`, `maxRows`); requires the data-preview gate. A configured experimental source blocklist checks direct and transitive active CDS/replacement lineage before execution. |
@@ -498,6 +502,8 @@ SAPRead(type="TRAN", name="ZEXAMPLE_TRAN", include="transaction_definition") —
 SAPRead(type="SOBJ", name="BUS2032")             — list BOR object methods
 SAPRead(type="BSP")                              — list all BSP/UI5 apps
 SAPRead(type="BSP", name="ZAPP", include="WebContent") — browse a case-sensitive repository path
+SAPRead(type="BSP", name="ZAPP", include="img/logo.png", format="structured") — exact bytes and SHA-256
+SAPRead(type="BSP_DEPLOY", name="ZAPP", format="structured") — is the app there, does the service answer
 SAPRead(type="BSP", name="/UI2/USHELL/chips")   — browse a namespaced app with an appended path
 SAPRead(type="API_STATE", name="CL_SALV_TABLE")              — check if class is released for ABAP Cloud
 SAPRead(type="API_STATE", name="IF_HTTP_CLIENT")              — check interface release state
@@ -3240,6 +3246,8 @@ classic FLP lifecycle operations, and set an object's API release contract.
   reads the contract, transforms only its writable subset, writes it, then reads it back. Supported
   contracts and visibility defaults come from SAP and are not broadened by ARC-1. For `objectType="FUNC"`
   with `name`, ARC-1 resolves the function group through search; pass `objectUri` when it cannot.
+- `upload_ui5`, `check_ui5`, `deploy_ui5`, `undeploy_ui5` — Send, check, publish or remove a UI5 app; listed only with
+  `SAP_ALLOW_UI5_DEPLOY`. See [UI5 app deployment](#ui5-app-deployment).
 - `flp_list_catalogs` — List FLP designer catalogs. The `flp_*` actions target the classic tile/target-mapping model, deprecated as of S/4HANA 2023 and not federated by Work Zone content exposure v2 — the successor is the Launchpad App Descriptor Item (`SAPRead type=UIAD`). Business catalogs are a separate model (`/UI2/FLPCM_CUST`) and are not managed here.
 - `flp_list_groups` — List FLP groups (`Pages`) from `/UI2/FLPD_CATALOG`.
 - `flp_list_tiles` — List tiles/target mappings in a catalog.
@@ -3259,7 +3267,7 @@ group membership; inspect a group's tiles in SAP Fiori Launchpad Designer.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `action` | string | Yes | `probe`, `features`, `cache_stats`, `create_package`, `delete_package`, `change_package`, `set_api_state`, `flp_list_catalogs`, `flp_list_groups`, `flp_list_tiles`, `flp_create_catalog`, `flp_create_group`, `flp_create_tile`, `flp_add_tile_to_group`, `flp_delete_catalog` |
+| `action` | string | Yes | `probe`, `features`, `cache_stats`, `create_package`, `delete_package`, `change_package`, `set_api_state`, `flp_list_catalogs`, `flp_list_groups`, `flp_list_tiles`, `flp_create_catalog`, `flp_create_group`, `flp_create_tile`, `flp_add_tile_to_group`, `flp_delete_catalog`, `upload_ui5`, `check_ui5`, `deploy_ui5`, `undeploy_ui5` |
 | `name` | string | No | Required for `create_package` and `delete_package` (package name) |
 | `description` | string | No | Required for `create_package` (package description) |
 | `superPackage` | string | No | Parent package for `create_package`. Required on BTP (use `ZLOCAL` for local development). Optional on-prem (use `$TMP` for local packages). |
@@ -3283,6 +3291,45 @@ group membership; inspect a group's tiles in SAP Fiori Launchpad Designer.
 | `title` | string | No | Required for `flp_create_catalog`, `flp_create_group` |
 | `tileInstanceId` | string | No | Required for `flp_add_tile_to_group` |
 | `tile` | object | No | Required for `flp_create_tile`. Fields: `id`, `title`, `semanticObject`, `semanticAction`, optional `icon`, `url`, `subtitle`, `info` |
+| `mode` | string | No | UI5 app deployment: `create` or `update`, required for uploads |
+| `package` | string | No | UI5 app deployment: package of the app, always required |
+| `archive` | string | No | UI5 app deployment: the ZIP in base64, up to 11 MiB decoded; this or `uploadId` |
+| `uploadId` | string | No | UI5 app deployment: the archive sent with `upload_ui5` |
+| `archiveSize` | number | No | `upload_ui5`, first part: bytes of the whole ZIP, up to 100 MiB |
+| `offset` | number | No | `upload_ui5`: `0`, then the `received` of the last answer |
+| `chunk` | string | No | `upload_ui5`: the part in base64, up to 8 MiB decoded |
+| `chunkSha256` | string | No | `upload_ui5`: SHA-256 (hex) of the decoded part |
+| `archiveSha256` | string | No | UI5 app deployment: SHA-256 (hex) of the decoded ZIP, required for uploads |
+
+### UI5 app deployment
+
+`check_ui5` asks SAP for a test run that saves nothing, `deploy_ui5` uploads a ready ZIP archive and
+`undeploy_ui5` removes an app. They use SAP's `/UI5/ABAP_REPOSITORY_SRV` service (SAP_UI 7.53 or later).
+ARC-1 never builds an app. **Not yet qualified on a live SAP system.**
+
+- **Off by default.** They need `SAP_ALLOW_UI5_DEPLOY=true`, `SAP_ALLOW_WRITES=true` and
+  `SAP_ALLOW_TRANSPORT_WRITES=true`, and the `write` and `transports` scopes. Multi-target routes refuse them.
+- `name`, `package` and, outside `$` packages, `transport` are always required. The package of an existing
+  app must be the one SAP returns; it is checked against `SAP_ALLOWED_PACKAGES`.
+- Uploads also need `mode` (`create` or `update`, never inferred), `archiveSha256` and the ZIP with
+  `manifest.json` at its root: `archive` (base64, at most 11 MiB decoded) or `uploadId`. `create` needs `description` (up to 60 characters).
+- **Up to 100 MiB:** `upload_ui5` sends the ZIP in parts of at most 8 MiB, which wait in a temporary file of this server.
+  One upload or deployment at a time per server; others get `busy`. Run a single application instance.
+- `SafeMode` is always on: SAP refuses an app that has another `sap.app/id`. There is no way to force it.
+- **One send.** ARC-1 never repeats the write. The answer is JSON; decide on `changed`: `yes`, `no` or
+  `unknown`. After `unknown`, read the app back; SAP may still finish.
+- `transport.actual` and `package.actual` are reread from SAP: a customer BAdI can change the request.
+- Raise `ARC1_MAX_HTTP_REQUEST_BYTES`: the default of 100 KiB refuses most archives. `6291456` carries parts of 4 MiB.
+
+```
+SAPManage(action="upload_ui5", name="ZAPP", package="ZPKG", archiveSize=52428800, archiveSha256="<hex>", offset=0, chunk="<base64>", chunkSha256="<hex>")
+SAPManage(action="upload_ui5", uploadId="<id>", offset=4194304, chunk="<base64>", chunkSha256="<hex>")
+SAPManage(action="check_ui5", name="ZAPP", mode="update", package="ZPKG", transport="DEVK900123", archive="<base64>", archiveSha256="<hex>")
+SAPManage(action="undeploy_ui5", name="ZAPP", package="ZPKG", transport="DEVK900123")
+```
+
+All fields, codes, limits and open live checks:
+[contract for callers](https://github.com/Raistlin82/arc-1-fork/blob/main/docs/plans/2026-12-31-ui5-deploy-contract.md).
 
 **Probed features:** `hana`, `abapGit`, `rap`, `ui5`, `transport`, `ui5repo`, `flp`. Each returns `available` (bool), `mode` (auto/on/off), `message`, and `probedAt` timestamp.
 

@@ -245,6 +245,35 @@ export const TOOL_SCHEMA_SCENARIOS: ToolSchemaScenario[] = [
     },
   },
   {
+    // UI5 deployment (fork, ADR-0019) with every gate on. The one case over the wall is documented, not hidden:
+    // with relations and a 160-character system label too, the list passes it by about 1 KB.
+    name: 'standard-full-git-ui5',
+    config: { ...FULL_ACCESS_CONFIG, allowUi5Deploy: true },
+    textSearchAvailable: true,
+    resolvedFeatures: ALL_FEATURES_AVAILABLE,
+    budget: {
+      schemaTokenEstimate: 18_700,
+      descriptionTokenEstimate: 12_100,
+      descriptionCount: 300,
+      maxTotalWireBytes: WRITE_WIRE_WALL,
+      maxPerToolWireBytes: 23_850,
+    },
+  },
+  {
+    // The usual place of UI5 deployment: the instance of an unattended writer, without SQL, data or Git.
+    name: 'standard-ui5-writer',
+    config: { ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: true, allowUi5Deploy: true },
+    textSearchAvailable: true,
+    resolvedFeatures: ALL_FEATURES_AVAILABLE,
+    budget: {
+      schemaTokenEstimate: 18_000,
+      descriptionTokenEstimate: 11_500,
+      descriptionCount: 290,
+      maxTotalWireBytes: WRITE_WIRE_WALL,
+      maxPerToolWireBytes: 23_850,
+    },
+  },
+  {
     name: 'hyperfocused-default',
     config: { ...DEFAULT_CONFIG, toolMode: 'hyperfocused' },
     textSearchAvailable: true,

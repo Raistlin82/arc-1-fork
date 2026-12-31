@@ -45,10 +45,12 @@ const BUDGETS = {
   // SAPQuery action-dependent schemas now live in query-tool.ts; lower the ratchet after extraction.
   // +references packages/detail: keep two small parameter definitions beside SAPNavigate.
   // Fork +9: atc_results/atc_remote enum and guidance (W8), SAPTransport released_list/import_status advertising (ADR-0014/0017).
-  'src/handlers/tools.ts': 1793,
+  // Fork +3: UI5 deployment surface (ADR-0019); definitions and gating live in ui5-deploy-input.ts.
+  'src/handlers/tools.ts': 1797,
   // Fork +30: atc_results/atc_remote, released_list/import_status and their scoping; inputs live in
   // diagnose-fields.ts, atc-results-input.ts and transport-history-input.ts.
-  'src/handlers/schemas.ts': 1689, // MSAG fields and checks live in message-class-input.ts.
+  // Fork +5: UI5 deployment actions (ADR-0019), literal for the policy validator; fields in ui5-deploy-input.ts.
+  'src/handlers/schemas.ts': 1697, // MSAG fields and checks live in message-class-input.ts.
   // +shared parseNamedItems relocated here from transport.ts (now used by ATC variants too) +
   // parseAtcSystemCheckVariant (FEAT-68 ATC variant listing) + parseFunctionModuleProperties and
   // the pre-7.52 projectexplorer function-group parser.
@@ -96,8 +98,9 @@ const BUDGETS = {
   // +5: arc-1/embed requestHeadersProvider, applied at the doFetch choke point.
   // +1: the same-cookie logoff also ends arc-1/embed logins, without the host's headers.
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
+  // Fork +8: the CSRF challenge is reported on AdtApiError, for writes that are never replayed (ADR-0019).
   // Fork: logon renewal and audit for writes answered with a redirect or 421; rules in unconfirmed-write.ts and non-adt-answer.ts.
-  'src/adt/http.ts': 1699, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1709, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.

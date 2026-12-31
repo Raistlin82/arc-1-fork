@@ -21,6 +21,7 @@ export function logEffectivePolicy(config: ServerConfig, sources: Record<string,
     allowFreeSQL: config.allowFreeSQL,
     allowTransportWrites: config.allowTransportWrites,
     allowGitWrites: config.allowGitWrites,
+    allowUi5Deploy: config.allowUi5Deploy,
     allowTransportHistoryRead: config.allowTransportHistoryRead,
     allowPluginExecute: config.allowPluginExecute,
     allowPluginRawWrites: config.allowPluginRawWrites,
@@ -49,7 +50,7 @@ export function logEffectivePolicy(config: ServerConfig, sources: Record<string,
     `effective safety: writes=${yn(config.allowWrites)} data=${yn(config.allowDataPreview)} ` +
     `sql=${yn(config.allowFreeSQL)} packages=[${config.allowedPackages.join(',')}] ` +
     `userPackages=${config.userPackageAuthorization} ` +
-    `transports=${yn(config.allowTransportWrites)} git=${yn(config.allowGitWrites)} ` +
+    `transports=${yn(config.allowTransportWrites)} git=${yn(config.allowGitWrites)} ui5Deploy=${yn(config.allowUi5Deploy)} ` +
     `pluginExecute=${yn(config.allowPluginExecute)} pluginRawWrites=${yn(config.allowPluginRawWrites)} ` +
     `gzipDataPreview=${yn(config.gzipDataPreviewBody)} ` +
     `blockedDataSources=${config.blockedDataSources.length}` +
@@ -73,6 +74,7 @@ export function logEffectivePolicy(config: ServerConfig, sources: Record<string,
     'allowFreeSQL',
     'allowTransportWrites',
     'allowGitWrites',
+    'allowUi5Deploy',
     'allowTransportHistoryRead',
     'allowPluginExecute',
     'allowPluginRawWrites',
@@ -109,6 +111,12 @@ export function detectContradictions(config: ServerConfig): string[] {
 
   if (config.allowGitWrites && !config.allowWrites) {
     warnings.push('allowGitWrites=true has no effect when allowWrites=false; git writes will be blocked.');
+  }
+
+  if (config.allowUi5Deploy && !(config.allowWrites && config.allowTransportWrites)) {
+    warnings.push(
+      'allowUi5Deploy=true has no effect unless allowWrites=true and allowTransportWrites=true; UI5 deployment will be blocked.',
+    );
   }
 
   if (config.gzipDataPreviewBody && !config.allowDataPreview && !config.allowFreeSQL) {

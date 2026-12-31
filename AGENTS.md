@@ -194,6 +194,7 @@ local/stdio/Docker only; on BTP CF the same keys are `.mtaext` properties. Every
 | `SAP_ALLOW_DATA_PREVIEW` / `SAP_ALLOW_FREE_SQL` | TABLE_CONTENTS preview / freestyle SQL (default false) |
 | `SAP_ALLOW_TRANSPORT_WRITES` / `SAP_ALLOW_GIT_WRITES` | Transport / git mutations (each ALSO needs `SAP_ALLOW_WRITES`) |
 | `SAP_ALLOW_TRANSPORT_HISTORY_READ` | Default-off read: `SAPTransport released_list source=tables` reads E070/E07T/E070C/E071/E071K and `import_status` reads TPALOG/TPALOGHDR/TPSTAT via TABLE_QUERY (also data preview + data scope; ADR-0014/0017) |
+| `SAP_ALLOW_UI5_DEPLOY` | Default-off UI5 app publish/remove through `SAPManage` (also both write switches; ADR-0019) |
 | `SAP_ALLOWED_PACKAGES` | Write allowlist (default `$TMP`): exact, `Z*`, `ZFOO/**` subtree, `*`. Enforced fail-closed on every mutation incl. activation, against the object's REAL package |
 | `SAP_DENY_ACTIONS` | Deny `Tool`, `Tool.action`, `Tool.glob*`, or exact plugin `Custom_<name>` — see docs_page/authorization.md |
 | `ARC1_API_KEYS` | `key:profile` pairs (viewer…admin); profile ∩ server ceiling |
@@ -234,7 +235,7 @@ for cross-cutting tasks and simple file lookups, which the table below covers. F
 
 | Task | Files (+ key gotcha) |
 |------|------|
-| Fork additions: `released_list`, `import_status`, `CHANGED_AT`, `atc_results`/`atc_remote`, Nova extensions (`src/extensions/`), agent skills | See [Fork additions](docs/dev-guide.md#fork-additions) and ADRs 0012–0017 first. Core never imports `src/extensions/`; a new tool action must also be classified in `scripts/ci/clean-core-tool-coverage.json` |
+| Fork additions: `released_list`, `import_status`, `CHANGED_AT`, `atc_results`/`atc_remote`, Nova extensions (`src/extensions/`), agent skills | See [Fork additions](docs/dev-guide.md#fork-additions) and ADRs 0012–0019 first. Core never imports `src/extensions/`; a new tool action must also be classified in `scripts/ci/clean-core-tool-coverage.json` |
 | BTP deployment/docs guidance | `docs_page/btp-overview.md` → one canonical runbook or task reference; per-user targets: `docs_page/multi-target-authorization.md`. Research/specs are not shipped settings (details: `docs/dev-guide.md#btp-documentation`). |
 | Multi-target ADR-0006/0007 work | Read ADR-0006/0007, then `docs/plans/destination-discovered-multi-target-v1.md`; code `src/server/{destination-*,multi-target-*,server,http}.ts`, `src/authz/policy.ts`, `src/handlers/{dispatch,feature-cache}.ts`; writes: ADR-0011 + `src/server/multi-target-write-surface.ts`. Aggregate/Basic stay mutation-free; Basic is never PP fallback. Full doc/test map: `docs/dev-guide.md` (multi-target developer map). |
 | Add new read operation | `src/adt/client.ts`, `src/handlers/read.ts`, `src/handlers/tools.ts` (+ `src/adt/xml-parser.ts`, `src/adt/types.ts` for structured) — every client method starts with `checkOperation(this.safety, …)` |

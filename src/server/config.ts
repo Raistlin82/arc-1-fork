@@ -113,6 +113,7 @@ export const CLI_CONFIG_OPTION_SPECS: readonly CliConfigOptionSpec[] = [
     description: 'Enable transport mutations (true/false)',
   },
   { name: 'allow-git-writes', valueName: 'boolean', description: 'Enable Git mutations (true/false)' },
+  { name: 'allow-ui5-deploy', valueName: 'boolean', description: 'Enable UI5 app deployment (true/false)' },
   {
     name: 'allow-transport-history-read',
     valueName: 'boolean',
@@ -734,6 +735,7 @@ export function resolveConfig(args: string[]): { config: ServerConfig; sources: 
     'allowTransportWrites',
   );
   config.allowGitWrites = resolveBool('allow-git-writes', 'SAP_ALLOW_GIT_WRITES', false, 'allowGitWrites');
+  config.allowUi5Deploy = resolveBool('allow-ui5-deploy', 'SAP_ALLOW_UI5_DEPLOY', false, 'allowUi5Deploy');
   config.allowTransportHistoryRead = resolveBool(
     'allow-transport-history-read',
     'SAP_ALLOW_TRANSPORT_HISTORY_READ',

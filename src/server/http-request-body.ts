@@ -1,4 +1,4 @@
-import express, { type ErrorRequestHandler, type RequestHandler, type Response } from 'express';
+import express, { type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express';
 import { isMcpHttpTraffic } from './auth-rate-limit.js';
 import { MAX_HTTP_REQUEST_BYTES } from './types.js';
 
@@ -28,6 +28,46 @@ function sendBodyParserError(res: Response, err: BodyParserError, json?: { limit
   }
 }
 
+/** Copilot's /authorize JSON body is classified as JSON-RPC only AFTER parsing. */
+function canCarryMcpJson(req: Request): boolean {
+  return isMcpHttpTraffic(req) || /^\/authorize\/*$/i.test(req.path);
+}
+
+/**
+ * Verifies the caller of a large MCP body before any of it is read. The routes keep their own check: this one only
+ * decides who may make the server read more than an ordinary request. A body over the configured maximum is left to
+ * the parser, which refuses it without keeping it.
+ */
+export class LargeBodyGate {
+  /** `false` while the request is being counted, `true` afterwards. */
+  private readonly counted = new WeakMap<Request, boolean>();
+  /** Set when authentication is configured; receives the lower-case path. */
+  authenticatorFor?: (path: string) => RequestHandler | undefined;
+
+  /** For the per-IP limiter: it counts a large body here and must not count it again at the route. */
+  readonly skipLimit = (req: Request): boolean => this.counted.get(req) ?? !isMcpHttpTraffic(req);
+
+  middleware(maxRequestBytes: number, limiter?: RequestHandler): RequestHandler {
+    return (req, res, next) => {
+      const length = Number(req.headers['content-length'] ?? Number.NaN);
+      const ordinary = length <= SMALL_BODY_BYTES || length > maxRequestBytes;
+      const authenticate =
+        ordinary || maxRequestBytes <= SMALL_BODY_BYTES || !req.is('application/json') || !canCarryMcpJson(req)
+          ? undefined
+          : this.authenticatorFor?.(req.path.toLowerCase());
+      if (!authenticate) return next();
+      const verify = (error?: unknown) => {
+        this.counted.set(req, true);
+        if (error) next(error);
+        else authenticate(req, res, next);
+      };
+      if (!limiter) return verify();
+      this.counted.set(req, false);
+      limiter(req, res, verify);
+    };
+  }
+}
+
 /** Keep global form-parser failures JSON, including on public OAuth and unknown routes. */
 export const handleHttpBodyParseError: ErrorRequestHandler = (err, _req, res, next) => {
   if (res.headersSent) return next(err);
@@ -44,8 +84,7 @@ export function createHttpJsonParser(maxRequestBytes: number): RequestHandler {
   let reservedBytes = 0;
   return (req, res, next) => {
     if (!req.is('application/json')) return next();
-    // Copilot's /authorize JSON body is classified as JSON-RPC only AFTER parsing.
-    const mcp = isMcpHttpTraffic(req) || /^\/authorize\/*$/i.test(req.path);
+    const mcp = canCarryMcpJson(req);
     const limit = mcp ? maxRequestBytes : SMALL_BODY_BYTES;
     // Content-Length bounds accepted plain bodies; unknown lengths reserve the full limit.
     const declared = Number(req.headers['content-length']);

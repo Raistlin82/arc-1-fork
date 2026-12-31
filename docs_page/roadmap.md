@@ -123,6 +123,7 @@ sequence.
 | [FEAT-107](#feat-107) | Live qualification of the Nova DDIC-view read, merge and write | P1 | M | Needs environment | Integration |
 | [FEAT-108](#feat-108) | SE54 maintenance-dialog generation for Nova views | P2 | M | Needs research | Integration |
 | [FEAT-110](#feat-110) | Live qualification of the import-status read on ECC | P1 | S | Needs environment | Integration |
+| [FEAT-112](#feat-112) | Live qualification of UI5 app deployment | P1 | M | Needs environment | Integration |
 | [FEAT-109](#feat-109) | Separate deny key for extension table reads (`ctx.data`) | P3 | S | Revisit on trigger | Security |
 | [FEAT-22](#feat-22) | Safe gCTS mutation workflows | P3 | L | Needs research | Integration |
 | [FEAT-107-UP](#feat-107-up) | Preview a serialized abapGit file before push | P2 | M | Needs research | Integration |
@@ -1309,6 +1310,20 @@ STMS import history (`Goto → Import History`, display more) with `import_statu
 TPALOG and TPSTAT; on the same systems run `released_list source=tables` for those requests and for a
 local request (check `origin`, `releasedAt`, status); record the formats, the authorizations and the
 refresh mechanism; fix the contract in the same change.
+
+<a id="feat-112"></a>
+### FEAT-112 — Live qualification of UI5 app deployment
+
+- **Priority / effort / status:** P1 / M / Needs environment
+- **Category:** Integration
+
+`SAPManage` `upload_ui5`, `check_ui5`, `deploy_ui5` and `undeploy_ui5` and the exact BSP file read
+([ADR-0019](../docs/adr/0019-ui5-app-deployment-through-abap-repository-srv.md)) are tested only against a
+pretend SAP built from SAP documentation and SAP's public client.
+
+**Resume with.** An authorized test system and a test package: run the twelve points in section 9 of the
+[contract](../docs/plans/2026-12-31-ui5-deploy-contract.md) and record release, route and result. Whole-app
+download through `DownloadFiles=RUNTIME` stays out until it equals the file-by-file read there.
 
 <a id="feat-109"></a>
 ### FEAT-109 — Separate deny key for extension table reads (`ctx.data`)

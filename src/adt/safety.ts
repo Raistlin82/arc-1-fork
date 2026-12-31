@@ -99,6 +99,8 @@ export interface SafetyConfig {
   allowFreeSQL: boolean;
   allowTransportWrites: boolean;
   allowGitWrites: boolean;
+  /** UI5 app deployment (ADR-0019). Absent refuses, also in `unrestrictedSafetyConfig()`. */
+  allowUi5Deploy?: boolean;
   /** Experimental exact-name denylist for direct and transitive SQL data sources. */
   blockedDataSources: string[];
   allowedPackages: string[];
@@ -461,6 +463,19 @@ export function checkGit(config: SafetyConfig, operation: string, isWrite = true
 }
 
 /**
+ * Check a UI5 app deployment (ADR-0019): its own switch, writes, transport writes and, when a request is
+ * named, the transport allowlist. `$` packages need the same switches, only no request.
+ */
+export function checkUi5Deploy(config: SafetyConfig, opName: string, transport?: string): void {
+  if (config.allowUi5Deploy !== true || config.multiTargetWrite) {
+    throw new AdtSafetyError(
+      `'${opName}' is blocked: allowUi5Deploy=false. Set SAP_ALLOW_UI5_DEPLOY=true to enable UI5 app deployment.`,
+    );
+  }
+  checkTransport(config, transport ?? '', opName, true);
+}
+
+/**
  * Derive a per-user effective safety config by merging the server ceiling with
  * the user's JWT scopes. Scopes can only RESTRICT further, never loosen.
  *
@@ -587,6 +602,7 @@ export function deriveUserSafetyFromProfile(
     allowDataPreview: and(serverConfig.allowDataPreview, profileSafety.allowDataPreview),
     allowFreeSQL: and(serverConfig.allowFreeSQL, profileSafety.allowFreeSQL),
     allowTransportWrites: and(serverConfig.allowTransportWrites, profileSafety.allowTransportWrites),
+    allowUi5Deploy: serverConfig.allowUi5Deploy, // An API-key profile neither has nor grants it.
     allowGitWrites: and(serverConfig.allowGitWrites, profileSafety.allowGitWrites),
     allowedPackages: intersectList(serverConfig.allowedPackages, profileSafety.allowedPackages),
     allowedTransports: intersectList(serverConfig.allowedTransports, profileSafety.allowedTransports),
@@ -606,6 +622,7 @@ export function describeSafety(config: SafetyConfig): string {
   if (config.allowFreeSQL) parts.push('FREE-SQL');
   if (config.allowTransportWrites) parts.push('TRANSPORT-WRITES');
   if (config.allowGitWrites) parts.push('GIT-WRITES');
+  if (config.allowUi5Deploy) parts.push('UI5-DEPLOY');
   if (config.allowedPackages.length > 0) parts.push(`Packages=${displayAllowList(config.allowedPackages)}`);
   if (config.allowedTransports.length > 0) parts.push(`Transports=${displayAllowList(config.allowedTransports)}`);
   if (config.blockedDataSources.length > 0) parts.push(`BlockedDataSources=${config.blockedDataSources.length}`);

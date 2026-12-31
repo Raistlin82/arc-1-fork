@@ -38,7 +38,7 @@ import { assertClientIpAllowlistPlatform, createClientIpAllowlist } from './clie
 import { API_KEY_PROFILES } from './config.js';
 import { generateRequestId, requestContext } from './context.js';
 import type { DestinationRegistry, TargetDescriptor } from './destination-registry.js';
-import { createHttpJsonParser, handleHttpBodyParseError } from './http-request-body.js';
+import { createHttpJsonParser, handleHttpBodyParseError, LargeBodyGate } from './http-request-body.js';
 import { authLibLogger, logger } from './logger.js';
 import { isTargetGranted, type MultiTargetAuthorizationMode } from './multi-target-authorization.js';
 import { auditMcpRouteDenial, auditTargetGrantDenial } from './multi-target-authorization-audit.js';
@@ -406,7 +406,7 @@ export async function startHttpServer(
   // express-rate-limit. The disabled path skips the mount entirely rather than going
   // through a noop indirection — this keeps the dataflow `rateLimit({...}) → app.use`
   // direct and makes CodeQL's `js/missing-rate-limiting` query close cleanly.
-  const { createAuthRateLimiter, isCopilotJsonRpc, isMcpHttpTraffic } = await import('./auth-rate-limit.js');
+  const { createAuthRateLimiter, isCopilotJsonRpc } = await import('./auth-rate-limit.js');
   const authRateLimitEnabled = config.authRateLimit > 0;
   const mcpRatePerMinute = resolveMcpHttpRateLimit(config);
   const mcpRateLimitEnabled = mcpRatePerMinute > 0;
@@ -420,15 +420,20 @@ export async function startHttpServer(
     disabled: !authRateLimitEnabled && !mcpRateLimitEnabled,
   });
 
+  const largeBodies = new LargeBodyGate();
+  const mcpLimiter = mcpRateLimitEnabled
+    ? createAuthRateLimiter('/mcp', mcpRatePerMinute, { skip: largeBodies.skipLimit })
+    : undefined;
+  app.use(largeBodies.middleware(config.maxHttpRequestBytes, mcpLimiter));
   app.use(createHttpJsonParser(config.maxHttpRequestBytes));
   app.use(express.urlencoded({ extended: false, inflate: false }));
   app.use(handleHttpBodyParseError);
-  if (mcpRateLimitEnabled) {
+  if (mcpLimiter) {
     // One middleware instance means one MemoryStore and therefore one per-IP
     // bucket across single-target, pinned, aggregate, and Copilot routes.
     // Mount after body parsing so the Copilot JSON-RPC predicate can inspect
     // `req.body`, but before every authentication and route handler.
-    app.use(createAuthRateLimiter('/mcp', mcpRatePerMinute, { skip: (req) => !isMcpHttpTraffic(req) }));
+    app.use(mcpLimiter);
   }
   const mcpHandler = serverFactory ? createMcpHandler(serverFactory) : undefined;
   const pinnedMcpHandler = multiTargets ? createPinnedTargetMcpHandler(multiTargets) : undefined;
@@ -619,6 +624,9 @@ export async function startHttpServer(
             });
           }
         : undefined;
+    // Same verifier as the route, the ambiguous /authorize alias included (see its handler below).
+    largeBodies.authenticatorFor = (path) =>
+      multiBearerAuth && !/^\/mcp\/*$/.test(path) ? multiBearerAuth : bearerAuth;
     if (uiDeps) {
       const uiBearerAuth = requireBearerAuth({
         verifier: { verifyAccessToken: chainedVerifier },
@@ -887,6 +895,7 @@ export async function startHttpServer(
           : undefined;
 
       const bearerAuth = requireBearerAuth({ verifier: { verifyAccessToken: verifier }, resourceMetadataUrl });
+      largeBodies.authenticatorFor = () => bearerAuth;
       if (uiDeps) {
         const uiBearerAuth = requireBearerAuth({
           verifier: { verifyAccessToken: verifier },
