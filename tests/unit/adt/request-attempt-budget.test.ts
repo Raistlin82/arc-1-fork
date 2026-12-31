@@ -106,7 +106,8 @@ describe.each([false, true])('request attempt budget, Connectivity proxy=%s', (p
       method === 'GET'
         ? client.get('/sap/bc/adt/test', undefined, options)
         : client.post('/sap/bc/adt/test', '<read/>', 'text/xml', undefined, options);
-    if (proxy) await expect(call).rejects.toMatchObject({ statusCode: 421 });
+    const blocked = { lowLevelCause: { code: 'SECOND_SEND_BLOCKED' } };
+    if (proxy) await expect(call).rejects.toMatchObject(method === 'GET' ? { statusCode: 421 } : blocked);
     else await expect(call).rejects.toBeInstanceOf(AdtRequestBudgetError);
     expect(sends).toEqual(method === 'GET' ? ['GET'] : ['HEAD', 'POST']);
     expect(attemptBudget.used).toBe(sends.length);

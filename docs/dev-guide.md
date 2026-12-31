@@ -1525,7 +1525,7 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 ### One send per write, `SECOND_SEND_BLOCKED` (fork)
 
-`src/adt/request-attempt-budget.ts` (`sendDispatcher`), `src/adt/http.ts` (`sendRequest`), `src/handlers/dispatch.ts` (hint), `tests/unit/adt/http-single-send.test.ts` — undici's fetch repeats a request by itself on 421 and on method-keeping redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server. Every `doFetch` gets its own single send, so the deliberate retries still work. It applies to every POST, reads included
+`src/adt/request-attempt-budget.ts` (`sendDispatcher`), `src/adt/http.ts` (`sendRequest`), `src/handlers/dispatch.ts` (hint), `tests/unit/adt/http-single-send.test.ts` — undici's fetch repeats a request by itself on 421 and on method-keeping redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server. Every `doFetch` gets its own single send, so the deliberate retries still work. The Connectivity route sends once anyway; `refuseMisdirectedWrite` gives its 421 the same error. It applies to every POST, reads included
 
 ### Nova SAP-note download extension (fork, ADR-0012)
 

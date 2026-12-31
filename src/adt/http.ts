@@ -36,7 +36,7 @@ import { parseRetryAfter } from './http-retry-after.js';
 import { prepareDataPreviewWireBody } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
-import { fetchWithAttemptBudget, sendDispatcher } from './request-attempt-budget.js';
+import { fetchWithAttemptBudget, refuseMisdirectedWrite, sendDispatcher } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
 import { hasSecuritySessionCookie, SecuritySessionGate } from './security-session-gate.js';
 import type { Semaphore } from './semaphore.js';
@@ -1554,7 +1554,7 @@ export class AdtHttpClient {
         options?.attemptBudget,
       ).catch((error: unknown) => rethrowProxyConnectError(error, dispatcher))) as Response;
     }
-    return response;
+    return refuseMisdirectedWrite(response, isModifyingMethod(method));
   }
 
   /**

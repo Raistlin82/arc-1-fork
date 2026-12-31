@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdtClient } from '../../../src/adt/client.js';
 import { postCreate } from '../../../src/adt/create-request.js';
+import { DataResponseBudget } from '../../../src/adt/data-result-context.js';
 import { AdtApiError, AdtNetworkError } from '../../../src/adt/errors.js';
 import { AdtHttpClient, type AdtHttpConfig } from '../../../src/adt/http.js';
 import type { AdtRequestOptions } from '../../../src/adt/http-deadline.js';
@@ -178,27 +179,52 @@ describe('direct route: what is not a repeated write is unchanged', () => {
   });
 });
 
-describe('the blocked repetition is an unknown outcome for the caller', () => {
-  it('names it as the cause; a create is marked unknown', async () => {
+describe.each(ROUTES)('%s: a 421 on a write is an unknown outcome for the caller', (route, client) => {
+  const seen = async (promise: Promise<unknown>) => {
+    const error = (await failure(promise)) as AdtNetworkError;
+    return { type: error.constructor.name, message: error.message, cause: error.lowLevelCause };
+  };
+  const BLOCKED = {
+    type: 'AdtNetworkError',
+    message: 'ADT network error: fetch failed',
+    cause: {
+      code: 'SECOND_SEND_BLOCKED',
+      message: 'SAP answered 421 or a redirect and the write was not sent a second time.',
+    },
+  };
+
+  it.each(METHODS)('%s: the same error on both routes, with every option', async (method) => {
     answers = [421];
-    const error = (await failure(postCreate(direct(), '/x', 'body', 'text/plain'))) as AdtNetworkError;
-    expect(error).toBeInstanceOf(AdtNetworkError);
-    expect(error.lowLevelCause?.code).toBe('SECOND_SEND_BLOCKED');
+    for (const options of [
+      undefined,
+      { noReplay: true },
+      { retryTransientErrors: false },
+      { responseBudget: new DataResponseBudget(1024) },
+    ])
+      expect(await seen(write(client(), method, options))).toEqual(BLOCKED);
+  });
+
+  it('a create is marked unknown', async () => {
+    answers = [421];
+    const error = (await failure(postCreate(client(), '/x', 'body', 'text/plain'))) as AdtNetworkError;
     expect(error.creationOutcome).toBe('unknown');
   });
 
-  it('Connectivity route: SAP or the Cloud Connector answers 421 and the caller sees that status', async () => {
-    answers = [421];
-    const error = (await failure(write(proxied(), 'PUT'))) as AdtApiError;
-    expect(error).toBeInstanceOf(AdtApiError);
-    expect(error.statusCode).toBe(421);
+  it('inside a lock session the next request still goes', async () => {
+    answers = [421, 200];
+    await client().withStatefulSession(async (session) => {
+      expect(await seen(write(session, 'PUT'))).toEqual(BLOCKED);
+      expect((await write(session, 'POST')).body).toBe('done');
+    });
+    expect(writes).toEqual(['PUT 4', 'POST 4']);
   });
 
-  it.each([false, true])('SAPWrite delete says the outcome is not known (minimalErrors=%s)', async (minimalErrors) => {
+  it.each([false, true])('SAPWrite delete says so in its text (minimalErrors=%s)', async (minimalErrors) => {
     answers = [421];
-    const client = new AdtClient({ baseUrl: `http://127.0.0.1:${port()}`, safety: unrestrictedSafetyConfig() });
+    const adt = new AdtClient({ baseUrl: 'http://virtual.example:443', safety: unrestrictedSafetyConfig() });
+    Object.assign(adt, { http: client() });
     const result = await handleToolCall(
-      client,
+      adt,
       { ...DEFAULT_CONFIG, allowWrites: true, allowedPackages: ['*'], minimalErrors },
       'SAPWrite',
       { action: 'delete', type: 'PROG', name: 'ZTEST_ONCE' },
@@ -210,5 +236,13 @@ describe('the blocked repetition is an unknown outcome for the caller', () => {
     expect(text).toContain('SECOND_SEND_BLOCKED');
     expect(text).toContain('outcome is not known');
     expect(text).not.toContain('Cannot reach the SAP system');
+  });
+
+  it('a read answered 421 is not one', async () => {
+    readAnswers = [421];
+    const error = (await failure(client().get('/r'))) as AdtApiError;
+    expect(error).toBeInstanceOf(AdtApiError);
+    expect(error.statusCode).toBe(421);
+    expect(reads).toHaveLength(route === 'direct' ? 2 : 1);
   });
 });

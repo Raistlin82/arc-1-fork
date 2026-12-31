@@ -873,9 +873,10 @@ recovery remains; read requests retain their retry behavior. ARC-1 does not roll
 complete an uncertain creation automatically.
 
 **One send per write:** the HTTP library would send a POST, PUT or DELETE again by itself on HTTP 421
-and on a redirect that keeps the method (307, 308; also 301/302 for PUT and DELETE). ARC-1 blocks that second send on
-direct connections; the error names `SECOND_SEND_BLOCKED` and the outcome is not known, so read the
-state back before repeating the change. Through the Connectivity proxy the 421 or the redirect itself is returned.
+and on a redirect that keeps the method (307, 308; also 301/302 for PUT and DELETE). ARC-1 blocks that second send;
+the error names `SECOND_SEND_BLOCKED` and the outcome is not known, so read the state back before repeating the
+change. A 421 through the Connectivity proxy gives the same error. A redirect through that proxy is not followed and
+is not reported as an error yet.
 The deliberate retries of ARC-1 (session/CSRF, 406/415, and 429/503 where a tool allows them) are unchanged.
 
 <a id="pre-write-syntax-checks"></a>

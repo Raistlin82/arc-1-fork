@@ -37,7 +37,7 @@ le scritture ricevute dal server.
 
 | Caso | Diretto, prima | Diretto, ora | Connectivity |
 |---|---|---|---|
-| 421 | 2 | 1, `SECOND_SEND_BLOCKED` | 1, errore con stato 421 |
+| 421 | 2 | 1, `SECOND_SEND_BLOCKED` | 1, stesso errore (prima: stato 421) |
 | 307, 308 senza `noReplay` | più di 1 | 1, `SECOND_SEND_BLOCKED` | 1 |
 | 307, 308 con `noReplay` | 1 | 1 | 1 |
 | Connessione chiusa prima o durante la risposta | 1 | 1 | 1 |
@@ -53,13 +53,15 @@ le scritture ricevute dal server.
 - L'errore è un `AdtNetworkError`. Una creazione risulta con esito non confermato; per le altre scritture il testo dice
   che l'esito non è noto e di rileggere prima di ripetere, non più che SAP non si raggiunge.
 - Vale anche per i POST che leggono soltanto: con 421 falliscono invece di ripartire da soli.
+- **Aperto:** un rinvio (302, 307) di una scrittura via Connectivity, o diretto con `noReplay`, torna a chi chiama come
+  risposta 302 o 307 e non come errore: la scrittura può sembrare riuscita. Era già così; non è stato cambiato.
 - HTTP/2: undici può riaprire uno stream che il server ha rifiutato o non ha mai ricevuto (RFC 9113, 8.7). Non è una
   seconda esecuzione; non è stato provato qui.
 
 ## Controprova
 
-Tolta una correzione alla volta, le prove diventano rosse: invio singolo 10, testo sull'esito 2, GET dopo il 302 una,
-attributo `abapLanguageVersion` 6. Rimesse, 99 su 99 verdi nei tre file toccati.
+Tolta una correzione alla volta, le prove dei tre file toccati diventano rosse: invio singolo diretto 10, 421 via
+Connectivity 8, testo sull'esito 4, GET dopo il 302 una, attributo `abapLanguageVersion` 6. Rimesse, 111 su 111 verdi.
 
 ## Da provare dal vivo
 

@@ -47,6 +47,18 @@ export class RequestAttemptBudget {
 /** Error code of a write that fetch wanted to send twice; SAP has the first one, so its outcome is not known. */
 export const SECOND_SEND_BLOCKED = 'SECOND_SEND_BLOCKED';
 
+const secondSendBlocked = () =>
+  Object.assign(new Error('SAP answered 421 or a redirect and the write was not sent a second time.'), {
+    code: SECOND_SEND_BLOCKED,
+  });
+
+/** Connectivity never repeats a 421 by itself: a write gets the same error as on the direct route, not a refusal. */
+export async function refuseMisdirectedWrite(response: Response, modifying: boolean): Promise<Response> {
+  if (!modifying || response.status !== 421) return response;
+  await response.body?.cancel();
+  throw new TypeError('fetch failed', { cause: secondSendBlocked() });
+}
+
 /**
  * The dispatcher option of one fetch. Fetch sends a request again by itself on 421 (Misdirected Request) and on a
  * redirect that keeps the method, below every retry switch of the client: a write (POST, PUT, DELETE) gets a
@@ -56,11 +68,7 @@ export function sendDispatcher(base: Dispatcher | undefined, modifying: boolean)
   if (!modifying) return base ? { dispatcher: base } : {};
   let sent = false;
   const dispatcher = (base ?? getGlobalDispatcher()).compose((dispatch) => (options, handler) => {
-    if (sent && options.method !== 'GET') {
-      throw Object.assign(new Error('SAP answered 421 or a redirect and the write was not sent a second time.'), {
-        code: SECOND_SEND_BLOCKED,
-      });
-    }
+    if (sent && options.method !== 'GET') throw secondSendBlocked();
     sent = true;
     return dispatch(options, handler);
   });
