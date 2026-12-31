@@ -37,6 +37,7 @@ export function validateMessageClassInput(
     deleteMessages?: string[];
   },
   ctx: z.RefinementCtx,
+  btp: boolean,
 ) {
   const textsOnly =
     input.action === 'update' &&
@@ -44,12 +45,13 @@ export function validateMessageClassInput(
     !input.deleteMessages?.length &&
     input.description === undefined;
   const metadataUpdate = input.action === 'update' && hasStoredEnvelope(input.type ?? '');
-  const messageTexts = input.type === 'MSAG' && (input.action === 'create' || textsOnly);
+  const messageTexts = !btp && input.type === 'MSAG' && (input.action === 'create' || textsOnly);
   if (input.language !== undefined && !metadataUpdate && !messageTexts) {
     ctx.addIssue({
       code: 'custom',
       path: ['language'],
-      message: 'language requires MSAG create, a messages-only MSAG update, or an update of DOMA, DTEL, TTYP or SRVB.',
+      message:
+        'language requires an update of DOMA, DTEL, TTYP or SRVB, or, on-premise only, MSAG create or a messages-only MSAG update.',
     });
   }
   if (input.deleteMessages?.length && (input.action !== 'update' || input.type !== 'MSAG')) {

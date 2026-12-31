@@ -521,8 +521,9 @@ function validateSapWriteInput(
     rowTypeDecimals?: number;
   },
   ctx: z.RefinementCtx,
+  btp = false,
 ): void {
-  validateMessageClassInput(input, ctx);
+  validateMessageClassInput(input, ctx, btp);
   if (input.type === 'TABL/DTT' && input.action !== 'update') {
     ctx.addIssue({
       code: 'custom',
@@ -1004,7 +1005,7 @@ export const SAPWriteSchemaBtp = z
   })
   .strict()
   .superRefine((input, ctx) => {
-    validateSapWriteInput(input, ctx);
+    validateSapWriteInput(input, ctx, true);
     if (input.action === 'edit_text_symbols' && input.type !== 'CLAS') {
       ctx.addIssue({ code: 'custom', path: ['type'], message: 'BTP edit_text_symbols requires type=CLAS.' });
     }
