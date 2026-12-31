@@ -1,4 +1,4 @@
-import { fetch, getGlobalDispatcher, type RequestInit } from 'undici';
+import { type Dispatcher, fetch, getGlobalDispatcher, type RequestInit } from 'undici';
 import { AdtNetworkError } from './errors.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 
@@ -42,6 +42,23 @@ export class RequestAttemptBudget {
     if (this.used >= this.limit) throw new AdtRequestBudgetError(this.limit);
     this.used++;
   }
+}
+
+/**
+ * Dispatcher for one fetch that must reach SAP once. Fetch repeats a request by itself on 421 (Misdirected
+ * Request), below every retry switch; the second send fails here, so the outcome stays "unknown".
+ */
+export function singleSendDispatcher(base: Dispatcher = getGlobalDispatcher()): Dispatcher {
+  let sent = false;
+  return base.compose((dispatch) => (options, handler) => {
+    if (sent) {
+      throw Object.assign(new Error('SAP answered 421 and the request was not sent again.'), {
+        code: 'SECOND_SEND_BLOCKED',
+      });
+    }
+    sent = true;
+    return dispatch(options, handler);
+  });
 }
 
 /** Count below Fetch's internal 421 replay; preserve the existing dispatcher/TLS configuration. */
