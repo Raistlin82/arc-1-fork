@@ -1,0 +1,203 @@
+# UI5 app deployment — contract for callers
+
+Decision: [ADR-0019](../adr/0019-ui5-app-deployment-through-abap-repository-srv.md). Written before the code so
+that Nova WOLF can build against it. **No live system was used**; section 9 lists what only a real system
+can confirm.
+
+## 1. Switch and permissions
+
+| Need | Reads (section 2) | `check_ui5`, `deploy_ui5`, `undeploy_ui5` |
+|---|---|---|
+| `SAP_ALLOW_UI5_DEPLOY=true` (default `false`) | no | yes |
+| `SAP_ALLOW_WRITES=true`, `SAP_ALLOW_TRANSPORT_WRITES=true` | no | yes, also for `$TMP` |
+| Scopes | `read` | `write` and `transports` |
+| `SAP_ALLOWED_PACKAGES`, per-user package list | no | yes, on the real package |
+| `SAP_ALLOWED_TRANSPORTS` | no | yes |
+| `ARC1_MAX_HTTP_REQUEST_BYTES` | no | raise it (default 100 KiB, maximum 16 MiB) |
+
+The check without saving is a **write** for permissions. `unattended-writer` has the needed scopes;
+`unattended-reader` does not. Multi-target routes refuse the three actions. With the switch off, the tool
+list is unchanged and the actions answer `ui5_deploy_disabled`.
+
+## 2. Reads
+
+### Exact file: `SAPRead(type="BSP", name, include, format="structured")`
+
+`include` is the case-sensitive path. Same ADT file store path and authorization as today.
+
+```json
+{"kind":"file","app":"ZAPP","path":"i18n/i18n.properties","size":120,"sha256":"<64 hex>",
+ "contentType":"application/octet-stream","contentBase64":"..."}
+```
+
+`sha256` and `size` are those of the bytes received from SAP; nothing is decoded or normalised. A folder answers
+`{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. A file above
+16 MiB is an error, never a shortened file. An SAP logon page in place of a file is an error, never content.
+
+### Service and app state: `SAPRead(type="BSP_DEPLOY", name, format="structured")`
+
+```json
+{"service":"active","app":"present","info":{"name":"ZAPP","package":"ZPKG","description":"...","info":""}}
+{"service":"active","app":"absent","absentMayBeStale":false}
+{"service":"inactive","app":"unknown","code":"service_inactive","status":403,"message":"..."}
+```
+
+`service` is `active`, `inactive`, `path_closed`, `not_authorized` or `unknown`. `app="absent"` is said only
+when the service itself answered and the 404 came from it. `absentMayBeStale=true` means that SAP may
+repeat that 404 for about a minute (seen on 7.50 for ADT resources). These answers are not tool errors.
+Without `format`, both types answer exactly as before.
+
+## 3. Actions of `SAPManage`
+
+| Argument | `check_ui5` | `deploy_ui5` | `undeploy_ui5` |
+|---|---|---|---|
+| `name` — app (BSP) name, `/NS/APP` allowed | required | required | required |
+| `mode` — `create` or `update` | required | required | not accepted |
+| `package` | required | required | required |
+| `description` — up to 60 characters | with `create` only | with `create` only | not accepted |
+| `archive` — ZIP, base64, files at the root | required | required | not accepted |
+| `archiveSha256` — of the decoded ZIP | required | required | not accepted |
+| `transport` — `SIDK123456` | outside `$` packages | outside `$` packages | outside `$` packages |
+
+`create`: the app must be absent; `package` is where it goes. `update`: the app must exist and `package`
+must equal the one SAP returns; the description stays SAP's. The object type is always `WAPA`.
+There is no argument for SafeMode, retry or force.
+
+## 4. Answers
+
+Every answer is one JSON object in one text block. `isError` is true unless `outcome` is `deployed`,
+`removed` or `checked`.
+
+| Field | Meaning |
+|---|---|
+| `action`, `app`, `mode` | what was asked |
+| `outcome` | `deployed`, `removed`, `checked`, `refused`, `unknown` |
+| `changed` | **the field to decide on**: `yes` SAP confirmed; `no` nothing was saved; `unknown` reread before anything else |
+| `code` | see section 5; `ok` on success |
+| `message` | one sentence |
+| `httpStatus` | SAP's status, when there was one |
+| `sent` | whether the write request left ARC-1 |
+| `package`, `transport` | after a deployment, see below |
+| `messages` | SAP messages `{severity, code, text}`; `messagesComplete` is false when the list may be cut |
+
+After `deployed`:
+
+- `package`: `{"requested","actual","changed"}`, reread from SAP. `actual` is `null` when not readable.
+- `transport`: `{"requested","actual","source"}`. `actual` is the request in which SAP recorded the app,
+  reread after the write (`source`: `request_contents` or `transport_check`), or `null` with
+  `source:"not_known"`. **Never assume that `actual` equals `requested`.** Both are `null` for `$` packages.
+
+`deployed` means that SAP confirmed the upload. It does not mean that every file is there: SAP skips a file whose
+type it does not recognise and says so in a warning. The caller compares the files with section 2.
+
+### `check_ui5`
+
+`outcome:"checked"`, `changed:"no"`, plus:
+
+| Field | Meaning |
+|---|---|
+| `testResult` | `ok` or `errors`. `ok` does not guarantee the upload (SAP documentation) |
+| `log` | SAP's log lines, up to 256 KiB; `logTruncated` |
+| `archiveFiles` | number of files in the archive |
+| `filesNotInLog` | archive files that the log does not name (first 200), `filesNotInLogCount` |
+| `filesComplete` | `true` only when the log names every file. When `false`, do not read the log as a full list |
+
+## 5. Codes
+
+`changed` is `no` for all codes of the first group, and nothing was sent as a write.
+
+| Code | When |
+|---|---|
+| `ui5_deploy_disabled`, `writes_disabled` | a switch or the caller's scope is missing |
+| `package_not_allowed`, `transport_not_allowed` | outside the allowed lists |
+| `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
+| `archive_invalid` | not base64, not a ZIP, unsafe path, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside |
+| `archive_hash_mismatch`, `archive_too_large` | |
+| `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove |
+| `package_mismatch`, `package_unreadable` | |
+| `transport_required`, `transport_not_applicable` | |
+| `transport_not_found`, `transport_not_modifiable`, `transport_unreadable` | |
+| `locked_in_other_transport` | the app is in another open request, returned in `lockedIn` |
+| `create_not_supported` | SAP Cloud without a per-user identity |
+| `service_inactive`, `path_closed`, `not_authorized`, `service_unclear` | from the reads before the write |
+| `sap_unreachable` | no answer to a read before the write |
+
+After the write was sent:
+
+| Code | `changed` | When |
+|---|---|---|
+| `different_app_id` | `no` | 412: SAP holds another `sap.app/id`; in a check also SAP's safe-mode messages |
+| `csrf_rejected` | `no` | SAP asked for a new security token and did not process the request |
+| `service_inactive`, `path_closed` | `no` | |
+| `not_authorized` | `no` when SAP Gateway or ICF refused; `unknown` when the refusal came from inside the upload | |
+| `sap_rejected` | `unknown` | any other 4xx, with SAP's messages |
+| `sap_reported_errors` | `unknown` | a 2xx whose messages contain an error |
+| `no_answer` | `unknown` | timeout, broken connection, 408, 429, 5xx |
+| `unexpected_answer` | `unknown` | a redirect, or an answer that ARC-1 cannot interpret |
+| `still_present` | `unknown` | removal accepted, but the app is still readable |
+| `check_unclear` | `unknown` | `check_ui5` without SAP's test-run message |
+
+**Unknown means one send.** ARC-1 never repeats it and SAP may still finish. Wait, reread, then decide.
+
+Errors that are not JSON (missing scope, denied action, invalid argument type, HTTP 413, HTTP 503
+`HTTP_BODY_CAPACITY`) come before the action starts: nothing was sent. If the MCP call itself is lost, the
+outcome is unknown.
+
+## 6. Limits and times
+
+| What | Value |
+|---|---|
+| Archive | 11 MiB decoded, 10,000 entries. In base64 it fits the 16 MiB request maximum |
+| All request bodies in flight | 32 MiB per instance: one large archive at a time |
+| Single file read | 16 MiB |
+| Write request to SAP | 7 minutes. **The caller should wait 10 minutes** |
+| Reads before and after | 60 seconds each |
+
+Cloud Connector, Web Dispatcher and SAP have limits of their own, not known here. An archive between
+11 MiB and the caller's own 35 MB cannot go through this path: say so before the approval.
+
+## 7. Requests to SAP
+
+1. `GET /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/` with `X-CSRF-Token: Fetch`: is the service there; security token.
+2. `GET …/Repositories('<APP>')`: app and real package.
+3. ADT `transportrequests/<id>` and `transportchecks`: request state and lock.
+4. One `POST …/Repositories`, `PUT …/Repositories('<APP>')` or `DELETE …/Repositories('<APP>')`, with
+   `CodePage='UTF8'`, `CondenseMessagesInHttpResponseHeader=X`, `TransportRequest`, `SafeMode=true` for
+   uploads and `TestMode=true` for the check.
+5. After a confirmed write: reads 2 and 3 again.
+
+Cloud Connector must expose `/sap/opu/odata/UI5/ABAP_REPOSITORY_SRV` with sub-paths, next to `/sap/bc/adt`.
+SAP users: `S_DEVELOP` on `WAPA` and `SMIM` (01, 02, 03; 06 to remove), `S_SERVICE` for the service,
+`S_ADT_RES` for `/sap/bc/adt/filestore/ui5-bsp` and its sub-paths to read files, plus the transport
+authorizations already in use. Confirm the minimum with a trace.
+
+## 8. Sources
+
+| Point | Source |
+|---|---|
+| Service, operations, `CodePage`, `TestMode`, `TransportRequest`, `SafeMode` default `false`, 412, SAP_UI 7.53 | [UI5 topic a883327a](https://ui5.sap.com/#/topic/a883327a82ef4cc792f3c1e7b7a48de8) |
+| Condensed header: 6 messages; 8 kB header limit; `SAP_COM_0B28` updates only; upload BAdI; ignored and unrecognised files | same topic, SAP Note 2875647 (cited there, not read) |
+| Authorizations, virus scan profile | [UI5 topic 91f3ecc0](https://ui5.sap.com/#/topic/91f3ecc06f4d1014b6dd926db0e91070) |
+| `manifest.json` at the root; `.Ui5RepositoryUploadParameters` in the archive (documented for the reports; refused here as a precaution); delta mode | [UI5 topic a560bd6e](https://ui5.sap.com/#/topic/a560bd6ed4654fd1b338df065d331872) |
+| Text kept in BSP pages: `&nbsp;` for trailing spaces, lines broken after 254 characters | [UI5 topic 5a814d99](https://ui5.sap.com/#/topic/5a814d9945d148b0a1ad941791c3c723) |
+| Atom payload, headers, POST/PUT/DELETE, 403 in test mode, bytes from the ADT file store, URI for the transport check | `@sap-ux/axios-extension` 2.2.0, `ui5-abap-repository-service.js`, `filestore-service`, `transportcheck-service.js` |
+| 412 means another `sap.app/id` | `@sap-ux/deploy-tooling` 1.0.75, `base/deploy.js` |
+| Failed test run: `/UI5/UI5_REP_LOAD/006`, log in `errordetails`, safe-mode messages `/UI5/APP_API` 172–174 | [open-ux-tools fixture](https://github.com/SAP/open-ux-tools/blob/main/packages/axios-extension/test/abap/mockResponses/errordetails.json) |
+| Successful test run: 403 with `/UI5/UI5_REP_LOAD/004`; `errordetails` also directly in `innererror` on SAP_UI 7.54 | user report, [ui5-nwabap-deployer issue 52](https://github.com/pfefferf/ui5-nwabap-deployer/issues/52) — not SAP |
+| Unregistered Gateway service: 403 `/IWFND/MED/170`; ICF "Service cannot be reached"; Cloud Connector text | already verified in this repository (`src/adt/errors.ts`, multi-target tests) |
+
+## 9. Only a live system can confirm
+
+1. The token fetched from the service is accepted by its own write, also through Cloud Connector and principal propagation.
+2. The answer of a **successful** check: status, message 004, its log and whether the condensed parameter shortens it.
+3. That a check saves nothing: no app, no request entry.
+4. The 404 for an absent app, for an inactive node and for a closed Cloud Connector path.
+5. The 412 body, and what SafeMode does for a new app whose `sap.app/id` exists in another app.
+6. Whether the file store returns bytes as uploaded: trailing spaces, lines over 254, CRLF, non-UTF-8, long
+   paths, and its media type for `.html`.
+7. Whether an update removes files that are no longer in the archive.
+8. Duration, size limits, and what SAP does after a timeout.
+9. Which objects land in the request, and whether the transport check knows an app's lock.
+10. Minimum authorizations; antivirus refusal; the effect of a customer BAdI.
+11. A classic BSP application with the same name: is it reported as absent.
+12. Removal of a new app, including its ICF node; whether a removal needs the same or another request.
