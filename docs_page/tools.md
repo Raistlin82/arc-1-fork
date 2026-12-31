@@ -872,11 +872,13 @@ results retain unknown creation outcomes. Existing authentication/CSRF and MIME-
 recovery remains; read requests retain their retry behavior. ARC-1 does not roll back or
 complete an uncertain creation automatically.
 
-**One send per write:** the HTTP library would send a POST, PUT or DELETE again by itself on HTTP 421
-and on a redirect that keeps the method (307, 308; also 301/302 for PUT and DELETE). ARC-1 blocks that second send;
-the error names `SECOND_SEND_BLOCKED` and the outcome is not known, so read the state back before repeating the
-change. A 421 through the Connectivity proxy gives the same error. A redirect through that proxy is not followed and
-is not reported as an error yet.
+**One send per write, and never a redirect as success:** the HTTP library would send a POST, PUT or DELETE again
+by itself on HTTP 421, and would follow a redirect and return the logon page as the answer. ARC-1 does neither, on
+direct connections and through the Connectivity proxy. The error names `SECOND_SEND_BLOCKED` (421) or
+`WRITE_REDIRECTED` (any 3xx except 304) with the HTTP status, never the target of the redirect. The outcome is not known: read
+the state back before repeating the change. The next call logs on again; the write itself is never repeated. HTTP 200
+with the SAP logon page is an error 401 too. Reads by POST follow the same rules, except bounded analyses, which
+keep their own redirect error.
 The deliberate retries of ARC-1 (session/CSRF, 406/415, and 429/503 where a tool allows them) are unchanged.
 
 <a id="pre-write-syntax-checks"></a>

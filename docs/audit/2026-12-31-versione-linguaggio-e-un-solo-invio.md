@@ -38,8 +38,8 @@ le scritture ricevute dal server.
 | Caso | Diretto, prima | Diretto, ora | Connectivity |
 |---|---|---|---|
 | 421 | 2 | 1, `SECOND_SEND_BLOCKED` | 1, stesso errore (prima: stato 421) |
-| 307, 308 senza `noReplay` | più di 1 | 1, `SECOND_SEND_BLOCKED` | 1 |
-| 307, 308 con `noReplay` | 1 | 1 | 1 |
+| 307, 308 senza `noReplay` | più di 1 | 1, `WRITE_REDIRECTED` | 1, stesso errore |
+| 307, 308 con `noReplay` | 1 | 1, `WRITE_REDIRECTED` | 1, stesso errore |
 | Connessione chiusa prima o durante la risposta | 1 | 1 | 1 |
 | Connessione chiusa dopo la risposta, poi un'altra scrittura | 1 e 1 | 1 e 1 | 1 e 1 |
 | 401, 403, 407, 408, 429, 500, 503 con `noReplay` | 1 | 1 | 1 |
@@ -47,22 +47,53 @@ le scritture ricevute dal server.
 | 401, 403 (CSRF), 406, 415 senza `noReplay` | 2, voluti | 2, voluti | 2, voluti |
 | 429, 503 senza `noReplay` né `retryTransientErrors: false` | 2, voluti | 2, voluti | 2, voluti |
 | 403 e poi 421 | 3 | 2 | non provato |
-| POST con 302 | 1, poi GET | 1, poi GET | 1, dal codice |
-| Lettura GET con 421 | 2 | 2 | 1, dal codice |
+| POST con 301, 302, 303 | 1, poi GET | 1, `WRITE_REDIRECTED` | 1, stesso errore |
+| Lettura GET con 421 | 2 | 2 | 1 |
 
 - L'errore è un `AdtNetworkError`. Una creazione risulta con esito non confermato; per le altre scritture il testo dice
   che l'esito non è noto e di rileggere prima di ripetere, non più che SAP non si raggiunge.
 - Vale anche per i POST che leggono soltanto: con 421 falliscono invece di ripartire da soli.
-- **Aperto:** un rinvio (302, 307) di una scrittura via Connectivity, o diretto con `noReplay`, torna a chi chiama come
-  risposta 302 o 307 e non come errore: la scrittura può sembrare riuscita. Era già così; non è stato cambiato.
 - HTTP/2: undici può riaprire uno stream che il server ha rifiutato o non ha mai ricevuto (RFC 9113, 8.7). Non è una
   seconda esecuzione; non è stato provato qui.
 
+## 3. Un rinvio non è mai una riuscita
+
+Prima, via Connectivity e diretto con `noReplay`, un rinvio tornava a chi chiama come risposta 302 o 307; diretto senza
+`noReplay` tornava la pagina di arrivo, anche con 200. Ora è un errore con esito non noto. Il testo dice lo stato e
+«possibly to its logon page», mai l'indirizzo.
+
+| Caso | Risultato, sulle due vie |
+|---|---|
+| 301, 302, 303, 307, 308 su POST, PUT, DELETE | `WRITE_REDIRECTED`, un invio, nessun GET verso l'indirizzo |
+| 304 su una scrittura | non è un rinvio: comportamento invariato |
+| 421 e 302 attraverso un proxy `HTTP_PROXY` | stessi errori, un invio |
+| 201 con `Location` (esecuzioni ATC e ABAP Unit) | resta valido |
+| Lettura limitata via POST (`attemptBudget`) | resta l'errore con stato 3xx |
+| `SAP_COOKIE_FILE` cambiato dopo il rinvio | la chiamata successiva usa i cookie nuovi; la scrittura non si ripete |
+| Utente e password, sessione finita | la scrittura successiva apre una sessione nuova con un token CSRF nuovo |
+| PUT rinviato con un lock preso | il rilascio parte nella stessa sessione; poi l'accesso si rinnova |
+| Sessione finita con un lock preso | fallisce anche il rilascio; la chiamata successiva rifà l'accesso |
+| 200 con la pagina di accesso, fuori da ADT | errore 401 (prima `flp_delete_catalog` diceva «Deleted») |
+
+Per ogni tipo di scrittura, `write-redirect-table.test.ts` ferma una alla volta ogni scrittura con 302, 307 e 200 con la
+pagina di accesso, sulle due vie: 36 righe. Nessuna dice «fatto». Unica eccezione voluta: il rilascio del lock
+dopo una DELETE già confermata da SAP (`SAPWrite delete`, `delete_package`).
+
+## 4. Regressioni trovate dalla rilettura indipendente
+
+- Il 421 e il rinvio sono di nuovo nell'audit `http_request`, con stato e percorso.
+- In multi-target una lettura via POST non dice più che SAP non si raggiunge, e non invita a ripetere.
+- `batch_create` dice il codice nella voce fallita, anche con gli errori ridotti.
+- La risposta si rifiuta dopo aver salvato i cookie: la sessione SAP aperta da quella risposta si chiude.
+- Un invio bloccato non conta più nel limite di `attemptBudget`.
+
 ## Controprova
 
-Tolta una correzione alla volta, le prove dei tre file toccati diventano rosse: invio singolo diretto 10, 421 via
-Connectivity 8, testo sull'esito 4, GET dopo il 302 una, attributo `abapLanguageVersion` 6. Rimesse, 111 su 111 verdi.
+Tolta una correzione alla volta, le prove diventano rosse: rifiuto della risposta 77, rinvii seguiti da `fetch` 28,
+secondo invio di undici 11, accesso non rinnovato 6, rinnovo dentro il lock 2, rinnovo dopo il lock 4, 200 con la pagina
+di accesso una, audit una, testo in multi-target una, codice in `batch_create` 2. Rimesse, tutte verdi.
 
 ## Da provare dal vivo
 
-Un oggetto ABAP Cloud e uno standard per ogni tipo; un 421 vero di Web Dispatcher o Cloud Connector.
+Un oggetto ABAP Cloud e uno standard per ogni tipo; un 421 e un rinvio veri di Web Dispatcher o Cloud Connector; una
+sessione scaduta durante una scrittura.

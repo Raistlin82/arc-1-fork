@@ -18,7 +18,8 @@ import {
   classifySapDomainError,
 } from '../adt/errors.js';
 import { IAM_DEFINITIONS } from '../adt/iam-definition-type.js';
-import { AdtAnalysisDeadlineError, AdtRequestBudgetError, SECOND_SEND_BLOCKED } from '../adt/request-attempt-budget.js';
+import { AdtAnalysisDeadlineError, AdtRequestBudgetError } from '../adt/request-attempt-budget.js';
+import { UnconfirmedWriteError } from '../adt/unconfirmed-write.js';
 /**
  * Scope required for each tool.
  *
@@ -467,7 +468,7 @@ function buildBaseErrorMessage(
     if (err.isCancelled) {
       return `${message}\n\nHint: The SAP request was cancelled. Submitted work may continue in SAP; check its state before retrying.`;
     }
-    if (err.lowLevelCause?.code === SECOND_SEND_BLOCKED) {
+    if (err instanceof UnconfirmedWriteError) {
       return `${message}\n\nHint: SAP received the request once and its outcome is not known. If it was a change, read the state back in SAP before repeating it.`;
     }
     if (tool === 'SAPRead' && String(args.type ?? '').toUpperCase() === 'SYSTEM') {
@@ -862,6 +863,14 @@ export function classifyMultiTargetSapError(
       return {
         code: 'SAP_REQUEST_FAILED',
         message: `ARC-1 could not complete the request to SAP target ${target} while running ${toolName}. Check Cloud Connector and SAP availability. ${readBack}`,
+        retryable: false,
+      };
+    }
+    // A read by POST: SAP was reached, and trying again gives the same answer until the route or the logon changes.
+    if (error instanceof UnconfirmedWriteError) {
+      return {
+        code: 'SAP_REQUEST_FAILED',
+        message: `SAP target ${target} answered ${toolName} with HTTP ${error.statusCode} (${error.code}) and ARC-1 did not repeat the request. Check the logon and the routing in front of SAP before trying again.`,
         retryable: false,
       };
     }

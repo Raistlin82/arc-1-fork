@@ -244,7 +244,7 @@ export async function runGenerator(
       noReplay: true,
     },
   );
-  // Redirects are not followed (noReplay) and reach here as 3xx: not proof that SAP ran the generator.
+  // A redirect already failed as WRITE_REDIRECTED; any other answer outside 2xx does not prove that SAP ran the generator.
   if (resp.statusCode < 200 || resp.statusCode > 299) {
     throw new AdtApiError(`HTTP ${resp.statusCode}: SAP did not confirm the run.`, resp.statusCode, url, undefined, {
       plainText: true,

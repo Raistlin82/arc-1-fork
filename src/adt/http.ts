@@ -36,11 +36,18 @@ import { parseRetryAfter } from './http-retry-after.js';
 import { prepareDataPreviewWireBody } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
-import { fetchWithAttemptBudget, refuseMisdirectedWrite, sendDispatcher } from './request-attempt-budget.js';
+import { fetchWithAttemptBudget } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
 import { hasSecuritySessionCookie, SecuritySessionGate } from './security-session-gate.js';
 import type { Semaphore } from './semaphore.js';
 import { type SessionSystem, sessionSystemOf } from './session-system.js';
+import {
+  isLogonAnswer,
+  isRedirectedWrite,
+  logonAnswerError,
+  refuseUnconfirmedWrite,
+  UnconfirmedWriteError,
+} from './unconfirmed-write.js';
 import { resolveSapUserAgent } from './user-agent.js';
 
 export type { AdtRequestOptions } from './http-deadline.js';
@@ -223,6 +230,8 @@ export class AdtHttpClient {
   private dbRetryInProgress = false;
   /** Set after a 401 clears stale cookies — triggers file reload on the next request */
   private cookiesCleared = false;
+  /** A write of this stateful session was redirected (see renewLogon). */
+  private logonExpired = false;
   /** Keeps a cold client at one SAP security session (see security-session-gate.ts). */
   private readonly securitySessionGate = new SecuritySessionGate();
   /** Shared by stateful clones so one rejected Basic credential cannot fan out internally. */
@@ -356,6 +365,7 @@ export class AdtHttpClient {
           : undefined,
       );
       cleanup?.onClose(closed);
+      if (sessionClient.logonExpired) this.renewLogon();
       try {
         await sessionClient.statefulProxyClient?.close();
       } catch {
@@ -469,15 +479,16 @@ export class AdtHttpClient {
         throw new AdtSafetyError('CTS request is not allowed by both server and destination transport policies.');
     }
     throwIfRequestCancelled(options);
+    const send = async () => {
+      const response = await this.requestInner(method, path, body, contentType, extraHeaders, options);
+      if (!isModifyingMethod(method) || !isLogonAnswer(path, response)) return response;
+      this.renewLogon();
+      throw logonAnswerError(path);
+    };
     const execute = async () => {
       try {
-        if (this.config.semaphore) {
-          return await this.config.semaphore.run(
-            () => this.requestInner(method, path, body, contentType, extraHeaders, options),
-            requestBudgetSignal(options),
-          );
-        }
-        return await this.requestInner(method, path, body, contentType, extraHeaders, options);
+        if (this.config.semaphore) return await this.config.semaphore.run(send, requestBudgetSignal(options));
+        return await send();
       } catch (error) {
         if (
           error instanceof AdtApiError ||
@@ -1055,6 +1066,12 @@ export class AdtHttpClient {
         throw err;
       }
 
+      if (err instanceof UnconfirmedWriteError) {
+        const { statusCode, code: errorBody } = err;
+        const timestamp = new Date().toISOString();
+        const event = { timestamp, level: 'warn', event: 'http_request', method, path: auditPath } as const;
+        logger.emitAudit({ ...event, statusCode, durationMs, errorBody });
+      }
       if (err instanceof AdtNetworkError || err instanceof AdtResponseLimitError) throw err;
       if (options?.signal?.aborted) throwIfRequestCancelled(options);
 
@@ -1309,6 +1326,18 @@ export class AdtHttpClient {
   }
 
   /**
+   * SAP redirected a write, maybe because its session ended: the write is not repeated, the next call logs on again.
+   * A stateful session stays as it is, because the unlock needs it; its owner renews when the session closes.
+   */
+  private renewLogon(): void {
+    this.logonExpired = this.config.sessionType === 'stateful';
+    if (this.logonExpired) return;
+    // Only a cookie file can be read again: a redirect alone does not prove that SAP_COOKIE_STRING is expired.
+    if (this.config.cookieFile) this.clearCookiesAndMark();
+    else this.resetSession();
+  }
+
+  /**
    * Public hook so `runStartupAuthPreflight` (which uses a throwaway client)
    * can mark the long-lived runtime client as having stale cookies. Without
    * this propagation, the runtime client ignores the preflight 401 and the
@@ -1502,10 +1531,13 @@ export class AdtHttpClient {
           if (token && token !== 'Required') this.csrfToken = token;
           // Reset before releasing waiters; a slow 401 body must not clear their new session.
           if (resetOnUnauthorized && response.status === 401) this.resetSession();
+          if (isRedirectedWrite(response, isModifyingMethod(method), options)) this.renewLogon();
         } else if (fetchingCsrf) {
           await response.body?.cancel();
           throw new AdtNetworkError('SAP session changed during CSRF bootstrap. Retry the request.');
         }
+        // After the cookies: a context opened by this answer must still be closed.
+        await refuseUnconfirmedWrite(response, isModifyingMethod(method), options);
         return response;
       },
       options,
@@ -1547,14 +1579,17 @@ export class AdtHttpClient {
           headers: outbound,
           body,
           signal: requestSignal(options),
-          // Automatic redirects would send outside the caller's allowance or replay a no-replay mutation.
-          ...(options?.attemptBudget || (options?.noReplay && method !== 'GET') ? { redirect: 'manual' as const } : {}),
-          ...sendDispatcher(dispatcher, isModifyingMethod(method)),
+          // Automatic redirects would send outside the caller's allowance, or give the logon page as a write's answer.
+          ...(options?.attemptBudget || isModifyingMethod(method) || (options?.noReplay && method !== 'GET')
+            ? { redirect: 'manual' as const }
+            : {}),
+          ...(dispatcher ? { dispatcher } : {}),
         },
         options?.attemptBudget,
+        isModifyingMethod(method),
       ).catch((error: unknown) => rethrowProxyConnectError(error, dispatcher))) as Response;
     }
-    return refuseMisdirectedWrite(response, isModifyingMethod(method));
+    return response;
   }
 
   /**

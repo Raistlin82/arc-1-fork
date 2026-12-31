@@ -1523,9 +1523,16 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 `src/adt/object-change.ts`, `src/handlers/read.ts`, `tests/unit/handlers/read-changed-at.test.ts` — `abapLanguageVersion` is the raw attribute of the document root, never of a class part; an absent attribute stays absent (never "standard"). Same value as `parseClassMetadata`. Cases: `docs/audit/2026-12-31-versione-linguaggio-e-un-solo-invio.md`; live gaps: FEAT-111
 
-### One send per write, `SECOND_SEND_BLOCKED` (fork)
+### Unconfirmed writes: `SECOND_SEND_BLOCKED` and `WRITE_REDIRECTED` (fork)
 
-`src/adt/request-attempt-budget.ts` (`sendDispatcher`), `src/adt/http.ts` (`sendRequest`), `src/handlers/dispatch.ts` (hint), `tests/unit/adt/http-single-send.test.ts` — undici's fetch repeats a request by itself on 421 and on method-keeping redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server. Every `doFetch` gets its own single send, so the deliberate retries still work. The Connectivity route sends once anyway; `refuseMisdirectedWrite` gives its 421 the same error. It applies to every POST, reads included
+`src/adt/unconfirmed-write.ts` (rules, `UnconfirmedWriteError`), `src/adt/request-attempt-budget.ts` (`singleSend`), `src/adt/http.ts` (`doFetch`, `renewLogon`), `src/handlers/{dispatch,write/batch-results}.ts` (texts); tests `tests/unit/adt/http-{single-send,single-send-callers,write-redirect}.test.ts`, `tests/unit/handlers/write-redirect-table.test.ts`.
+undici's fetch repeats a request by itself on 421 and follows redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server.
+The answer is refused in `doFetch` after `storeCookies`, or a context opened by it is never closed.
+A redirect renews the logon for the next call, but a stateful session keeps its cookies: the unlock needs them; its owner renews when the session closes.
+Bounded reads (`attemptBudget`) keep `AdtApiError` with the 3xx status: `extension-discovery.ts` and the live-relations hint read it.
+A 304 is not a redirect: server-driven saves handle it.
+Test the forward proxy too: undici's proxy agents rewrite the handler they get.
+A new write action needs a row in `write-redirect-table.test.ts`.
 
 ### Nova SAP-note download extension (fork, ADR-0012)
 

@@ -1,10 +1,12 @@
 /**
  * "One send" against a real HTTP server: the fetch of undici repeats a write by itself on 421 and on a redirect
  * that keeps the method, below every retry switch of this client, and a mocked fetch cannot show it.
+ * What a redirect gives to the caller: http-write-redirect.test.ts.
  */
 import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdtClient } from '../../../src/adt/client.js';
 import { postCreate } from '../../../src/adt/create-request.js';
 import { DataResponseBudget } from '../../../src/adt/data-result-context.js';
@@ -14,6 +16,7 @@ import type { AdtRequestOptions } from '../../../src/adt/http-deadline.js';
 import { unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
 import { handleToolCall } from '../../../src/handlers/dispatch.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
+import { makeSamlMaterial } from '../../helpers/saml-material.js';
 
 type Answer = number | 'close-before' | 'close-during' | 'close-after';
 type Write = 'POST' | 'PUT' | 'DELETE';
@@ -158,39 +161,70 @@ describe('direct route: what is not a repeated write is unchanged', () => {
     expect(reads).toEqual(['GET /r', 'GET /r']);
   });
 
-  it('a POST answered 302 is still followed by a GET (a logon page), never by a POST', async () => {
-    answers = [302];
-    answerHeaders = { location: '/logon' };
-    expect((await direct().post('/x', 'body', 'text/plain')).statusCode).toBe(200);
-    expect(writes).toEqual(['POST 4']);
-    expect(reads.at(-1)).toBe('GET /logon');
-  });
-
   it('a retry of this client gets its own single send: 403, then 421', async () => {
     answers = [403, 421];
     await failure(write(direct(), 'POST'));
     expect(writes).toEqual(['POST 4', 'POST 4']);
   });
 
-  it('a client with its own dispatcher (custom TLS) sends once too', async () => {
-    answers = [421];
-    await failure(write(direct({ insecure: true }), 'PUT'));
+  it('a client with its own dispatcher sends once too, over HTTPS with a private certificate', async () => {
+    const { privateKeyPem, certificatePem, cleanup } = makeSamlMaterial();
+    const requests: string[] = [];
+    const tls = createHttpsServer({ key: privateKeyPem, cert: certificatePem }, (req, res) => {
+      requests.push(req.method ?? '');
+      req.resume().on('end', () => res.writeHead(req.method === 'PUT' ? 421 : 200, { 'x-csrf-token': 'T' }).end());
+    });
+    await new Promise<void>((resolve) => tls.listen(0, '127.0.0.1', resolve));
+    try {
+      const baseUrl = `https://127.0.0.1:${(tls.address() as AddressInfo).port}`;
+      const error = await failure(write(new AdtHttpClient({ baseUrl, insecure: true }), 'PUT'));
+      expect((error as AdtNetworkError).lowLevelCause?.code).toBe('SECOND_SEND_BLOCKED');
+      expect(requests).toEqual(['HEAD', 'PUT']);
+    } finally {
+      tls.closeAllConnections();
+      await new Promise((resolve) => tls.close(resolve));
+      cleanup();
+    }
+  });
+
+  it.each([200, 421, 302])('a write through a forward proxy (HTTP_PROXY) answered %i goes once', async (status) => {
+    answers = [status];
+    answerHeaders = status === 302 ? { location: '/logon' } : {};
+    vi.stubEnv('HTTP_PROXY', `http://127.0.0.1:${port()}`);
+    vi.stubEnv('http_proxy', `http://127.0.0.1:${port()}`);
+    vi.stubEnv('NO_PROXY', '');
+    vi.stubEnv('no_proxy', '');
+    const client = new AdtHttpClient({ baseUrl: 'http://sap.invalid:8000', forwardProxyFromEnv: true });
+    vi.unstubAllEnvs();
+    if (status === 200) expect((await write(client, 'PUT')).body).toBe('done');
+    else
+      expect(((await failure(write(client, 'PUT'))) as AdtNetworkError).lowLevelCause?.code).toBe(
+        status === 421 ? 'SECOND_SEND_BLOCKED' : 'WRITE_REDIRECTED',
+      );
     expect(writes).toEqual(['PUT 4']);
+  });
+
+  it('a 421 while the CSRF token is read is not reported as a blocked write', async () => {
+    readAnswers = [421];
+    answers = [200];
+    const error = (await failure(write(direct(), 'POST'))) as AdtNetworkError;
+    expect(error.lowLevelCause?.code).not.toBe('SECOND_SEND_BLOCKED');
+    expect(reads.length).toBeGreaterThan(1);
+    expect(writes).toEqual([]);
   });
 });
 
 describe.each(ROUTES)('%s: a 421 on a write is an unknown outcome for the caller', (route, client) => {
   const seen = async (promise: Promise<unknown>) => {
     const error = (await failure(promise)) as AdtNetworkError;
-    return { type: error.constructor.name, message: error.message, cause: error.lowLevelCause };
+    return { type: error.name, message: error.message, cause: error.lowLevelCause };
   };
   const BLOCKED = {
     type: 'AdtNetworkError',
-    message: 'ADT network error: fetch failed',
-    cause: {
-      code: 'SECOND_SEND_BLOCKED',
-      message: 'SAP answered 421 or a redirect and the write was not sent a second time.',
-    },
+    message:
+      'ADT network error: SAP answered with HTTP 421 and ARC-1 did not send the write again; the write is not confirmed. ' +
+      'Read the state back before repeating it',
+    cause: { code: 'SECOND_SEND_BLOCKED', message: '' },
   };
 
   it.each(METHODS)('%s: the same error on both routes, with every option', async (method) => {
@@ -236,6 +270,21 @@ describe.each(ROUTES)('%s: a 421 on a write is an unknown outcome for the caller
     expect(text).toContain('SECOND_SEND_BLOCKED');
     expect(text).toContain('outcome is not known');
     expect(text).not.toContain('Cannot reach the SAP system');
+  });
+
+  it('the connection of a 421 whose body never ends is closed', async () => {
+    let closed: () => void;
+    const done = new Promise<void>((resolve) => (closed = resolve));
+    server.removeAllListeners('request');
+    server.on('request', (req, res) => {
+      req.resume();
+      if (req.method === 'HEAD') return void res.writeHead(200, { 'x-csrf-token': 'T' }).end();
+      res.on('close', closed);
+      res.writeHead(421).write('part');
+    });
+    const options = { responseBudget: new DataResponseBudget(1024) };
+    expect(await seen(write(client(), 'POST', options))).toEqual(BLOCKED);
+    await done;
   });
 
   it('a read answered 421 is not one', async () => {
