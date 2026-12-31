@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Used only by the SAP Continuous Integration and Delivery job (.sap_cid/config.yaml), with plain Node and no dependency:
- *   check    last command of the Build stage: stops the job on an archive that is not there or holds anything unexpected,
+ *   check    last command of the Build stage: stops the job on an archive that is not there, holds anything unexpected or does not say its commit,
  *            before the Release stage hands it to SAP Cloud Transport Management;
  *   prepare, upload   the draft release of 22/12/2026, which the job does not use since 31/12/2026 (transport instead):
  *            prepare puts the .mtar in `cloudcitransfer`, upload creates a DRAFT release in the company copy with a token.
@@ -103,7 +103,7 @@ function checkContent(bytes) {
   const server = unzip(outer.get(SERVER)());
   refuse([...server.keys()].filter((name) => !ALLOWED.test(name) || PRIVATE.test(name)));
   for (const name of NEEDED) if (!server.has(name)) throw new Error(`nel pacchetto manca ${name}`);
-  return server.size;
+  return server;
 }
 
 /** The gate before the transport: unlike `prepare`, no archive is an error, and nothing is copied (one .mtar for SAP to find). */
@@ -111,8 +111,15 @@ export function check(root, log = console.error) {
   const path = archives(root);
   if (!path) throw new Error('alla fine dello stage Build il .mtar non c’è: niente da trasportare');
   const bytes = readFileSync(path);
-  const count = checkContent(bytes);
-  log(`Pacchetto ${basename(path)}: ${bytes.length} byte, sha256 ${digest('sha256', bytes)}, ${count} file controllati`);
+  const server = checkContent(bytes);
+  // without it nobody could tell which commit is installed after an import: the version may be the same
+  const { commit } = JSON.parse(server.get('dist/build.json')().toString('utf8'));
+  if (!/^[0-9a-f]{40}$/.test(commit ?? '')) {
+    throw new Error('il pacchetto non dice da quale commit viene (SAPCID_GIT_HEAD non è arrivata alla build): non si trasporta');
+  }
+  log(
+    `Pacchetto ${basename(path)}: commit ${commit}, ${bytes.length} byte, sha256 ${digest('sha256', bytes)}, ${server.size} file controllati`,
+  );
 }
 
 export function prepare(root, log = console.error) {
@@ -122,7 +129,7 @@ export function prepare(root, log = console.error) {
     return;
   }
   const bytes = readFileSync(path);
-  const count = checkContent(bytes);
+  const count = checkContent(bytes).size;
   mkdirSync(join(root, TRANSFER), { recursive: true });
   const target = join(root, TRANSFER, basename(path));
   if (target !== path) copyFileSync(path, target);

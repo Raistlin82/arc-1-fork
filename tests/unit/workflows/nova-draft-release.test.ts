@@ -45,7 +45,7 @@ const SERVER = {
   'bin/': '',
   'bin/arc1.js': 'x',
   'bin/start-cf.sh': 'x',
-  'dist/build.json': '{}',
+  'dist/build.json': `{"commit":"${'c'.repeat(40)}"}`,
   'dist/index.js': 'x',
   LICENSE: 'x',
   'package.json': '{}',
@@ -188,15 +188,18 @@ describe('check, the gate before the transport', () => {
   it('says the size and sha256 of a good archive and copies nothing', () => {
     check(root, log);
     expect(lines.join('\n')).toContain(SHA256);
+    expect(lines.join('\n')).toContain(`commit ${'c'.repeat(40)}`);
     expect(existsSync(join(root, 'cloudcitransfer'))).toBe(false);
   });
 
-  it('stops without an archive, and on one that does not say its sources', () => {
+  it('stops without an archive, and on one that does not say its commit', () => {
     rmSync(join(root, 'mta_archives'), { recursive: true, force: true });
     expect(() => check(root, log)).toThrow(/il \.mtar non c’è/);
     const { 'dist/build.json': _, ...unsaid } = SERVER;
     writeFileSync(join(root, 'arc1-mcp.mtar'), archive(unsaid));
     expect(() => check(root, log)).toThrow(/manca dist\/build\.json/);
+    writeFileSync(join(root, 'arc1-mcp.mtar'), archive({ ...SERVER, 'dist/build.json': '{}' }));
+    expect(() => check(root, log)).toThrow(/non dice da quale commit/);
   });
 });
 

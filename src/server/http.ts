@@ -33,7 +33,7 @@ import type { Request, Response } from 'express';
 import express from 'express';
 import helmet from 'helmet';
 import { expandScopes, hasRequiredScope } from '../authz/policy.js';
-import { readBuildFingerprint } from './build-info.js';
+import { readBuildCommit } from './build-info.js';
 import { assertClientIpAllowlistPlatform, createClientIpAllowlist } from './client-ip-allowlist.js';
 import { API_KEY_PROFILES } from './config.js';
 import { generateRequestId, requestContext } from './context.js';
@@ -456,13 +456,13 @@ export async function startHttpServer(
   // Returns version + startedAt + pid so deploy scripts and tests can verify
   // they're talking to the CORRECT process (not a zombie from a previous deploy).
   const startedAt = new Date().toISOString();
-  // two commits can have the same version: the sources of an MTA package tell them apart
-  const build = readBuildFingerprint();
+  // two commits can have the same version
+  const commit = readBuildCommit();
   app.get('/health', (_req, res) => {
     res.json({
       status: 'ok',
       version: VERSION,
-      ...(build ? { build } : {}),
+      ...(commit ? { commit } : {}),
       startedAt,
       pid: process.pid,
       ...(multiTargets
