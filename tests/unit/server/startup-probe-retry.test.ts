@@ -170,6 +170,79 @@ it.each([
   expect(sends).toBe(refused().status === 401 ? 3 : 2);
 });
 
+const logonPage403 = () =>
+  mockResponse(403, '<!DOCTYPE html><html><title>Logon</title><form><input name="sap-user"></form></html>', {
+    'content-type': 'text/html',
+  });
+const probedByPerson = async () => {
+  const { AdtClient } = await import('../../../src/adt/client.js');
+  const sap = new AdtClient({ baseUrl: config.url, username: 'TEC', password: 'test-only' });
+  return JSON.parse((await handleSAPManage(sap, config, { action: 'probe' })).content[0]!.text!);
+};
+
+it('a logon page with HTTP 403 is a refused logon, another 403 is not', async () => {
+  const warn = warnings();
+  await started(logonPage403, { ppEnabled: true });
+  expect(sends).toBe(1);
+  expect(warn.mock.calls.join()).toContain('refused the logon of the startup user (a logon page, HTTP 403)');
+  sends = 0;
+  answers(logonPage403);
+  expect((await probedByPerson()).abapGit).toMatchObject({
+    available: false,
+    message: expect.stringMatching(/cannot determine/),
+  });
+  expect(sends).toBe(1);
+  // Also when it comes later, and when an ADT error only quotes such a form.
+  sends = 0;
+  await started((path) => (path === '/sap/bc/adt/discovery' && sends === 1 ? status(403)() : logonPage403()), {
+    ppEnabled: true,
+  });
+  expect(sends).toBe(2);
+  sends = 0;
+  await started(() => mockResponse(403, '<exc:exception><message>logonform</message></exc:exception>'), {
+    ppEnabled: true,
+  });
+  expect(sends).toBeGreaterThan(10);
+});
+
+it.each([
+  ['a text of a gateway', 'Logon failed'],
+  ['nothing', ''],
+  ['a page cut at its start', '<ht'],
+  ['another document', '<app:other/>'],
+  ['a discovery document that is cut', '<app:service><app:workspace><app:collection href="/sap/bc/adt/oo/classes"/>'],
+])('HTTP 200 with %s does not start the probes together', async (_, body) => {
+  const first = (path: string) => path === '/sap/bc/adt/discovery' && sends === 1;
+  for (const probe of [
+    () => started((path) => (first(path) ? mockResponse(200, body) : status(401)()), { ppEnabled: true }),
+    async () => {
+      answers((path) => (first(path) ? mockResponse(200, body) : status(401)()));
+      await probedByPerson();
+    },
+  ]) {
+    sends = 0;
+    await probe();
+    // The check, one refused logon, and the second try of a person with a new session.
+    expect(sends).toBeLessThanOrEqual(3);
+  }
+  sends = 0;
+  await started((path) => (first(path) ? mockResponse(200, body) : healthy(path)), { ppEnabled: true });
+  expect(getCachedFeatures()?.abapRelease).toBe('758');
+});
+
+it('starts the probes together only after the discovery document', async () => {
+  let open = 0;
+  let most = 0;
+  const { call } = await started(async (path) => {
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    open--;
+    return healthy(path);
+  });
+  call();
+  expect(most).toBeGreaterThan(5);
+});
+
 it('takes HTTP 429 for an outage and learns SAP later', async () => {
   const warn = warnings();
   const { call, after } = await started(status(429));

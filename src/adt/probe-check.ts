@@ -5,6 +5,7 @@
 import { AdtApiError, AdtNetworkError } from './errors.js';
 import type { AdtHttpClient } from './http.js';
 import { parseRetryAfter } from './http-retry-after.js';
+import { isLogonForm } from './non-adt-answer.js';
 
 const CHECK_PATH = '/sap/bc/adt/discovery';
 const CHECK_TIMEOUT_MS = 30_000;
@@ -20,10 +21,15 @@ export interface ProbeCheck {
   notBeforeMs?: number;
 }
 
-/** Only 401, a logon page (reported as 401) and a redirect refuse the logon. HTTP 403 is a missing authorization. */
+const isLogonPage403 = (error: AdtApiError): boolean =>
+  error.statusCode === 403 && isLogonForm(error.responseBody ?? '');
+
+/** Only 401, a logon page and a redirect refuse the logon. Any other HTTP 403 is a missing authorization. */
 const isRefusedLogon = (error: unknown): error is AdtApiError =>
   error instanceof AdtApiError &&
-  (error.statusCode === 401 || (error.statusCode >= 300 && error.statusCode < 400 && error.statusCode !== 304));
+  (error.statusCode === 401 ||
+    isLogonPage403(error) ||
+    (error.statusCode >= 300 && error.statusCode < 400 && error.statusCode !== 304));
 
 /** No answer, a server error, or a gateway that asks for fewer requests: SAP said nothing about the user. */
 const isOutage = (error: unknown): boolean =>
@@ -34,6 +40,7 @@ function reason(error: unknown): string {
   if (error instanceof AdtApiError) {
     if (error.logonPage) return 'a logon page';
     const status = `HTTP ${error.statusCode}`;
+    if (isLogonPage403(error)) return `a logon page, ${status}`;
     return error.statusCode >= 300 && error.statusCode < 400 ? `a redirect, ${status}` : status;
   }
   if (!(error instanceof AdtNetworkError)) return error instanceof Error ? error.name : 'unknown error';
@@ -42,9 +49,22 @@ function reason(error: unknown): string {
     : `no answer${error.lowLevelCause?.code ? `, ${error.lowLevelCause.code}` : ''}`;
 }
 
+/** The document itself, whole: a gateway can answer 200 with a text of its own, which proves no logon. */
+const isDiscoveryDocument = (body: string): boolean =>
+  /^(?:[\s\uFEFF]|<\?[\s\S]*?\?>|<!--[\s\S]*?-->)*<(?:[\w.-]+:)?service[\s>]/.test(body) &&
+  /<\/(?:[\w.-]+:)?service>\s*$/.test(body);
+
+/** A refusal as every caller knows it: the 403 of a logon page is no missing authorization. */
+function asRefusedLogon(error: AdtApiError): AdtApiError {
+  if (error.statusCode !== 403) return error;
+  const refused = new AdtApiError('SAP answered with a logon page (HTTP 403).', 401, error.path);
+  refused.logonPage = true;
+  return refused;
+}
+
 /** Reads one at a time, and none after a refused logon: the rest get that same error without being sent. */
 function stopAtRefusedLogon(http: AdtHttpClient, first?: AdtApiError): AdtHttpClient {
-  let refused = first;
+  let refused = first && asRefusedLogon(first);
   let last: Promise<unknown> = Promise.resolve();
   const guarded: AdtHttpClient = Object.create(http);
   guarded.get = (...args) => {
@@ -53,8 +73,9 @@ function stopAtRefusedLogon(http: AdtHttpClient, first?: AdtApiError): AdtHttpCl
       try {
         return await http.get(...args);
       } catch (error) {
-        if (isRefusedLogon(error)) refused = error;
-        throw error;
+        if (!isRefusedLogon(error)) throw error;
+        refused = asRefusedLogon(error);
+        throw refused;
       }
     };
     const answer = last.then(send, send);
@@ -67,12 +88,14 @@ function stopAtRefusedLogon(http: AdtHttpClient, first?: AdtApiError): AdtHttpCl
 /** A client with retryUnauthorized: false sends a 401 once; any other one resets its session and tries again. */
 export async function checkBeforeProbe(http: AdtHttpClient): Promise<ProbeCheck> {
   try {
-    await http.get(
+    const { body } = await http.get(
       CHECK_PATH,
       { Accept: 'application/atomsvc+xml' },
       { probe: true, retryTransientErrors: false, deadline: Date.now() + CHECK_TIMEOUT_MS },
     );
-    return { result: 'ok', http };
+    if (isDiscoveryDocument(body)) return { result: 'ok', http };
+    const message = `Feature probe goes on carefully: ${CHECK_PATH} answered HTTP 200 without its document.`;
+    return { result: 'ok', http: stopAtRefusedLogon(http), message };
   } catch (error) {
     if (isRefusedLogon(error)) {
       const message = `Feature probe skipped: SAP refused the logon of the startup user (${reason(error)}). Check its credentials, then restart ARC-1.`;

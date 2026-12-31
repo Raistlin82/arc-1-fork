@@ -34,6 +34,8 @@ const isHtml = (contentType: string | undefined) => /^(?:text\/html|application\
 /** The type says HTML, or nothing. */
 const mayBeHtml = (contentType: string | undefined) => !contentType || isHtml(contentType);
 
+/** An HTML page with the marks of a logon form, whatever its status. */
+export const isLogonForm = (body: string) => HTML_TAG.test(opening(body)) && LOGON_FORM.test(body.slice(0, 20_000));
 export const hasHtmlContent = (path: string) => HTML_CONTENT.test(path);
 
 /** HTTP 200 with a logon page in the place of the answer: a proof that the session ended. */
