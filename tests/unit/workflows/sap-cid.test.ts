@@ -101,7 +101,7 @@ describe('SAP Continuous Integration and Delivery job', () => {
   it('checks the archive before the only thing the Release stage does: the upload to our own node', () => {
     const { build, release } = parse(TEXT).stages;
     expect(build).not.toHaveProperty('_additional');
-    expect(build.runLast.command).toBe('node scripts/ci/nova-draft-release.mjs check');
+    expect(build.runLast.command).toBe('node scripts/ci/check-package.mjs');
     expect(release).toEqual({
       cloudTransportManagement: {
         nodeOperation: 'upload',

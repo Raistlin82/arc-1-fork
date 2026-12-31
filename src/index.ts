@@ -11,6 +11,7 @@ import { disableExceptionLogger } from '@sap-cloud-sdk/util';
 import { config } from 'dotenv';
 import { resolveConfig } from './server/config.js';
 import { createAndStartServer } from './server/server.js';
+import { assertExpectedSpace } from './server/space-guard.js';
 
 // The Cloud SDK logs uncaught errors to stdout; Node's default handler uses stderr and also exits 1.
 disableExceptionLogger();
@@ -18,6 +19,8 @@ disableExceptionLogger();
 // Load .env file (if present) before anything else.
 // Keep stdout clean for stdio MCP JSON-RPC.
 config({ quiet: true });
+
+assertExpectedSpace();
 
 const { config: serverConfig, sources } = resolveConfig(process.argv.slice(2));
 await createAndStartServer(serverConfig, sources);

@@ -27,7 +27,7 @@ export function builtCommit(root, env = process.env) {
     const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
     try {
       // mbt leaves files of its own in the root while it runs this: of the new ones only those that are packed count
-      const changed = git('status', '--porcelain', '--untracked-files=no') + git('ls-files', '-o', '--exclude-standard', '--', 'src', 'bin');
+      const changed = git('status', '--porcelain', '--untracked-files=no') + git('ls-files', '-o', '--exclude-standard', '--', 'src', 'bin', 'public');
       commit = changed === '' ? git('rev-parse', 'HEAD') : undefined;
     } catch {
       commit = undefined;

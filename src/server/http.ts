@@ -456,8 +456,8 @@ export async function startHttpServer(
   // Returns version + startedAt + pid so deploy scripts and tests can verify
   // they're talking to the CORRECT process (not a zombie from a previous deploy).
   const startedAt = new Date().toISOString();
-  // two commits can have the same version
-  const commit = readBuildCommit();
+  // two commits can have the same version; twelve digits tell them apart, and this answer is open to everybody
+  const commit = readBuildCommit()?.slice(0, 12);
   app.get('/health', (_req, res) => {
     res.json({
       status: 'ok',

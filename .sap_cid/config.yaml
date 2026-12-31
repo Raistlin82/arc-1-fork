@@ -16,7 +16,7 @@ stages:
     runFirst:
       command: "npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run lint -- --vcs-enabled=false && npm run validate:policy && npm run check:sizes"
     runLast:
-      command: "node scripts/ci/nova-draft-release.mjs check"
+      command: "node scripts/ci/check-package.mjs"
   malwareScan:
     # Off: the archive holds only this repository's compiled code (no node_modules), and a scan that times out
     # uses up the 10 build hours per 30 days of the free plan.
