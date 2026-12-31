@@ -331,6 +331,13 @@ describe('SAPWrite checkBeforeWrite outcome', () => {
     });
 
     it('reports that a DOMA metadata update did not run it', async () => {
+      const domain =
+        '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain"><doma:content><doma:outputInformation><doma:style>00</doma:style><doma:ampmFormat>false</doma:ampmFormat></doma:outputInformation><doma:valueInformation><doma:appendExists>false</doma:appendExists></doma:valueInformation></doma:content></doma:domain>';
+      mockFetch.mockImplementation((url: string | URL) =>
+        Promise.resolve(
+          mockResponse(200, String(url).includes('_action=LOCK') ? LOCK_XML : domain, { 'x-csrf-token': 'T' }),
+        ),
+      );
       const result = await write({
         action: 'update',
         type: 'DOMA',
