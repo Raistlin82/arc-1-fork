@@ -1,0 +1,124 @@
+/** Exact bytes and service state of deployed UI5 apps (ADR-0019). They do not need the deployment switch. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from '../../../src/server/types.js';
+import { FakeUi5Sap, icfInactive, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
+import { sha256 } from '../../helpers/ui5-zip.js';
+import { AdtClient, mockFetch } from './setup-undici-mock.js';
+
+const { defaultSafetyConfig } = await import('../../../src/adt/safety.js');
+const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
+
+const ALL_BYTES = Buffer.from(Array.from({ length: 256 }, (_, index) => index));
+let sap: FakeUi5Sap;
+beforeEach(() => {
+  sap = new FakeUi5Sap();
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(sap.fetch);
+});
+
+async function read(args: Record<string, unknown>) {
+  const client = new AdtClient({
+    baseUrl: 'http://sap:8000',
+    username: 'u',
+    password: 'p',
+    safety: defaultSafetyConfig(),
+  });
+  return handleToolCall(client, DEFAULT_CONFIG, 'SAPRead', args);
+}
+const exact = async (include: string | undefined, name = 'ZAPP') => {
+  const result = await read({ type: 'BSP', name, include, format: 'structured' });
+  return { isError: result.isError, text: result.content[0]!.text, json: () => JSON.parse(result.content[0]!.text) };
+};
+
+describe('SAPRead BSP format=structured', () => {
+  it.each([
+    ['every byte value', ALL_BYTES],
+    ['CRLF, trailing spaces and a long line', Buffer.from(`a  \r\n${'x'.repeat(400)}\r\n`)],
+    ['UTF-8 with a byte order mark', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('però')])],
+    ['Latin-1 text', Buffer.from([0x70, 0x65, 0x72, 0xf2])],
+    ['an empty file', Buffer.alloc(0)],
+  ])('returns %s unchanged', async (_name, bytes) => {
+    sap.addApp('ZAPP', 'ZPKG', { 'i18n/File.bin': bytes });
+    const file = (await exact('i18n/File.bin')).json();
+    expect(Buffer.from(file.contentBase64, 'base64').equals(bytes)).toBe(true);
+    expect(file).toMatchObject({
+      kind: 'file',
+      app: 'ZAPP',
+      path: 'i18n/File.bin',
+      size: bytes.length,
+      sha256: sha256(bytes),
+    });
+  });
+
+  it('reads an index.html served as HTML: it is a file, not a logon page', async () => {
+    const page = '<!DOCTYPE html><html><script id="sap-ui-bootstrap"></script></html>';
+    sap.addApp('ZAPP', 'ZPKG', { 'index.html': page });
+    const file = (await exact('index.html')).json();
+    expect(Buffer.from(file.contentBase64, 'base64').toString()).toBe(page);
+  });
+
+  it('never returns a logon page as a file', async () => {
+    sap.addApp('ZAPP', 'ZPKG', {
+      'index.html': '<html><form id="loginForm"><input name="sap-password"></form></html>',
+    });
+    const answer = await exact('index.html');
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('logon page');
+  });
+
+  it('lists a folder', async () => {
+    sap.addApp('ZAPP', 'ZPKG', { 'manifest.json': '{}', 'i18n/a.properties': 'x' });
+    expect((await exact(undefined)).json()).toMatchObject({
+      kind: 'folder',
+      entries: [
+        { name: 'manifest.json', path: '/manifest.json', type: 'file' },
+        { name: 'i18n', path: '/i18n', type: 'folder' },
+      ],
+    });
+  });
+
+  it('reads a namespaced app', async () => {
+    sap.addApp('/ACME/APP', 'ZPKG', { 'a.js': 'x' });
+    expect((await exact('a.js', '/ACME/APP')).json()).toMatchObject({ app: '/ACME/APP', size: 1 });
+  });
+
+  it('refuses a file over the limit instead of cutting it', async () => {
+    sap.addApp('ZAPP', 'ZPKG', { 'big.js': Buffer.alloc(16 * 1024 * 1024 + 1) });
+    const answer = await exact('big.js');
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('larger than 16 MiB');
+  });
+
+  it('leaves the text read as it was', async () => {
+    sap.addApp('ZAPP', 'ZPKG', { 'a.js': 'let a;' });
+    expect((await read({ type: 'BSP', name: 'ZAPP', include: 'a.js' })).content[0]!.text).toBe('let a;');
+  });
+});
+
+describe('SAPRead BSP_DEPLOY format=structured', () => {
+  const state = async () =>
+    JSON.parse((await read({ type: 'BSP_DEPLOY', name: 'zapp', format: 'structured' })).content[0]!.text);
+
+  it('says present and absent', async () => {
+    expect(await state()).toMatchObject({ service: 'active', app: 'absent' });
+    sap.addApp('ZAPP', 'ZPKG', {});
+    expect(await state()).toMatchObject({ service: 'active', app: 'present', info: { package: 'ZPKG' } });
+  });
+
+  it.each([
+    ['inactive', () => icfInactive(404)],
+    ['inactive', () => sapError(403, '/IWFND/MED/170', 'No service')],
+    ['path_closed', () => pathClosed()],
+    ['not_authorized', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization')],
+    ['unknown', () => new Response('', { status: 404 })],
+  ])('says %s and never "absent"', async (service, fault) => {
+    sap.serviceFault = fault;
+    expect(await state()).toMatchObject({ service, app: 'unknown' });
+  });
+
+  it('writes nothing and leaves the plain read as it was', async () => {
+    const plain = await read({ type: 'BSP_DEPLOY', name: 'ZAPP' });
+    expect(plain.content[0]!.text).toBe('App "ZAPP" not found in ABAP Repository.');
+    expect(sap.writes).toHaveLength(0);
+  });
+});

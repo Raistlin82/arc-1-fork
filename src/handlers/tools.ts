@@ -43,6 +43,7 @@ import {
 } from './tool-registry.js';
 import * as History from './transport-history-input.js';
 import * as Transport from './transport-input.js';
+import { ui5DeploySurface } from './ui5-deploy-input.js';
 import { BATCH_CREATE_MAX_OBJECTS } from './write/batch-results.js';
 
 /** MCP tool behavior annotations (a subset of the spec; all optional, all advisory hints). */
@@ -1457,12 +1458,13 @@ export function getToolDefinitions(
   });
 
   // SAPManage — always registered; mutating actions remain safety/scope-protected.
+  const ui5Deploy = ui5DeploySurface(config);
   const sapManageActions = config.allowWrites
-    ? [...SAPMANAGE_ACTIONS_READ, ...SAPMANAGE_ACTIONS_WRITE]
+    ? [...SAPMANAGE_ACTIONS_READ, ...SAPMANAGE_ACTIONS_WRITE, ...ui5Deploy.actions]
     : SAPMANAGE_ACTIONS_READ;
   tools.push({
     name: 'SAPManage',
-    description: btp ? SAPMANAGE_DESC_BTP : SAPMANAGE_DESC_ONPREM,
+    description: (btp ? SAPMANAGE_DESC_BTP : SAPMANAGE_DESC_ONPREM) + ui5Deploy.description,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1523,6 +1525,7 @@ export function getToolDefinitions(
             'ADT object type (e.g., CLAS/OC, DDLS/DF, PROG/P). Required for change_package. For set_api_state: object type of "name" when objectUri is omitted (e.g. CLAS, INTF, DDLS, TABL).',
         },
         ...API_RELEASE_FIELDS,
+        ...ui5Deploy.properties,
         objectName: {
           type: 'string',
           description: 'Object name to move (e.g., ZCL_MY_CLASS). Required for change_package.',

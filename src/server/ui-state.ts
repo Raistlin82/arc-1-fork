@@ -198,6 +198,7 @@ export function sanitizeSafetyConfig(config: ServerConfig): Record<string, unkno
     allowFreeSQL: config.allowFreeSQL,
     allowTransportWrites: config.allowTransportWrites,
     allowGitWrites: config.allowGitWrites,
+    allowUi5Deploy: config.allowUi5Deploy,
     allowTransportHistoryRead: config.allowTransportHistoryRead,
     allowPluginDataRead: config.allowPluginDataRead,
     blockedDataSources: config.blockedDataSources,

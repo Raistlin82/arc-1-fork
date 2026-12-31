@@ -33,6 +33,8 @@ import { VERSION } from '../version.js';
 import { cacheProbedFeatures, getCachedFeatures, isPackagesEndpointAvailable } from './feature-cache.js';
 import { functionModuleObjectUrl, inferObjectType, normalizeObjectType, objectUrlForType } from './object-types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
+import { handleUi5Deploy } from './ui5-deploy.js';
+import { isUi5DeployAction } from './ui5-deploy-input.js';
 import {
   DEVC_WRITE_UNAVAILABLE_HINT,
   enforceAllowedPackageForObjectUrl,
@@ -57,6 +59,8 @@ export async function handleSAPManage(
   const action = String(args.action ?? '');
   const flpUnavailableMessage =
     'FLP customization service (PAGE_BUILDER_CUST) is not available on this system. Check ICF service activation in SICF.';
+
+  if (isUi5DeployAction(action)) return handleUi5Deploy(client, config, action, args, isPerUserClient);
 
   switch (action) {
     case 'features': {

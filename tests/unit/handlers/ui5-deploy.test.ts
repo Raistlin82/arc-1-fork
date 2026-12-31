@@ -1,0 +1,594 @@
+/** SAPManage check_ui5 / deploy_ui5 / undeploy_ui5 against a pretend SAP that keeps the files (ADR-0019). */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/safety.js';
+import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
+import { FakeUi5Sap, icfInactive, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
+import { buildZip, sha256, type ZipFiles } from '../../helpers/ui5-zip.js';
+import { AdtClient, mockFetch } from './setup-undici-mock.js';
+
+const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
+
+const APP = 'ZAPP';
+const REQUEST = 'DEVK900001';
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+const manifest = (id = 'my.app') => JSON.stringify({ 'sap.app': { id } });
+const FILES: ZipFiles = { 'manifest.json': manifest(), 'index.html': '<!DOCTYPE html>new', 'img/a.png': PNG };
+const OLD: ZipFiles = { 'manifest.json': manifest(), 'index.html': 'old', 'gone.js': 'x' };
+
+const config: ServerConfig = {
+  ...DEFAULT_CONFIG,
+  systemType: 'onprem',
+  allowWrites: true,
+  allowTransportWrites: true,
+  allowUi5Deploy: true,
+};
+
+let sap: FakeUi5Sap;
+beforeEach(() => {
+  sap = new FakeUi5Sap();
+  sap.addRequest(REQUEST);
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(sap.fetch);
+});
+
+interface Options {
+  safety?: Partial<SafetyConfig>;
+  config?: Partial<ServerConfig>;
+  scopes?: string[];
+  perUser?: boolean;
+}
+
+async function call(args: Record<string, unknown>, options: Options = {}): Promise<Record<string, any>> {
+  const safety = { ...unrestrictedSafetyConfig(), allowUi5Deploy: true, ...options.safety };
+  const client = new AdtClient({ baseUrl: 'http://sap:8000', username: 'admin', password: 'secret', safety });
+  const auth = options.scopes && { token: 't', clientId: 'c', scopes: options.scopes };
+  const cfg = { ...config, ...options.config };
+  const result = await handleToolCall(
+    client,
+    cfg,
+    'SAPManage',
+    args,
+    auth || undefined,
+    undefined,
+    undefined,
+    options.perUser,
+  );
+  const text = result.content[0]!.text;
+  try {
+    return { isError: result.isError === true, ...JSON.parse(text) };
+  } catch {
+    return { isError: result.isError === true, text };
+  }
+}
+
+function upload(action: string, mode: 'create' | 'update', extra: Record<string, unknown> = {}, files = FILES) {
+  const zip = buildZip(files);
+  return {
+    action,
+    mode,
+    name: APP,
+    package: 'ZPKG',
+    transport: REQUEST,
+    archive: zip.toString('base64'),
+    archiveSha256: sha256(zip),
+    ...(mode === 'create' ? { description: 'My app' } : {}),
+    ...extra,
+  };
+}
+const removal = (extra: Record<string, unknown> = {}) => ({
+  action: 'undeploy_ui5',
+  name: APP,
+  package: 'ZPKG',
+  transport: REQUEST,
+  ...extra,
+});
+
+/** The refusal happened before any write and before SAP could change. */
+function expectNothingSent(answer: Record<string, any>, code: string): void {
+  expect(answer).toMatchObject({ isError: true, outcome: 'refused', changed: 'no', code, sent: false });
+  expect(sap.writes).toHaveLength(0);
+}
+
+describe('deploy_ui5', () => {
+  it('creates a new app with one POST and keeps every byte', async () => {
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expect(answer).toMatchObject({
+      isError: false,
+      outcome: 'deployed',
+      changed: 'yes',
+      code: 'ok',
+      sent: true,
+      package: { requested: 'ZPKG', actual: 'ZPKG', changed: false },
+      transport: { requested: REQUEST, actual: REQUEST, source: 'transport_check' },
+    });
+    expect(sap.writes.map((write) => write.method)).toEqual(['POST']);
+    const app = sap.apps.get(APP)!;
+    expect(app.description).toBe('My app');
+    expect([...app.files.keys()]).toEqual(Object.keys(FILES));
+    expect(app.files.get('img/a.png')!.equals(PNG)).toBe(true);
+  });
+
+  it('updates an existing app with one PUT and keeps the description of SAP', async () => {
+    sap.addApp(APP, 'ZPKG', OLD, 'Name & <tag>');
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expect(answer).toMatchObject({ outcome: 'deployed', changed: 'yes' });
+    expect(sap.writes.map((write) => write.method)).toEqual(['PUT']);
+    expect(sap.writes[0]!.body).toContain('<d:Description>Name &amp; &lt;tag&gt;</d:Description>');
+    expect(sap.apps.get(APP)!.files.get('index.html')!.toString()).toBe('<!DOCTYPE html>new');
+  });
+
+  it('always sends SafeMode and never TestMode', async () => {
+    await call(upload('deploy_ui5', 'create'));
+    const { query } = sap.writes[0]!;
+    expect(query.get('SafeMode')).toBe('true');
+    expect(query.has('TestMode')).toBe(false);
+    expect(query.get('TransportRequest')).toBe(REQUEST);
+    expect(query.get('CodePage')).toBe("'UTF8'");
+    expect(query.get('CondenseMessagesInHttpResponseHeader')).toBe('X');
+  });
+
+  it('writes a namespaced app and encodes its name', async () => {
+    const answer = await call(upload('deploy_ui5', 'create', { name: '/acme/app' }));
+    expect(answer).toMatchObject({ outcome: 'deployed', app: '/ACME/APP' });
+    sap.requests.get(REQUEST)!.objects.length = 0;
+    expect(await call(upload('deploy_ui5', 'update', { name: '/ACME/APP' }))).toMatchObject({ outcome: 'deployed' });
+    expect(sap.calls).toContain("PUT /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV/Repositories('/ACME/APP')");
+  });
+
+  it('needs no request in a local package and refuses one', async () => {
+    const local = { package: '$TMP', transport: undefined };
+    expect(await call(upload('deploy_ui5', 'create', local))).toMatchObject({
+      outcome: 'deployed',
+      transport: { requested: null, actual: null, source: 'not_applicable' },
+    });
+    expect(sap.writes[0]!.query.has('TransportRequest')).toBe(false);
+    sap.writes.length = 0;
+    expectNothingSent(await call(upload('deploy_ui5', 'update', { package: '$TMP' })), 'transport_not_applicable');
+  });
+
+  it('reports a file that SAP skipped', async () => {
+    const answer = await call(upload('deploy_ui5', 'create', {}, { ...FILES, 'data.unknown': 'x' }));
+    expect(answer.outcome).toBe('deployed');
+    expect(answer.messages).toContainEqual({
+      severity: 'warning',
+      code: '/UI5/UI5_REP_LOAD/020',
+      text: 'File data.unknown not uploaded',
+    });
+  });
+
+  it('does not infer create or update', async () => {
+    expectNothingSent(await call(upload('deploy_ui5', 'update')), 'app_not_found');
+    sap.addApp(APP, 'ZPKG', OLD);
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'app_exists');
+    expectNothingSent(await call({ ...upload('deploy_ui5', 'update'), mode: undefined }), 'invalid_request');
+  });
+
+  it('stops when the app appears between the caller’s check and the upload', async () => {
+    sap.writeFault = (_write, save) => {
+      sap.addApp(APP, 'ZOTHER', OLD);
+      return save();
+    };
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expect(answer).toMatchObject({ isError: true, code: 'sap_rejected', changed: 'unknown' });
+    expect(sap.apps.get(APP)!.package).toBe('ZOTHER');
+  });
+});
+
+describe('another app id', () => {
+  it('is a refusal with 412, and nothing forces it', async () => {
+    sap.addApp(APP, 'ZPKG', { 'manifest.json': manifest('other.app') });
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expect(answer).toMatchObject({
+      outcome: 'refused',
+      changed: 'no',
+      code: 'different_app_id',
+      httpStatus: 412,
+      sent: true,
+    });
+    expect(sap.writes).toHaveLength(1);
+    expect(sap.apps.get(APP)!.files.size).toBe(1);
+    for (const force of [{ safeMode: false }, { force: true }]) {
+      expect((await call(upload('deploy_ui5', 'update', force))).text).toMatch(/safeMode|force/);
+    }
+    expect(sap.writes).toHaveLength(1);
+  });
+});
+
+describe('check_ui5', () => {
+  it('reads the 403 of a good test run as a good check and saves nothing', async () => {
+    const answer = await call(upload('check_ui5', 'create'));
+    expect(answer).toMatchObject({
+      isError: false,
+      outcome: 'checked',
+      changed: 'no',
+      code: 'ok',
+      testResult: 'ok',
+      httpStatus: 403,
+      archiveFiles: 3,
+      filesComplete: true,
+      filesNotInLog: [],
+      messagesComplete: false,
+    });
+    expect(answer.log).toContain('. Create img/a.png');
+    expect(answer.log).not.toMatch(/CDATA|<br/);
+    expect(sap.writes[0]!.query.get('TestMode')).toBe('true');
+    expect(sap.writes[0]!.query.get('SafeMode')).toBe('true');
+    expect(sap.apps.size).toBe(0);
+  });
+
+  it('says when the log does not name every file', async () => {
+    sap.shortLog = true;
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({
+      testResult: 'ok',
+      filesComplete: false,
+      filesNotInLogCount: 2,
+      filesNotInLog: ['index.html', 'img/a.png'],
+    });
+  });
+
+  it('reports a failed test run and the other app id', async () => {
+    sap.addApp(APP, 'ZPKG', { 'manifest.json': manifest('other.app') });
+    expect(await call(upload('check_ui5', 'update'))).toMatchObject({
+      outcome: 'checked',
+      testResult: 'errors',
+      code: 'different_app_id',
+      changed: 'no',
+    });
+  });
+
+  it('reads errordetails placed directly in innererror (SAP_UI 7.54)', async () => {
+    sap.writeFault = () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: '/UI5/UI5_REP_LOAD/004',
+            message: { value: 'ok' },
+            innererror: [{ code: '', message: '<![CDATA[a<br />b]]>' }],
+          },
+        }),
+        { status: 403 },
+      );
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({
+      testResult: 'ok',
+      log: 'a\nb',
+      filesComplete: false,
+    });
+  });
+
+  it.each([
+    ['SAP Gateway', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization to access service')],
+    ['ICF', () => new Response('<html><title>403 Forbidden</title></html>', { status: 403 })],
+  ])('does not take a real 403 of %s for a good check', async (_name, fault) => {
+    sap.writeFault = fault;
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({
+      isError: true,
+      outcome: 'refused',
+      code: 'not_authorized',
+      changed: 'no',
+    });
+  });
+
+  it('is unclear without the test-run message, whatever the status', async () => {
+    sap.writeFault = () => new Response(JSON.stringify({ d: { Name: APP } }), { status: 201 });
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({
+      code: 'check_unclear',
+      changed: 'unknown',
+      isError: true,
+    });
+    sap.writeFault = () => sapError(403, '/UI5/UI5_REP_LOAD/099', 'Something else');
+    expect(await call(upload('check_ui5', 'create'))).toMatchObject({ code: 'check_unclear', changed: 'unknown' });
+  });
+});
+
+describe('unknown outcome: one send, no second attempt', () => {
+  const lost = () => {
+    throw new TypeError('fetch failed');
+  };
+  it.each([
+    ['before SAP saved', false],
+    ['after SAP saved', true],
+  ])('connection lost %s', async (_when, saved) => {
+    sap.writeFault = (_write, save) => {
+      if (saved) save();
+      return lost();
+    };
+    const answer = await call(upload('deploy_ui5', 'create'));
+    expect(answer).toMatchObject({
+      isError: true,
+      outcome: 'unknown',
+      changed: 'unknown',
+      code: 'no_answer',
+      sent: true,
+    });
+    expect(sap.apps.has(APP)).toBe(saved);
+    expect(sap.writes).toHaveLength(1);
+  });
+
+  it.each([408, 429, 500, 502, 503, 504])('HTTP %i', async (status) => {
+    sap.writeFault = () => new Response('gateway', { status, headers: { 'retry-after': '0' } });
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({
+      code: 'no_answer',
+      changed: 'unknown',
+      httpStatus: status,
+    });
+    expect(sap.writes).toHaveLength(1);
+  });
+
+  it('broken database connection text is not replayed either', async () => {
+    sap.writeFault = () => new Response('database connection is not open', { status: 500 });
+    await call(upload('deploy_ui5', 'create'));
+    expect(sap.writes).toHaveLength(1);
+  });
+
+  it.each([
+    ['401', () => new Response('', { status: 401 }), 'not_authorized', 'no'],
+    [
+      'a stale token',
+      () => new Response('x', { status: 403, headers: { 'x-csrf-token': 'Required' } }),
+      'csrf_rejected',
+      'no',
+    ],
+    ['415', () => new Response('x', { status: 415 }), 'sap_rejected', 'unknown'],
+    [
+      'a redirect',
+      () => new Response(null, { status: 302, headers: { location: '/login' } }),
+      'unexpected_answer',
+      'unknown',
+    ],
+    [
+      'a logon page',
+      () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      'unexpected_answer',
+      'unknown',
+    ],
+    [
+      'a refusal inside the upload',
+      () => sapError(403, '/UI5/UI5_REP_LOAD/050', 'No authorization S_DEVELOP'),
+      'not_authorized',
+      'unknown',
+    ],
+    ['400 with details', () => sapError(400, '/UI5/UI5_REP_LOAD/030', 'Virus found'), 'sap_rejected', 'unknown'],
+  ])('%s', async (_name, fault, code, changed) => {
+    sap.writeFault = fault;
+    expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ isError: true, code, changed, sent: true });
+    expect(sap.writes).toHaveLength(1);
+  });
+
+  it('a 2xx with an error message is not a success', async () => {
+    sap.writeFault = () =>
+      new Response(null, {
+        status: 204,
+        headers: { 'sap-message': JSON.stringify({ code: 'X', message: 'half', severity: 'error' }) },
+      });
+    sap.addApp(APP, 'ZPKG', OLD);
+    expect(await call(upload('deploy_ui5', 'update'))).toMatchObject({
+      code: 'sap_reported_errors',
+      changed: 'unknown',
+    });
+  });
+});
+
+describe('"not found" and "forbidden" before the write', () => {
+  it.each([
+    ['service not registered', () => sapError(403, '/IWFND/MED/170', 'No service found'), 'service_inactive'],
+    ['ICF node off, 403', () => icfInactive(403), 'service_inactive'],
+    ['ICF node off, 404', () => icfInactive(404), 'service_inactive'],
+    ['Cloud Connector path closed', () => pathClosed(), 'path_closed'],
+    ['user refused', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization'), 'not_authorized'],
+    ['404 without evidence', () => new Response('nope', { status: 404 }), 'service_unclear'],
+    ['logon page with 200', () => new Response('<html>', { status: 200 }), 'service_unclear'],
+  ])('%s is never "app absent"', async (_name, fault, code) => {
+    sap.serviceFault = fault;
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), code);
+  });
+
+  it('a 404 on the app only, without an OData error, is not "app absent"', async () => {
+    sap.appFault = () => new Response('proxy', { status: 404 });
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'service_unclear');
+    sap.appFault = pathClosed;
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'path_closed');
+  });
+
+  it('an unreachable system sends nothing', async () => {
+    mockFetch.mockRejectedValue(new TypeError('fetch failed'));
+    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'sap_unreachable');
+  });
+});
+
+describe('package', () => {
+  it('checks the package SAP returns, not the one of the caller', async () => {
+    sap.addApp(APP, 'ZSECRET', OLD);
+    const safety = { allowedPackages: ['ZPKG'] };
+    const answer = await call(upload('deploy_ui5', 'update'), { safety });
+    expectNothingSent(answer, 'package_mismatch');
+    expect(answer.foundPackage).toBe('ZSECRET');
+    expectNothingSent(await call(removal(), { safety }), 'package_mismatch');
+    expectNothingSent(await call(removal({ package: 'ZSECRET' }), { safety }), 'package_not_allowed');
+    expect(sap.apps.has(APP)).toBe(true);
+  });
+
+  it('refuses when SAP does not return it', async () => {
+    sap.addApp(APP, '', OLD);
+    expectNothingSent(await call(upload('deploy_ui5', 'update')), 'package_unreadable');
+  });
+
+  it('applies the server list and the per-user list to a new app', async () => {
+    const args = upload('deploy_ui5', 'create');
+    expectNothingSent(await call(args, { safety: { allowedPackages: ['ZA*'] } }), 'package_not_allowed');
+    expectNothingSent(await call(args, { safety: { userAllowedPackages: ['ZA*'] } }), 'package_not_allowed');
+    expect(await call(args, { safety: { allowedPackages: ['ZP*'] } })).toMatchObject({ outcome: 'deployed' });
+  });
+});
+
+describe('transport request', () => {
+  it.each([
+    ['missing', { transport: undefined }, 'transport_required'],
+    ['malformed', { transport: 'DEVK9' }, 'invalid_request'],
+    ['unknown', { transport: 'DEVK900099' }, 'transport_not_found'],
+    ['released', { transport: 'DEVK900002' }, 'transport_not_modifiable'],
+    ['Customizing', { transport: 'DEVK900003' }, 'transport_not_modifiable'],
+  ])('%s', async (_name, extra, code) => {
+    sap.addRequest('DEVK900002', 'R');
+    sap.addRequest('DEVK900003', 'D', 'W');
+    expectNothingSent(await call(upload('deploy_ui5', 'create', extra)), code);
+  });
+
+  it('must be in the allowed list', async () => {
+    const safety = { allowedTransports: ['DEVK9000009'] };
+    expectNothingSent(await call(upload('deploy_ui5', 'create'), { safety }), 'transport_not_allowed');
+  });
+
+  it('names the other open request that holds the app', async () => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.addRequest('DEVK900007', 'D', 'K', [APP]);
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expectNothingSent(answer, 'locked_in_other_transport');
+    expect(answer.lockedIn).toEqual({ id: 'DEVK900007', owner: 'OTHER' });
+  });
+
+  it('refuses when SAP names more than one open request', async () => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.addRequest('DEVK900007', 'D', 'K', [APP]);
+    sap.requests.get(REQUEST)!.objects.push(APP);
+    expectNothingSent(await call(upload('deploy_ui5', 'update')), 'locked_in_other_transport');
+  });
+
+  it('returns the request in which SAP really recorded the change', async () => {
+    sap.addRequest('DEVK900008');
+    sap.recordIn = () => 'DEVK900008';
+    expect((await call(upload('deploy_ui5', 'create'))).transport).toEqual({
+      requested: REQUEST,
+      actual: 'DEVK900008',
+      source: 'transport_check',
+    });
+  });
+
+  it('reads the request contents when the check does not answer, and never guesses', async () => {
+    sap.lockCheckBroken = true;
+    expect((await call(upload('deploy_ui5', 'create'))).transport).toEqual({
+      requested: REQUEST,
+      actual: REQUEST,
+      source: 'request_contents',
+    });
+    sap.requests.get(REQUEST)!.objects.length = 0;
+    sap.recordIn = () => undefined;
+    const answer = await call(upload('deploy_ui5', 'update'));
+    expect(answer).toMatchObject({ outcome: 'deployed', changed: 'yes', lockKnown: false });
+    expect(answer.transport).toEqual({ requested: REQUEST, actual: null, source: 'not_known' });
+  });
+});
+
+describe('archive', () => {
+  const broken = (change: (zip: Buffer) => Buffer) => {
+    const zip = change(buildZip(FILES));
+    return { archive: zip.toString('base64'), archiveSha256: sha256(zip) };
+  };
+  it.each([
+    ['changed on the way', { archiveSha256: sha256(Buffer.from('x')) }, 'archive_hash_mismatch'],
+    ['not base64', { archive: '***' }, 'archive_invalid'],
+    ['cut', broken((zip) => zip.subarray(0, zip.length - 5)), 'archive_invalid'],
+    ['with bytes after its end', broken((zip) => Buffer.concat([zip, Buffer.from('zz')])), 'archive_invalid'],
+    ['larger than the limit', { archive: 'A'.repeat(16 * 1024 * 1024) }, 'archive_too_large'],
+  ])('%s', async (_name, extra, code) => {
+    expectNothingSent(await call(upload('deploy_ui5', 'create', extra)), code);
+    expect(sap.calls).toEqual([]);
+  });
+
+  it.each([
+    ['no manifest at the root', { 'webapp/manifest.json': manifest() }],
+    ['path outside the app', { ...FILES, '../x.js': 'x' }],
+    ['absolute path', { ...FILES, '/x.js': 'x' }],
+    ['backslash', { ...FILES, 'a\\x.js': 'x' }],
+    ['upload parameters file', { ...FILES, '.Ui5RepositoryUploadParameters': 'SafeMode = false' }],
+  ])('%s', async (_name, files) => {
+    expectNothingSent(await call(upload('deploy_ui5', 'create', {}, files as ZipFiles)), 'archive_invalid');
+  });
+
+  it('keeps long paths, CRLF and text that is not UTF-8', async () => {
+    const files = {
+      ...FILES,
+      [`${'very-long-folder-name/'.repeat(12)}file.js`]: 'a\r\nb  \r\n',
+      'latin1.properties': Buffer.from([0x70, 0x65, 0x72, 0xf2]),
+    };
+    expect(await call(upload('deploy_ui5', 'create', {}, files))).toMatchObject({ outcome: 'deployed' });
+    const stored = sap.apps.get(APP)!.files;
+    for (const [path, data] of Object.entries(files))
+      expect(stored.get(path)!.equals(Buffer.from(data as string))).toBe(true);
+  });
+});
+
+describe('undeploy_ui5', () => {
+  it('removes the app with one DELETE and rereads', async () => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    expect(await call(removal())).toMatchObject({ isError: false, outcome: 'removed', changed: 'yes', verified: true });
+    expect(sap.apps.has(APP)).toBe(false);
+    expect(sap.writes.map((write) => write.method)).toEqual(['DELETE']);
+  });
+
+  it('refuses a missing app and arguments of an upload', async () => {
+    expectNothingSent(await call(removal()), 'app_not_found');
+    sap.addApp(APP, 'ZPKG', OLD);
+    expectNothingSent(await call(removal({ mode: 'update' })), 'invalid_request');
+  });
+
+  it('does not say removed while the app is still there', async () => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.writeFault = () => new Response(null, { status: 204 });
+    expect(await call(removal())).toMatchObject({ isError: true, code: 'still_present', changed: 'unknown' });
+  });
+
+  it('does not repeat a 400, unlike SAP’s own client', async () => {
+    sap.addApp(APP, 'ZPKG', OLD);
+    sap.writeFault = () => sapError(400, '/UI5/UI5_REP_LOAD/040', 'rejected');
+    expect(await call(removal())).toMatchObject({ code: 'sap_rejected', changed: 'unknown' });
+    expect(sap.writes).toHaveLength(1);
+  });
+});
+
+describe('switches, scopes and identity', () => {
+  const args = () => upload('deploy_ui5', 'create');
+  it.each([
+    ['own switch off', { config: { allowUi5Deploy: false } }, 'ui5_deploy_disabled'],
+    ['safety without the switch', { safety: { allowUi5Deploy: undefined } }, 'ui5_deploy_disabled'],
+    ['writes off', { safety: { allowWrites: false } }, 'writes_disabled'],
+    ['transport writes off', { safety: { allowTransportWrites: false } }, 'writes_disabled'],
+  ])('%s', async (_name, options, code) => {
+    sap.addApp('ZOLD', 'ZPKG', OLD);
+    expectNothingSent(await call(args(), options as Options), code);
+    expectNothingSent(await call({ ...args(), action: 'check_ui5' }, options as Options), code);
+    expectNothingSent(await call(removal({ name: 'ZOLD' }), options as Options), code);
+    expect(sap.calls).toEqual([]);
+  });
+
+  it('needs the write scope', async () => {
+    expect((await call(args(), { scopes: ['read'] })).text).toContain("Insufficient scope: 'write'");
+    expect((await call({ ...args(), action: 'check_ui5' }, { scopes: ['read'] })).text).toContain('Insufficient scope');
+    expect(sap.calls).toEqual([]);
+  });
+
+  it('can be denied one action at a time', async () => {
+    const denied = { config: { denyActions: ['SAPManage.undeploy_ui5'] } };
+    expect((await call(removal(), denied)).text).toContain('denied by server policy');
+    expect(await call(args(), denied)).toMatchObject({ outcome: 'deployed' });
+  });
+
+  it('on SAP Cloud a technical user can update but not create', async () => {
+    const cloud: Options = { config: { systemType: 'btp' } };
+    expectNothingSent(await call(args(), cloud), 'create_not_supported');
+    expect(await call(args(), { ...cloud, perUser: true })).toMatchObject({ outcome: 'deployed' });
+    expect(await call(upload('deploy_ui5', 'update'), cloud)).toMatchObject({ outcome: 'deployed' });
+  });
+
+  it('hides SAP text with minimal errors, and keeps the codes', async () => {
+    const answer = await call({ ...args(), action: 'check_ui5' }, { config: { minimalErrors: true } });
+    expect(answer).toMatchObject({ testResult: 'ok', log: '', logTruncated: true });
+    expect(answer.messages[0]).toMatchObject({ code: '/UI5/UI5_REP_LOAD/004', text: '' });
+  });
+});
+
+describe('security token', () => {
+  it('comes from the repository service itself', async () => {
+    await call(upload('deploy_ui5', 'create'));
+    expect(sap.writes[0]!.headers.get('x-csrf-token')).toBe('service-token');
+  });
+});

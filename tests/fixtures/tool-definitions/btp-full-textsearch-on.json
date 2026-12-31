@@ -1758,7 +1758,7 @@
   },
   {
     "name": "SAPManage",
-    "description": "Probe and report SAP system capabilities (BTP ABAP Environment). Returns feature status and system type. Also handles package (DEVC) lifecycle operations.\n\nActions:\n- \"features\": Get cached feature status from last probe.\n- \"probe\": Re-probe the SAP system now (feature probes + discovery refresh).\n- \"cache_stats\": Show request-driven object cache health.\n- \"create_package\": Create a package (DEVC) via ADT packages API.\n- \"delete_package\": Delete an existing package.\n- FLP actions: flp_list_catalogs, flp_list_groups, flp_list_tiles, flp_create_catalog, flp_create_group, flp_create_tile, flp_add_tile_to_group, flp_delete_catalog. Classic designer model, deprecated since S/4HANA 2023 (successor: SAPRead type=UIAD).\n- \"set_api_state\": Release (or revoke) an object's API release contract for ABAP Cloud / Clean Core (requires \"objectUri\", or \"name\" + \"objectType\"; \"apiState\" defaults to RELEASED, \"contract\" defaults to C1 — pass C0 for SRVD, C3 for classic views). The write counterpart of SAPRead(type=\"API_STATE\").\n\nReturns JSON with features and systemType=\"btp\". On BTP, RAP/CDS and transports are always available. abapGit, UI5/BSP, and FLP customization may not be available depending on the BTP ABAP configuration.",
+    "description": "Probe and report SAP system capabilities (BTP ABAP Environment). Returns feature status and system type. Also handles package (DEVC) lifecycle operations.\n\nActions:\n- \"features\": Get cached feature status from last probe.\n- \"probe\": Re-probe the SAP system now (feature probes + discovery refresh).\n- \"cache_stats\": Show request-driven object cache health.\n- \"create_package\": Create a package (DEVC) via ADT packages API.\n- \"delete_package\": Delete an existing package.\n- FLP actions: flp_list_catalogs, flp_list_groups, flp_list_tiles, flp_create_catalog, flp_create_group, flp_create_tile, flp_add_tile_to_group, flp_delete_catalog. Classic designer model, deprecated since S/4HANA 2023 (successor: SAPRead type=UIAD).\n- \"set_api_state\": Release (or revoke) an object's API release contract for ABAP Cloud / Clean Core (requires \"objectUri\", or \"name\" + \"objectType\"; \"apiState\" defaults to RELEASED, \"contract\" defaults to C1 — pass C0 for SRVD, C3 for classic views). The write counterpart of SAPRead(type=\"API_STATE\").\n\nReturns JSON with features and systemType=\"btp\". On BTP, RAP/CDS and transports are always available. abapGit, UI5/BSP, and FLP customization may not be available depending on the BTP ABAP configuration.\n- \"check_ui5\" (SAP test run, saves nothing) / \"deploy_ui5\" / \"undeploy_ui5\": UI5 app. name, package (its current one if it exists), transport unless $ package; uploads: mode, archiveSha256, archive; description on create. changed=\"unknown\": read the app back, never repeat.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1779,7 +1779,10 @@
             "flp_create_tile",
             "flp_add_tile_to_group",
             "flp_delete_catalog",
-            "set_api_state"
+            "set_api_state",
+            "check_ui5",
+            "deploy_ui5",
+            "undeploy_ui5"
           ],
           "description": "Action to execute. Read actions: features, probe, cache_stats, flp_list_catalogs, flp_list_groups, flp_list_tiles. Mutating package/FLP actions require writable safety config and write scope in authenticated mode."
         },
@@ -1863,6 +1866,23 @@
             "C4"
           ],
           "description": "set_api_state: contract (default C1); SRVD uses C0, classic VIEW uses C3. Unsupported choices report supported contracts. SAP validates contract requirements."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update"
+          ]
+        },
+        "package": {
+          "type": "string"
+        },
+        "archive": {
+          "type": "string",
+          "description": "UI5 app ZIP, base64, manifest.json at root, max 11 MiB."
+        },
+        "archiveSha256": {
+          "type": "string"
         },
         "objectName": {
           "type": "string",

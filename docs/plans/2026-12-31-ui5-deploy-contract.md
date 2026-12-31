@@ -77,6 +77,7 @@ Every answer is one JSON object in one text block. `isError` is true unless `out
 | `message` | one sentence |
 | `httpStatus` | SAP's status, when there was one |
 | `sent` | whether the write request left ARC-1 |
+| `lockKnown` | after sending, outside `$` packages: `false` when SAP did not say whether another request holds the app |
 | `package`, `transport` | after a deployment, see below |
 | `messages` | SAP messages `{severity, code, text}`; `messagesComplete` is false when the list may be cut |
 
@@ -86,6 +87,8 @@ After `deployed`:
 - `transport`: `{"requested","actual","source"}`. `actual` is the request in which SAP recorded the app,
   reread after the write (`source`: `request_contents` or `transport_check`), or `null` with
   `source:"not_known"`. **Never assume that `actual` equals `requested`.** Both are `null` for `$` packages.
+
+After `removed`: `verified` is `true` when ARC-1 reread the service and the app was gone, `false` when that read failed.
 
 `deployed` means that SAP confirmed the upload. It does not mean that every file is there: SAP skips a file whose
 type it does not recognise and says so in a warning. The caller compares the files with section 2.
@@ -113,11 +116,11 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
 | `archive_invalid` | not base64, not a ZIP, unsafe path, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside |
 | `archive_hash_mismatch`, `archive_too_large` | |
-| `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove |
-| `package_mismatch`, `package_unreadable` | |
+| `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` |
+| `package_mismatch`, `package_unreadable` | the first carries `foundPackage`, the real one |
 | `transport_required`, `transport_not_applicable` | |
 | `transport_not_found`, `transport_not_modifiable`, `transport_unreadable` | |
-| `locked_in_other_transport` | the app is in another open request, returned in `lockedIn` |
+| `locked_in_other_transport` | the app is in another open request, returned in `lockedIn` (`null` when SAP names several) |
 | `create_not_supported` | SAP Cloud without a per-user identity |
 | `service_inactive`, `path_closed`, `not_authorized`, `service_unclear` | from the reads before the write |
 | `sap_unreachable` | no answer to a read before the write |
@@ -135,7 +138,7 @@ After the write was sent:
 | `no_answer` | `unknown` | timeout, broken connection, 408, 429, 5xx |
 | `unexpected_answer` | `unknown` | a redirect, or an answer that ARC-1 cannot interpret |
 | `still_present` | `unknown` | removal accepted, but the app is still readable |
-| `check_unclear` | `unknown` | `check_ui5` without SAP's test-run message |
+| `check_unclear` | `unknown` | `check_ui5` without SAP's test-run message, or with one that says neither good nor bad |
 
 **Unknown means one send.** ARC-1 never repeats it and SAP may still finish. Wait, reread, then decide.
 

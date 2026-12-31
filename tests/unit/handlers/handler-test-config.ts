@@ -72,6 +72,7 @@ export const FULL: Partial<ServerConfig> = {
   allowDataPreview: true,
   allowFreeSQL: true,
   allowTransportHistoryRead: true,
+  allowUi5Deploy: true,
 };
 
 /** onprem/btp config with every gate flag on — every tool registered. */

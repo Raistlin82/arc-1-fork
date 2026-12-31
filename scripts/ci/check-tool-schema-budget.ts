@@ -245,6 +245,23 @@ export const TOOL_SCHEMA_SCENARIOS: ToolSchemaScenario[] = [
     },
   },
   {
+    // UI5 deployment (fork, ADR-0019) runs on the instance of an unattended writer: no SQL, data or Git.
+    // FULL_ACCESS_CONFIG leaves the switch off on purpose: with every gate on, relations and a 160-character
+    // system label the list measures 75,919 bytes, over the wall, and trimming other tools would change the
+    // surface of servers that never use it.
+    name: 'standard-ui5-writer',
+    config: { ...DEFAULT_CONFIG, allowWrites: true, allowTransportWrites: true, allowUi5Deploy: true },
+    textSearchAvailable: true,
+    resolvedFeatures: ALL_FEATURES_AVAILABLE,
+    budget: {
+      schemaTokenEstimate: 18_000,
+      descriptionTokenEstimate: 11_500,
+      descriptionCount: 290,
+      maxTotalWireBytes: WRITE_WIRE_WALL,
+      maxPerToolWireBytes: 23_850,
+    },
+  },
+  {
     name: 'hyperfocused-default',
     config: { ...DEFAULT_CONFIG, toolMode: 'hyperfocused' },
     textSearchAvailable: true,

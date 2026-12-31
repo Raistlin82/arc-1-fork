@@ -82,6 +82,7 @@ import { readMethodOptionError } from './read-method-options.js';
 import { handleSearchHelp } from './search-help.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
 import { handleSyntaxCheck } from './syntax.js';
+import { readBspStructured, readUi5DeployState } from './ui5-read.js';
 
 const BTP_HINTS: Record<string, string> = {
   PROG: 'Executable programs (reports) are not available on BTP ABAP Environment. Use CLAS with IF_OO_ADT_CLASSRUN for console applications.',
@@ -627,6 +628,9 @@ async function handleSAPReadBase(
   const grepArg = args.grep ? String(args.grep) : undefined;
 
   // Structured ordinary reads: class metadata or a package listing envelope.
+  if (args.format === 'structured' && type === 'BSP')
+    return readBspStructured(client, name, args.include as string | undefined);
+  if (args.format === 'structured' && type === 'BSP_DEPLOY') return readUi5DeployState(client, name);
   if (args.format === 'structured' && type !== 'CLAS' && type !== 'DEVC') {
     return errorResult(
       'For ordinary reads, format="structured" supports CLAS and DEVC. Retry this read with format="text" or omit format; DDIC metadata is returned by its normal reader.',

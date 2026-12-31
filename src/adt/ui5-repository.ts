@@ -6,10 +6,12 @@
  * and @sap-ux/deploy-tooling for UI5 app deployment.
  */
 
-import { AdtApiError } from './errors.js';
+import { AdtApiError, classifySapDomainError } from './errors.js';
 import type { AdtHttpClient, AdtResponse } from './http.js';
-import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
+import type { AdtRequestOptions } from './http-deadline.js';
+import { checkOperation, checkUi5Deploy, OperationType, type SafetyConfig } from './safety.js';
 import type { BspDeployInfo } from './types.js';
+import { escapeXmlAttr } from './xml-parser.js';
 
 /** Base path for the ABAP Repository OData Service */
 export const SERVICE_PATH = '/sap/opu/odata/UI5/ABAP_REPOSITORY_SRV';
@@ -48,4 +50,261 @@ export async function getAppInfo(
     description: d.Description ?? '',
     info: d.Info ?? '',
   };
+}
+
+// ─── Service and app state ──────────────────────────────────────────
+
+export type Ui5ServiceCode = 'service_inactive' | 'path_closed' | 'not_authorized' | 'service_unclear';
+
+/** Read before or around a write; short, so that the write keeps most of the caller's time. */
+export const UI5_READ_OPTIONS: AdtRequestOptions = { fetchTimeoutMs: 60_000 };
+
+/** The repository service did not give an answer about the app. A 404 is one of these, unless it is the app's own. */
+export class Ui5ServiceError extends Error {
+  constructor(
+    readonly code: Ui5ServiceCode,
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'Ui5ServiceError';
+  }
+}
+
+export type Ui5AppState = { app: 'present'; info: BspDeployInfo } | { app: 'absent'; absentMayBeStale: boolean };
+
+export interface Ui5Message {
+  severity: string;
+  code: string;
+  text: string;
+}
+
+interface SapErrorBody {
+  code: string;
+  messages: Ui5Message[];
+}
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Gateway error in JSON or Atom XML. `errordetails` sits directly in `innererror` on SAP_UI 7.54. */
+export function parseSapErrorBody(raw: string): SapErrorBody | undefined {
+  const parsed = record(parseJson(raw));
+  const error = parsed.error ? record(parsed.error) : parsed;
+  if (typeof error.code === 'string') {
+    const main = text(record(error.message).value) || text(error.message);
+    const inner = error.innererror;
+    const details = Array.isArray(inner) ? inner : record(inner).errordetails;
+    const messages = (Array.isArray(details) ? details : []).map((entry) => {
+      const detail = record(entry);
+      return { severity: text(detail.severity), code: text(detail.code), text: text(detail.message) };
+    });
+    if (!messages.some((message) => message.code === error.code)) {
+      messages.unshift({ severity: 'error', code: error.code, text: main });
+    }
+    return { code: error.code, messages };
+  }
+  const code = /<(?:\w+:)?code>([^<]*)<\/(?:\w+:)?code>/.exec(raw)?.[1];
+  if (!code || !/<(?:\w+:)?error[\s>]/.test(raw)) return undefined;
+  return { code, messages: [{ severity: 'error', code, text: AdtApiError.extractCleanMessage(raw) }] };
+}
+
+/** `sap-message` response header: one JSON message with details; plain text on some systems. */
+export function parseSapMessageHeader(header: string | undefined): Ui5Message[] {
+  if (!header) return [];
+  const main = record(parseJson(header));
+  if (typeof main.message !== 'string') return [{ severity: '', code: '', text: header }];
+  const all = [main, ...(Array.isArray(main.details) ? main.details.map(record) : [])];
+  return all.map((entry) => ({ severity: text(entry.severity), code: text(entry.code), text: text(entry.message) }));
+}
+
+/**
+ * Why SAP, SAP Gateway or the Cloud Connector refused, when the answer proves it. `undefined` means that
+ * the answer came from inside the service or proves nothing.
+ */
+export function classifyUi5Refusal(error: AdtApiError): Ui5ServiceCode | undefined {
+  const body = error.responseBody ?? '';
+  const plain = body.trim().toLowerCase();
+  // "Access denied to system …" is verified in this repository, "… to resource …" is quoted by SAP KBAs.
+  if (/^access denied to (?:system|resource) /.test(plain) && plain.includes('cloud connector')) return 'path_closed';
+  const category = classifySapDomainError(error.statusCode, body, SERVICE_PATH)?.category;
+  if (category === 'gateway-service-not-found' || category === 'icf-service-inactive') return 'service_inactive';
+  const code = parseSapErrorBody(body)?.code;
+  if (code?.startsWith('/IWFND/MED/')) return 'service_inactive';
+  if (error.statusCode === 401) return 'not_authorized';
+  // A repository message is the service's own refusal; every other 403 stopped before it.
+  if (error.statusCode === 403 && !code?.startsWith('/UI5/')) return 'not_authorized';
+  return undefined;
+}
+
+const SERVICE_MESSAGES: Record<Ui5ServiceCode, string> = {
+  service_inactive:
+    'SAP does not offer /UI5/ABAP_REPOSITORY_SRV. Ask Basis to activate it in /IWFND/MAINT_SERVICE and SICF.',
+  path_closed: `The Cloud Connector does not expose ${SERVICE_PATH} with its sub-paths.`,
+  not_authorized: 'SAP refused this user for /UI5/ABAP_REPOSITORY_SRV. Check S_SERVICE and S_DEVELOP (WAPA, SMIM).',
+  service_unclear: 'The answer does not show whether /UI5/ABAP_REPOSITORY_SRV is active and whether the app exists.',
+};
+
+export function ui5ServiceMessage(code: Ui5ServiceCode): string {
+  return SERVICE_MESSAGES[code];
+}
+
+function serviceError(error: unknown): unknown {
+  if (!(error instanceof AdtApiError)) return error;
+  const code = classifyUi5Refusal(error) ?? 'service_unclear';
+  return new Ui5ServiceError(code, error.statusCode, SERVICE_MESSAGES[code]);
+}
+
+/** OData payload `d`, or a refusal: a logon or proxy page with status 200 proves nothing. */
+function odata(resp: AdtResponse): Record<string, unknown> {
+  const d = record(parseJson(resp.body)).d;
+  if (!d || typeof d !== 'object') {
+    throw new Ui5ServiceError('service_unclear', resp.statusCode, SERVICE_MESSAGES.service_unclear);
+  }
+  return d as Record<string, unknown>;
+}
+
+function repositoryPath(appName: string): string {
+  return `${SERVICE_PATH}/Repositories('${encodeURIComponent(appName)}')`;
+}
+
+/**
+ * State of one app. The service document is read first, so that "absent" is said only by a service that
+ * answers. The same read fetches the CSRF token of this service; `beforeWrite` makes sure there is one.
+ */
+export async function readUi5AppState(
+  http: AdtHttpClient,
+  safety: SafetyConfig,
+  appName: string,
+  beforeWrite = false,
+): Promise<Ui5AppState> {
+  checkOperation(safety, OperationType.Read, 'GetUI5AppState');
+  let token = false;
+  try {
+    const service = await http.get(
+      `${SERVICE_PATH}/?$format=json`,
+      { Accept: 'application/json', 'X-CSRF-Token': 'Fetch' },
+      UI5_READ_OPTIONS,
+    );
+    odata(service);
+    token = !!service.headers['x-csrf-token'];
+  } catch (error) {
+    throw serviceError(error);
+  }
+  let state: Ui5AppState;
+  try {
+    const d = odata(
+      await http.get(`${repositoryPath(appName)}?$format=json`, { Accept: 'application/json' }, UI5_READ_OPTIONS),
+    );
+    const info = { name: text(d.Name), package: text(d.Package), description: text(d.Description), info: text(d.Info) };
+    if (info.name.toUpperCase() !== appName.toUpperCase()) {
+      throw new Ui5ServiceError('service_unclear', 200, 'SAP answered for another app name.');
+    }
+    state = { app: 'present', info };
+  } catch (error) {
+    const own404 =
+      error instanceof AdtApiError &&
+      error.statusCode === 404 &&
+      classifyUi5Refusal(error) === undefined &&
+      parseSapErrorBody(error.responseBody ?? '') !== undefined;
+    if (!own404) throw serviceError(error);
+    state = { app: 'absent', absentMayBeStale: error.notFoundMayBeReplayed === true };
+  }
+  // Without a token the transport would fetch one inside the write, where a failure looks like a lost write.
+  if (beforeWrite && !token) await http.fetchCsrfToken(UI5_READ_OPTIONS);
+  return state;
+}
+
+// ─── Writes ─────────────────────────────────────────────────────────
+
+/** One send: a repeated upload could finish after the caller has already read the app back. */
+export const UI5_WRITE_OPTIONS: AdtRequestOptions = {
+  noReplay: true,
+  retryTransientErrors: false,
+  fetchTimeoutMs: 7 * 60_000,
+  // Keeps the archive out of the HTTP debug log.
+  auditPath: `${SERVICE_PATH}/Repositories`,
+};
+
+export interface Ui5Upload {
+  mode: 'create' | 'update';
+  name: string;
+  package: string;
+  description: string;
+  archiveBase64: string;
+  transport?: string;
+  testMode: boolean;
+}
+
+function writeQuery(transport: string | undefined, extra: Record<string, string> = {}): string {
+  return new URLSearchParams({
+    CodePage: "'UTF8'",
+    // Six messages at most: more can exceed the 8 kB response header limit of the Cloud Connector.
+    CondenseMessagesInHttpResponseHeader: 'X',
+    format: 'json',
+    ...(transport ? { TransportRequest: transport } : {}),
+    ...extra,
+  }).toString();
+}
+
+function uploadEntry(upload: Ui5Upload): string {
+  const name = escapeXmlAttr(upload.name);
+  return (
+    '<entry xmlns="http://www.w3.org/2005/Atom"' +
+    ' xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"' +
+    ` xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xml:base="${SERVICE_PATH}">` +
+    `<id>${SERVICE_PATH}/Repositories('${name}')</id><title type="text">Repositories('${name}')</title>` +
+    `<updated>${new Date().toISOString()}</updated>` +
+    '<category term="/UI5/ABAP_REPOSITORY_SRV.Repository"' +
+    ' scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme"/>' +
+    `<link href="Repositories('${name}')" rel="edit" title="Repository"/>` +
+    `<content type="application/xml"><m:properties><d:Name>${name}</d:Name>` +
+    `<d:Package>${escapeXmlAttr(upload.package)}</d:Package>` +
+    `<d:Description>${escapeXmlAttr(upload.description)}</d:Description>` +
+    `<d:ZipArchive>${upload.archiveBase64}</d:ZipArchive><d:Info/></m:properties></content></entry>`
+  );
+}
+
+/** Upload or, with `testMode`, check an archive. The caller has verified app state and package. */
+export async function uploadUi5App(http: AdtHttpClient, safety: SafetyConfig, upload: Ui5Upload): Promise<AdtResponse> {
+  const create = upload.mode === 'create';
+  checkOperation(safety, create ? OperationType.Create : OperationType.Update, 'DeployUI5App');
+  checkUi5Deploy(safety, 'DeployUI5App', upload.transport);
+  // SAP's default is off; without it an upload replaces an app that has another sap.app/id.
+  const query = writeQuery(upload.transport, {
+    SafeMode: 'true',
+    ...(upload.testMode ? { TestMode: 'true' } : {}),
+  });
+  // Header names and values as SAP's own deployment client sends them.
+  const headers = { Accept: 'application/json', type: 'entry', charset: 'UTF8' };
+  const body = uploadEntry(upload);
+  return create
+    ? http.post(`${SERVICE_PATH}/Repositories?${query}`, body, 'application/atom+xml', headers, UI5_WRITE_OPTIONS)
+    : http.put(`${repositoryPath(upload.name)}?${query}`, body, 'application/atom+xml', headers, UI5_WRITE_OPTIONS);
+}
+
+export async function deleteUi5App(
+  http: AdtHttpClient,
+  safety: SafetyConfig,
+  appName: string,
+  transport: string | undefined,
+): Promise<AdtResponse> {
+  checkOperation(safety, OperationType.Delete, 'UndeployUI5App');
+  checkUi5Deploy(safety, 'UndeployUI5App', transport);
+  return http.delete(
+    `${repositoryPath(appName)}?${writeQuery(transport)}`,
+    { Accept: 'application/json' },
+    UI5_WRITE_OPTIONS,
+  );
 }

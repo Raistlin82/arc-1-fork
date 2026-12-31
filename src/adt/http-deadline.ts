@@ -23,6 +23,8 @@ export interface AdtRequestOptions extends RequestDeadlineOptions {
   responseBudget?: DataResponseBudget;
   /** Retain the UTF-8 byte order mark in successful verbatim source responses. */
   preserveUtf8Bom?: boolean;
+  /** Return a successful body as latin1 text, one character per byte. Use with `responseBudget`. */
+  binaryBody?: boolean;
   /** Disable availability/DB-session replays when a mutation may already have completed. */
   retryTransientErrors?: boolean;
   /** Disable only 503 replay; retain rate-limit and DB-session recovery. */

@@ -72,6 +72,8 @@ export interface ServerConfig {
    *  allowDataPreview + data scope). Read-only; see ADR-0014. */
   allowTransportHistoryRead: boolean;
   allowGitWrites: boolean;
+  /** UI5 app deployment through SAPManage; also needs allowWrites and allowTransportWrites. ADR-0019. */
+  allowUi5Deploy: boolean;
   /** Experimental exact-name denylist applied to every SQL/data-preview source and live CDS lineage. */
   blockedDataSources: string[];
   allowedPackages: string[];
@@ -331,6 +333,7 @@ export const DEFAULT_CONFIG: ServerConfig = {
   allowTransportWrites: false,
   allowTransportHistoryRead: false,
   allowGitWrites: false,
+  allowUi5Deploy: false,
   blockedDataSources: [],
   allowedPackages: ['$TMP'],
   allowedTransports: [],

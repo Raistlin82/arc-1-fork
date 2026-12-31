@@ -68,6 +68,7 @@ import {
 } from './tool-registry.js';
 import * as History from './transport-history-input.js';
 import * as Transport from './transport-input.js';
+import { ui5DeployFields } from './ui5-deploy-input.js';
 import { BATCH_CREATE_MAX_OBJECTS } from './write/batch-results.js';
 
 // Re-export the write-type matrix for schema consumers.
@@ -1596,7 +1597,11 @@ export const SAPManageSchema = z
       'flp_add_tile_to_group',
       'flp_delete_catalog',
       'set_api_state',
+      'check_ui5', // UI5_DEPLOY_ACTIONS, spelled out for scripts/validate-action-policy.ts
+      'deploy_ui5',
+      'undeploy_ui5',
     ]),
+    ...ui5DeployFields,
     apiState: z.enum(['RELEASED', 'NOT_RELEASED']).optional(),
     apiVisibility: z
       .array(z.enum(API_RELEASE_VISIBILITIES))

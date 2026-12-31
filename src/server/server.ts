@@ -259,6 +259,7 @@ export function buildAdtConfig(
       allowFreeSQL: config.allowFreeSQL,
       allowTransportWrites: config.allowTransportWrites,
       allowGitWrites: config.allowGitWrites,
+      allowUi5Deploy: config.allowUi5Deploy,
       blockedDataSources: [...config.blockedDataSources],
       allowedPackages: config.allowedPackages,
       allowedTransports: config.allowedTransports,

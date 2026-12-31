@@ -247,6 +247,10 @@ export const ACTION_POLICY: Record<string, ActionPolicy> = {
   'SAPManage.delete_package': { scope: 'write', opType: OperationType.Delete },
   'SAPManage.change_package': { scope: 'write', opType: OperationType.Update },
   'SAPManage.set_api_state': { scope: 'write', opType: OperationType.Update },
+  // UI5 deployment (ADR-0019). The handler also needs the `transports` scope, through allowTransportWrites.
+  'SAPManage.check_ui5': { scope: 'write', opType: OperationType.Update, featureGate: 'ui5-repo' },
+  'SAPManage.deploy_ui5': { scope: 'write', opType: OperationType.Update, featureGate: 'ui5-repo' },
+  'SAPManage.undeploy_ui5': { scope: 'write', opType: OperationType.Delete, featureGate: 'ui5-repo' },
   // CLASSIFICATION BUG FIX: flp_list_* are read operations; previously required write
   'SAPManage.flp_list_catalogs': { scope: 'read', opType: OperationType.Read, featureGate: 'flp' },
   'SAPManage.flp_list_groups': { scope: 'read', opType: OperationType.Read, featureGate: 'flp' },

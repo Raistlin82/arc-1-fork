@@ -886,7 +886,7 @@ export class AdtHttpClient {
 
       // Handle CSRF token refresh on 403 (modifying requests only). Pinned writes resend only on SAP's
       // CSRF challenge, never after a plain authorization 403.
-      const csrfChallenge = response.headers.get('x-csrf-token')?.trim().toLowerCase() === 'required';
+      const csrfChallenge = isCsrfChallenge(response.headers);
       if (
         options?.noReplay !== true &&
         response.status === 403 &&
@@ -1117,7 +1117,10 @@ export class AdtHttpClient {
       if (status === 401) {
         this.notifyUnauthorized(path);
       }
-      throw new AdtApiError(body.slice(0, 500), status, path, body, { sapCache: headers.get('sap-cache-control') });
+      throw new AdtApiError(body.slice(0, 500), status, path, body, {
+        sapCache: headers.get('sap-cache-control'),
+        csrfRequired: isCsrfChallenge(headers),
+      });
     }
 
     // Flatten headers to Record<string, string>
@@ -1653,6 +1656,11 @@ export class AdtHttpClient {
 /** HTTP methods that modify server state and require CSRF token */
 function isModifyingMethod(method: string): boolean {
   return ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method.toUpperCase());
+}
+
+/** SAP refused the token itself, before processing the request. */
+function isCsrfChallenge(headers: Headers): boolean {
+  return headers.get('x-csrf-token')?.trim().toLowerCase() === 'required';
 }
 
 /** A token on an unsuccessful response is not proof of authentication. */

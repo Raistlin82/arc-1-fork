@@ -461,6 +461,7 @@ const CONTENT_KEYS = new Set([
   'messages',
   'shorttexts',
   'parameters',
+  'archive', // UI5 app archive (base64)
 ]);
 /** SAPSearch tadir_lookup `source` routing enum (drives sql-scope escalation), not content. */
 const SOURCE_ROUTING_VALUES = new Set(['adt', 'db', 'both']);
