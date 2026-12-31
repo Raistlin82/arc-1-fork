@@ -101,7 +101,7 @@ const BUDGETS = {
   // +13: arc-1/embed clientCertificate (only cert and key) in the login's own Agent, used by its logoff, then closed.
   // Fork +8: the CSRF challenge is reported on AdtApiError, for writes that are never replayed (ADR-0019).
   // Fork: logon renewal and audit for writes answered with a redirect or 421; rules in unconfirmed-write.ts and non-adt-answer.ts.
-  'src/adt/http.ts': 1713, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
+  'src/adt/http.ts': 1714, // SID and client of the live session (SYSTEM); safe diagnostic path and wire-debug handling for sensitive ADT GETs (#990).
   'tests/unit/adt/http.test.ts': 3013, // Same-cookie logoff must omit SAML Authorization.
   // #817: reject absent CTS documents at the existing list/get parser boundary.
   // Fork +10: lastChanged parsing and removal of objects recorded on the request itself.

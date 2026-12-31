@@ -21,7 +21,6 @@ import {
   listGroups,
   listTiles,
 } from '../adt/flp.js';
-import type { AdtHttpClient } from '../adt/http.js';
 import { checkBeforeProbe } from '../adt/probe-check.js';
 import { changePackage } from '../adt/refactoring.js';
 import { checkOperation, checkPackage, OperationType } from '../adt/safety.js';
@@ -551,11 +550,8 @@ export async function handleSAPManage(
       featureConfig.ui5repo = config.featureUi5Repo as 'auto' | 'on' | 'off';
       featureConfig.flp = config.featureFlp as 'auto' | 'on' | 'off';
 
-      // A refused logon is told for each feature from that one answer, without repeating it. HTTP 403 is no failed
-      // logon: the probe goes on, and says which authorization is missing where.
-      const { result, error } = await checkBeforeProbe(client.http);
-      const refused = result === 'refused' && !(error instanceof AdtApiError && error.statusCode === 403);
-      const http = refused ? ({ get: () => Promise.reject(error) } as unknown as AdtHttpClient) : client.http;
+      // A refused logon is told for each feature from that one answer, without repeating it.
+      const { http } = await checkBeforeProbe(client.http);
       const probed = await probeFeatures(http, featureConfig, config.systemType);
 
       cacheProbedFeatures(probed, !!isPerUserClient || config.ppEnabled);

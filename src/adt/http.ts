@@ -1143,6 +1143,7 @@ export class AdtHttpClient {
       throw new AdtApiError(body.slice(0, 500), status, path, body, {
         sapCache: headers.get('sap-cache-control'),
         csrfRequired: isCsrfChallenge(headers),
+        retryAfter: headers.get('retry-after'),
       });
     }
 

@@ -131,7 +131,7 @@ async function setup() {
   }));
   vi.stubEnv('SAP_BTP_DESTINATION', 'SHARED');
   vi.stubEnv('SAP_BTP_PP_DESTINATION', 'PP');
-  vi.spyOn(probeCheck, 'checkBeforeProbe').mockResolvedValue({ result: 'ok' });
+  vi.spyOn(probeCheck, 'checkBeforeProbe').mockImplementation(async (http) => ({ result: 'ok', http }));
   vi.spyOn(adtFeatures, 'probeFeatures').mockResolvedValue({
     ...featuresOff(),
     abapRelease: '758',

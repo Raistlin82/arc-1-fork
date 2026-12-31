@@ -87,7 +87,7 @@ import { createCachingLayer } from './server-cache.js';
 import { buildServerInstructions } from './server-instructions.js';
 import { closeHttpServer, registerShutdownHandlers } from './shutdown.js';
 import { FileSink } from './sinks/file.js';
-import { startupProbeRetry } from './startup-probe-retry.js';
+import { type ProbeAgain, startupProbeRetry } from './startup-probe-retry.js';
 import { filterToolsByAuthScope } from './tool-auth.js';
 import type { ServerConfig } from './types.js';
 import { startLocalUiServer, type UiServerDeps } from './ui.js';
@@ -523,19 +523,16 @@ export async function runStartupProbe(
   btpConfig?: BTPConfig,
   adtSemaphore?: Semaphore,
   repeated = false,
-): Promise<boolean> {
+): Promise<ProbeAgain> {
   try {
     const adtConfig = buildAdtConfig(config, btpProxy, bearerTokenProvider, undefined, adtSemaphore);
     const careful = new AdtClient({ ...adtConfig, retryUnauthorized: false });
-    const { result } = await checkBeforeProbe(careful.http);
-    if (result === 'ok')
-      return await probeClientFeatures(config, repeated ? careful : new AdtClient(adtConfig), btpConfig);
-    logger.warn(
-      result === 'outage'
-        ? 'Feature probe skipped: SAP is unavailable. A later tool call starts it again.'
-        : 'Feature probe skipped: SAP refused the logon of the startup user. Check its credentials, then restart ARC-1.',
-    );
-    return result === 'outage';
+    const { result, http, message, notBeforeMs = 0 } = await checkBeforeProbe(careful.http);
+    if (message) logger.warn(message);
+    if (result !== 'ok') return result === 'outage' && { notBeforeMs };
+    // Anything but a clean answer does not prove the password: go on with the client that stops.
+    const client = repeated || http !== careful.http ? Object.assign(careful, { http }) : new AdtClient(adtConfig);
+    return await probeClientFeatures(config, client, btpConfig);
   } catch {
     return false; // Continue with the default tool set.
   }

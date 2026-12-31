@@ -6,7 +6,7 @@
  * - HTTP-date (e.g. `"Wed, 12 May 2026 14:30:00 GMT"`)
  *
  * On missing, NaN, malformed, past-date, or negative input, falls back to `fallbackMs`.
- * Always clamps to `[0, 60_000]` ms so a misbehaving gateway can't stall us indefinitely
+ * Always clamps to `[0, maxMs]` (a minute unless the caller does not hold a request open) so a misbehaving gateway can't stall us indefinitely
  * and a too-small/past value can't degenerate into a hot retry loop.
  *
  * Returns `{ delayMs, source }` — `source: 'header' | 'fallback'` lets audit events
@@ -16,8 +16,9 @@
 export function parseRetryAfter(
   header: string | null | undefined,
   fallbackMs: number,
+  maxMs = 60_000,
 ): { delayMs: number; source: 'header' | 'fallback' } {
-  const clamp = (ms: number): number => Math.max(0, Math.min(60_000, ms));
+  const clamp = (ms: number): number => Math.max(0, Math.min(maxMs, ms));
   if (header == null || header === '') {
     return { delayMs: clamp(fallbackMs), source: 'fallback' };
   }

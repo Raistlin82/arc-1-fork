@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getCachedDiscovery, getCachedFeatures, resetCachedFeatures } from '../../../src/handlers/feature-cache.js';
 import { handleSAPManage } from '../../../src/handlers/manage.js';
+import { logger } from '../../../src/server/logger.js';
 import { createServer, runStartupProbe } from '../../../src/server/server.js';
 import { startupProbeRetry } from '../../../src/server/startup-probe-retry.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
@@ -56,6 +57,7 @@ beforeEach(() => {
   sends = 0;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   resetCachedFeatures();
   mockFetch.mockReset();
@@ -106,7 +108,6 @@ it('asks a SAP that stays down with one request, more and more rarely', async ()
 
 it.each([
   ['401', status(401)],
-  ['403', status(403)],
   ['a logon page', logonPage],
   ['a redirect', redirect],
 ])('logs on once, and never again, when SAP refuses the startup user with %s', async (_, refused) => {
@@ -132,6 +133,91 @@ it.each([
     expect(sends).toBe(1);
     sends = 0;
   }
+});
+
+const onlyDiscovery = (answer: () => Response) => (path: string) =>
+  path === '/sap/bc/adt/discovery' ? answer() : healthy(path);
+const warnings = () => vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+it.each([403, 400, 406])('goes on after HTTP %i on the first request: that is no failed logon', async (code) => {
+  for (const over of [{}, { ppEnabled: true }]) {
+    resetCachedFeatures();
+    const warn = warnings();
+    await started(onlyDiscovery(status(code)), over);
+    expect(getCachedFeatures()?.abapRelease).toBe('758');
+    expect(getCachedFeatures()?.abapGit?.available).toBe(true);
+    const said = warn.mock.calls.map(([text]) => text).join('\n');
+    expect(said).toContain(`HTTP ${code}`);
+    expect(said).not.toContain('refused the logon');
+  }
+});
+
+it.each([
+  ['401', status(401)],
+  ['a logon page', logonPage],
+  ['a redirect', redirect],
+])('after such an answer the first refused logon still ends the probe: %s', async (_, refused) => {
+  // HTTP 403 does not prove the password: a gateway in front of SAP can send it.
+  const answer = (path: string) => (path === '/sap/bc/adt/discovery' && sends === 1 ? status(403)() : refused());
+  await started(answer, { ppEnabled: true });
+  expect(sends).toBe(2);
+  sends = 0;
+  answers(answer);
+  const { AdtClient } = await import('../../../src/adt/client.js');
+  const sap = new AdtClient({ baseUrl: config.url, username: 'TEC', password: 'test-only' });
+  await handleSAPManage(sap, config, { action: 'probe' });
+  // One more for a 401: the client of a person tries it with a new session.
+  expect(sends).toBe(refused().status === 401 ? 3 : 2);
+});
+
+it('takes HTTP 429 for an outage and learns SAP later', async () => {
+  const warn = warnings();
+  const { call, after } = await started(status(429));
+  expect(sends).toBe(1);
+  expect(warn.mock.calls.join()).toContain('SAP is unavailable (HTTP 429)');
+  answers(healthy);
+  await after(MINUTE);
+  call();
+  await settle();
+  expect(getCachedFeatures()?.abapRelease).toBe('758');
+});
+
+it.each([
+  ['429 in seconds', 429, () => String(10 * 60)],
+  ['503 as a date', 503, () => new Date(Date.now() + 10 * MINUTE).toUTCString()],
+])('does not come back before the Retry-After of %s', async (_, code, header) => {
+  const { call, after } = await started(() => mockResponse(code, 'x', { 'retry-after': header() }));
+  answers(healthy);
+  sends = 0;
+  for (let minute = 1; minute <= 9; minute++) {
+    await after(MINUTE);
+    call();
+  }
+  expect(sends).toBe(0);
+  await after(2 * MINUTE);
+  call();
+  await settle();
+  expect(getCachedFeatures()?.abapRelease).toBe('758');
+});
+
+it('a short Retry-After does not make the retries more frequent', async () => {
+  const { call, after } = await started(() => mockResponse(429, 'x', { 'retry-after': '1' }));
+  for (let minute = 1; minute <= 60; minute++) {
+    await after(MINUTE);
+    call();
+    await settle();
+  }
+  expect(sends).toBeLessThan(8);
+});
+
+it.each([
+  ['HTTP 401', status(401)],
+  ['a logon page', logonPage],
+  ['a redirect', redirect],
+])('the log names %s as the reason', async (reason, refused) => {
+  const warn = warnings();
+  await started(refused, { ppEnabled: true });
+  expect(warn.mock.calls.join()).toMatch(new RegExp(`refused the logon of the startup user \\(${reason}`));
 });
 
 it('stops at the first refused logon also when the password expires between the check and the probe', async () => {
