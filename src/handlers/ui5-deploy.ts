@@ -10,7 +10,7 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { readBspExact } from '../adt/bsp-file.js';
 import { BSP_OBJECTS_PATH } from '../adt/bsp-path.js';
 import type { AdtClient } from '../adt/client.js';
-import { AdtApiError, AdtNetworkError } from '../adt/errors.js';
+import { AdtApiError, AdtNetworkError, extractExceptionType } from '../adt/errors.js';
 import type { AdtResponse } from '../adt/http.js';
 import { isTransportInWhitelist } from '../adt/safety.js';
 import { getTransport, getTransportInfo } from '../adt/transport.js';
@@ -167,6 +167,16 @@ function checkState(request: Request, state: Ui5AppState): string {
   return state.info.description;
 }
 
+/** ADT itself says that the resource does not exist, and SAP marks the answer as fresh: any other 404 proves nothing. */
+function isMissingResource(error: unknown): boolean {
+  return (
+    error instanceof AdtApiError &&
+    error.statusCode === 404 &&
+    !error.notFoundMayBeReplayed &&
+    extractExceptionType(error.responseBody ?? '') === 'ExceptionResourceNotFound'
+  );
+}
+
 type SecondLook = { present: true; package?: string } | { present: false } | undefined;
 
 /**
@@ -187,7 +197,7 @@ async function lookInRepository(client: AdtClient, app: string): Promise<SecondL
     await readBspExact(client.http, client.safety, app);
     return { present: true };
   } catch (error) {
-    if (error instanceof AdtApiError && error.statusCode === 404) answered = true;
+    if (isMissingResource(error)) answered = true;
     else notKnown(app, 'file store', error);
   }
   return answered ? { present: false } : undefined;

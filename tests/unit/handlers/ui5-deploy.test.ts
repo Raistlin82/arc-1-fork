@@ -4,7 +4,7 @@ import { type SafetyConfig, unrestrictedSafetyConfig } from '../../../src/adt/sa
 import { TempFile } from '../../../src/adt/temp-file.js';
 import { inspectUi5Archive } from '../../../src/adt/ui5-archive.js';
 import { DEFAULT_CONFIG, type ServerConfig } from '../../../src/server/types.js';
-import { FakeUi5Sap, icfInactive, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
+import { FakeUi5Sap, icfInactive, missingResource, pathClosed, sapError } from '../../helpers/fake-ui5-sap.js';
 import { buildZip, sha256, type ZipFiles } from '../../helpers/ui5-zip.js';
 import { AdtClient, mockFetch } from './setup-undici-mock.js';
 
@@ -186,9 +186,19 @@ describe('deploy_ui5', () => {
 
   it('does not create when only the service says "not found" and nothing else answers', async () => {
     sap.searchBroken = true;
-    sap.filesBroken = true;
-    expectNothingSent(await call(upload('deploy_ui5', 'create')), 'app_state_unclear');
-    sap.filesBroken = false;
+    const forbidden = () => new Response('', { status: 403 });
+    // A 404 proves that the name is free only when ADT itself says it, and freshly.
+    const other404 = [
+      () => icfInactive(404),
+      () => pathClosed(404),
+      () => new Response('', { status: 404 }),
+      () => missingResource(APP, {}),
+    ];
+    for (const fault of [forbidden, ...other404]) {
+      sap.filesFault = fault;
+      expectNothingSent(await call(upload('deploy_ui5', 'create')), 'app_state_unclear');
+    }
+    sap.filesFault = undefined;
     expect(await call(upload('deploy_ui5', 'create'))).toMatchObject({ outcome: 'deployed' });
   });
 
@@ -397,6 +407,12 @@ describe('unknown outcome: one send, no second attempt', () => {
       'unknown',
     ],
     [
+      'a page without a type',
+      () => new Response(new TextEncoder().encode('<html><body>x</body></html>'), { status: 200 }),
+      'unexpected_answer',
+      'unknown',
+    ],
+    [
       'a refusal inside the upload',
       () => sapError(403, '/UI5/UI5_REP_LOAD/050', 'No authorization S_DEVELOP'),
       'not_authorized',
@@ -513,6 +529,11 @@ describe('"not found" and "forbidden" before the write', () => {
     ['user refused', () => sapError(403, '/IWFND/CM_CONSUMER/101', 'No authorization'), 'not_authorized'],
     ['404 without evidence', () => new Response('nope', { status: 404 }), 'service_unclear'],
     ['logon page with 200', () => new Response('<html>', { status: 200 }), 'service_unclear'],
+    [
+      'logon page with 200 and its type',
+      () => new Response('<html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      'service_unclear',
+    ],
   ])('%s is never "app absent"', async (_name, fault, code) => {
     sap.serviceFault = fault;
     expectNothingSent(await call(upload('deploy_ui5', 'create')), code);
@@ -657,10 +678,17 @@ describe('archive', () => {
   const zipped = (zip: Buffer) => ({ archive: zip.toString('base64'), archiveSha256: sha256(zip) });
   const many = Object.fromEntries(Array.from({ length: 50_000 }, (_, index) => [`f/${index}.js`, '']));
   const MIB = 1024 * 1024;
+  /** Only the central directory keeps the name: readers that trust the local headers see another file. */
+  const renamed = (from: string, to: string) => {
+    const zip = buildZip(FILES);
+    zip.write(to, zip.indexOf(from));
+    return zip;
+  };
   it.each([
     ['the same path twice', () => buildZip(FILES, { twice: 'index.html' }), 'archive_invalid', 'same path twice'],
     ['paths that differ only in case', () => buildZip({ ...FILES, 'Index.html': 'x' }), 'archive_invalid', 'in case'],
     ['an encrypted file', () => buildZip(FILES, { flags: 0x0801 }), 'archive_invalid', 'Encrypted'],
+    ['another name in the local header', () => renamed('index.html', 'indeX.html'), 'archive_invalid', 'local header'],
     ['a symbolic link', () => buildZip(FILES, { modes: { 'index.html': 0o120777 } }), 'archive_invalid', 'link'],
     ['more than 50,000 files', () => buildZip({ ...many, 'manifest.json': manifest() }), 'archive_too_large', '50000'],
     [

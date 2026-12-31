@@ -55,6 +55,7 @@ export interface Ui5ArchiveContent {
 
 interface Entry {
   name: string;
+  rawName: Buffer;
   method: number;
   crc: number;
   packed: number;
@@ -123,6 +124,7 @@ async function readDirectory(zip: TempFile): Promise<{ entries: Entry[]; start: 
     if (directory.readUInt16LE(at + 8) & 1) invalid('Encrypted archives are not supported.');
     const entry: Entry = {
       name: directory.toString('utf8', at + DIRECTORY_ENTRY_BYTES, nameEnd),
+      rawName: directory.subarray(at + DIRECTORY_ENTRY_BYTES, nameEnd),
       method: directory.readUInt16LE(at + 10),
       crc: directory.readUInt32LE(at + 16),
       packed: directory.readUInt32LE(at + 20),
@@ -188,8 +190,14 @@ async function checkContent(source: ReadAhead, entry: Entry, directoryStart: num
   if (entry.local + LOCAL_FILE_BYTES > directoryStart) invalid('The archive has a missing file.');
   const header = await source.read(entry.local, LOCAL_FILE_BYTES);
   if (header.readUInt32LE(0) !== LOCAL_FILE) invalid('The archive has a missing file.');
-  const start = entry.local + LOCAL_FILE_BYTES + header.readUInt16LE(26) + header.readUInt16LE(28);
+  const nameBytes = header.readUInt16LE(26);
+  const start = entry.local + LOCAL_FILE_BYTES + nameBytes + header.readUInt16LE(28);
   if (start + entry.packed > directoryStart) invalid('The archive has a missing file.');
+  // A reader that trusts the local header would take another file, or another content, than the one checked here.
+  const name = await source.read(entry.local + LOCAL_FILE_BYTES, nameBytes);
+  if (!name.equals(entry.rawName) || header.readUInt16LE(8) !== entry.method || header.readUInt16LE(6) & 1) {
+    invalid('The local header of a file does not match the archive directory.');
+  }
   try {
     // Most files are small: a stream for each of 50,000 would take most of the time.
     const small = entry.packed <= SMALL_FILE_BYTES && entry.unpacked <= SMALL_FILE_BYTES;
