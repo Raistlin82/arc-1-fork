@@ -11,6 +11,10 @@ export interface ZipOptions {
   modes?: Record<string, number>;
   /** Uncompressed size to declare by path, instead of the real one. */
   declared?: Record<string, number>;
+  /** Four stray bytes before this file; the number of files means before the directory. */
+  gapBefore?: number;
+  /** Sizes and checksum repeated after each file, with or without a signature. */
+  descriptors?: 'signed' | 'plain' | 'wrong';
   /** Written again at the end, under the same name. */
   twice?: string;
 }
@@ -21,19 +25,31 @@ export function buildZip(files: ZipFiles, options: ZipOptions = {}): Buffer {
   let offset = 0;
   const list = Object.entries(files);
   if (options.twice) list.push([options.twice, files[options.twice]!]);
-  for (const [path, value] of list) {
+  const stray = (index: number) => {
+    if (options.gapBefore !== index) return;
+    locals.push(Buffer.from('gap!'));
+    offset += 4;
+  };
+  for (const [index, [path, value]] of list.entries()) {
+    stray(index);
     const name = Buffer.from(path, 'utf8');
     const data = Buffer.isBuffer(value) ? value : Buffer.from(value, 'utf8');
     const packed = options.stored ? data : deflateRawSync(data);
     const common = Buffer.alloc(26);
     common.writeUInt16LE(20, 0);
-    common.writeUInt16LE(options.flags ?? 0x0800, 2);
+    common.writeUInt16LE((options.flags ?? 0x0800) | (options.descriptors ? 8 : 0), 2);
     common.writeUInt16LE(options.stored ? 0 : 8, 4);
     common.writeUInt32LE(crc32(data), 10);
     common.writeUInt32LE(packed.length, 14);
     common.writeUInt32LE(options.declared?.[path] ?? data.length, 18);
     common.writeUInt16LE(name.length, 22);
-    const local = Buffer.concat([Buffer.from('504b0304', 'hex'), common, name, packed]);
+    const after = options.descriptors
+      ? [
+          ...(options.descriptors === 'plain' ? [] : [Buffer.from('504b0708', 'hex')]),
+          options.descriptors === 'wrong' ? Buffer.alloc(12, 1) : common.subarray(10, 22),
+        ]
+      : [];
+    const local = Buffer.concat([Buffer.from('504b0304', 'hex'), common, name, packed, ...after]);
     const tail = Buffer.alloc(14);
     tail.writeUInt32LE(((options.modes?.[path] ?? 0) << 16) >>> 0, 6);
     tail.writeUInt32LE(offset, 10);
@@ -42,6 +58,7 @@ export function buildZip(files: ZipFiles, options: ZipOptions = {}): Buffer {
     locals.push(local);
     offset += local.length;
   }
+  stray(list.length);
   const central = Buffer.concat(directory);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);

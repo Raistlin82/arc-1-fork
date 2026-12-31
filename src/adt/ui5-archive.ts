@@ -7,6 +7,7 @@
 
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setImmediate } from 'node:timers/promises';
 import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
 import type { TempFile } from './temp-file.js';
 
@@ -23,6 +24,7 @@ const MAX_FILE_RATIO = 200;
 const RATIO_FREE_BYTES = MIB;
 const MAX_DIRECTORY_BYTES = 16 * MIB;
 const SMALL_FILE_BYTES = MIB;
+const MAX_BLOCK_MS = 20;
 
 /** SAP reads these at the root of the archive to recognise more file types; it does not say whether it keeps them. */
 const TYPE_LISTS = new Set(['.ui5repositorytextfiles', '.ui5repositorybinaryfiles']);
@@ -30,6 +32,7 @@ const TYPE_LISTS = new Set(['.ui5repositorytextfiles', '.ui5repositorybinaryfile
 const END_OF_DIRECTORY = 0x06054b50;
 const DIRECTORY_ENTRY = 0x02014b50;
 const LOCAL_FILE = 0x04034b50;
+const DATA_DESCRIPTOR = 0x08074b50;
 const END_OF_DIRECTORY_BYTES = 22;
 const DIRECTORY_ENTRY_BYTES = 46;
 const LOCAL_FILE_BYTES = 30;
@@ -99,6 +102,7 @@ async function readDirectory(zip: TempFile): Promise<{ entries: Entry[]; start: 
     }
   }
   if (end < 0) invalid('The archive is not a complete ZIP file.');
+  if (tail.readUInt16LE(end + 20) !== 0) invalid('The archive has a comment. Remove it.');
   const count = tail.readUInt16LE(end + 10);
   const bytes = tail.readUInt32LE(end + 12);
   const start = tail.readUInt32LE(end + 16);
@@ -186,7 +190,7 @@ interface Measured {
 }
 
 /** Unpack one file only to compare its real size and checksum with the declared ones, which can lie. */
-async function checkContent(source: ReadAhead, entry: Entry, directoryStart: number): Promise<void> {
+async function checkContent(source: ReadAhead, entry: Entry, next: number, directoryStart: number): Promise<void> {
   if (entry.local + LOCAL_FILE_BYTES > directoryStart) invalid('The archive has a missing file.');
   const header = await source.read(entry.local, LOCAL_FILE_BYTES);
   if (header.readUInt32LE(0) !== LOCAL_FILE) invalid('The archive has a missing file.');
@@ -198,6 +202,7 @@ async function checkContent(source: ReadAhead, entry: Entry, directoryStart: num
   if (!name.equals(entry.rawName) || header.readUInt16LE(8) !== entry.method || header.readUInt16LE(6) & 1) {
     invalid('The local header of a file does not match the archive directory.');
   }
+  await checkEnd(source, entry, start + entry.packed, next, (header.readUInt16LE(6) & 8) !== 0);
   try {
     // Most files are small: a stream for each of 50,000 would take most of the time.
     const small = entry.packed <= SMALL_FILE_BYTES && entry.unpacked <= SMALL_FILE_BYTES;
@@ -208,6 +213,25 @@ async function checkContent(source: ReadAhead, entry: Entry, directoryStart: num
     if (!/^Z_|^ERR_ZLIB|^ERR_BUFFER_TOO_LARGE/.test(String((error as NodeJS.ErrnoException).code))) throw error;
   }
   invalid('A file of the archive is damaged, or has a false size.');
+}
+
+/** A file ends where the next one begins: only its own data descriptor may stand between them. */
+async function checkEnd(source: ReadAhead, entry: Entry, end: number, next: number, described: boolean): Promise<void> {
+  const length = next - end;
+  if (length === 0 && !described) return;
+  if (described && (length === 12 || length === 16)) {
+    const bytes = await source.read(end, length);
+    const values = bytes.subarray(length - 12);
+    if (
+      (length === 12 || bytes.readUInt32LE(0) === DATA_DESCRIPTOR) &&
+      values.readUInt32LE(0) === entry.crc &&
+      values.readUInt32LE(4) === entry.packed &&
+      values.readUInt32LE(8) === entry.unpacked
+    ) {
+      return;
+    }
+  }
+  invalid('The archive has bytes outside the files of its directory.');
 }
 
 async function measureSmall(source: ReadAhead, entry: Entry, start: number): Promise<Measured> {
@@ -251,7 +275,17 @@ export async function inspectUi5Archive(zip: TempFile): Promise<Ui5ArchiveConten
     invalid('The archive has a .Ui5RepositoryIgnore file, which hides files from the upload. Leave them out instead.');
   }
   const source = new ReadAhead(zip);
-  for (const entry of entries) await checkContent(source, entry, start);
+  const inOrder = [...entries].sort((a, b) => a.local - b.local);
+  if (inOrder[0]?.local !== 0) invalid('The archive has bytes outside the files of its directory.');
+  let turn = performance.now();
+  for (const [index, entry] of inOrder.entries()) {
+    await checkContent(source, entry, inOrder[index + 1]?.local ?? start, start);
+    // Small files are unpacked at once and come from one read: without a pause they would stop every other call.
+    if (performance.now() - turn > MAX_BLOCK_MS) {
+      await setImmediate();
+      turn = performance.now();
+    }
+  }
   const isControl = (file: string) => TYPE_LISTS.has(file.toLowerCase());
   return { files: files.filter((file) => !isControl(file)), controlFiles: files.filter(isControl) };
 }
