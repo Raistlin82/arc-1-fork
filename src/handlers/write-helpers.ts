@@ -55,6 +55,7 @@ import {
   serverDrivenUnavailableMessage,
   updateServerDrivenObjectSource,
 } from '../adt/server-driven.js';
+import type { ServiceBindingService } from '../adt/service-binding-update.js';
 import type { StoredEnvelope } from '../adt/stored-envelope.js';
 import { tableIndexParentUrl } from '../adt/table-index.js';
 import type { ResolvedFeatures, SystemType } from '../adt/types.js';
@@ -691,7 +692,8 @@ function buildCreateXmlBody(
 </srvd:srvdSource>`;
     case 'SRVB': {
       const serviceDefinition = String(properties?.serviceDefinition ?? '').trim();
-      if (!serviceDefinition) {
+      const services = properties?._services as ServiceBindingService[] | undefined;
+      if (!serviceDefinition && !services) {
         throw new Error('SRVB create/update requires "serviceDefinition" (referenced SRVD name).');
       }
       const categoryRaw = properties?.category;
@@ -708,6 +710,8 @@ function buildCreateXmlBody(
         odataVersion: properties?.odataVersion ? String(properties.odataVersion) : undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
+        services,
       };
       return buildServiceBindingXml(params);
     }

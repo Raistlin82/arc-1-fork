@@ -5,6 +5,7 @@
  * structured XML payloads on create/update.
  */
 
+import { type ServiceBindingService, servicesXml } from './service-binding-update.js';
 import type { StoredEnvelope } from './stored-envelope.js';
 import type { MessageClassMessage } from './types.js';
 import { escapeXmlAttr, getNestedArray, parseXml } from './xml-parser.js';
@@ -109,6 +110,10 @@ export interface ServiceBindingCreateParams {
   language?: string;
   /** ADT "person responsible" (logon user). Omitted when it cannot be an on-prem user name (#636). */
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
+  /** Update only: every stored service and version, instead of `serviceDefinition` and `version`. */
+  services?: ServiceBindingService[];
 }
 
 /**
@@ -674,24 +679,23 @@ export function buildServiceBindingXml(params: ServiceBindingCreateParams): stri
   const category = params.category ?? normalized.category ?? '0';
   // Explicit odataVersion from params takes precedence, then parsed from bindingType
   const odataVersion = params.odataVersion?.trim().toUpperCase() || normalized.odataVersion;
-  const serviceVersion = params.version?.trim() || '0001';
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
-
+  const admin = adminAttributes(params);
+  const services = params.services ?? [
+    {
+      name: params.name,
+      versions: [{ version: params.version?.trim() || '0001', serviceDefinition: params.serviceDefinition }],
+    },
+  ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings"
                      xmlns:adtcore="http://www.sap.com/adt/core"
                      adtcore:description="${escapeXmlAttr(params.description)}"
                      adtcore:name="${escapeXmlAttr(params.name)}"
                      adtcore:type="SRVB/SVB"
-                     adtcore:language="${masterLanguage}"
-                     adtcore:masterLanguage="${masterLanguage}"${responsibleAttr}>
+                     adtcore:language="${admin.masterLanguage}"
+                     adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
-  <srvb:services srvb:name="${escapeXmlAttr(params.name)}">
-    <srvb:content srvb:version="${escapeXmlAttr(serviceVersion)}">
-      <srvb:serviceDefinition adtcore:name="${escapeXmlAttr(params.serviceDefinition)}"/>
-    </srvb:content>
-  </srvb:services>
+${servicesXml(services)}
   <srvb:binding srvb:category="${category}" srvb:type="${escapeXmlAttr(normalized.type)}" srvb:version="${escapeXmlAttr(odataVersion)}">
     <srvb:implementation adtcore:name=""/>
   </srvb:binding>

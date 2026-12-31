@@ -1152,7 +1152,7 @@ describe('SAPWrite handler — DDIC writes', () => {
         '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR></CORRNR><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
       const srvbReadXml = `<?xml version="1.0" encoding="utf-8"?>
 <srvb:serviceBinding xmlns:srvb="http://www.sap.com/adt/ddic/ServiceBindings" xmlns:adtcore="http://www.sap.com/adt/core"
-  adtcore:name="ZSB_TRAVEL_O4" adtcore:type="SRVB/SVB" adtcore:description="Travel binding" srvb:published="false" srvb:bindingCreated="true">
+  adtcore:name="ZSB_TRAVEL_O4" adtcore:type="SRVB/SVB" adtcore:description="Travel binding" adtcore:masterLanguage="EN" srvb:published="false" srvb:bindingCreated="true">
   <adtcore:packageRef adtcore:name="$TMP"/>
   <srvb:services srvb:name="ZSB_TRAVEL_O4">
     <srvb:content srvb:version="0001">

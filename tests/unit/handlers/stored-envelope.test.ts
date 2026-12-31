@@ -20,6 +20,7 @@ const TYPES = [
   { type: 'DOMA', xml: captured('domain-with-fixvalues.xml'), create: { dataType: 'CHAR', length: 1 }, origin: true },
   { type: 'DTEL', xml: captured('dataelement-metadata.xml'), create: { dataType: 'CHAR', length: 1 }, origin: true },
   { type: 'TTYP', xml: captured('tabletype-stringtab.xml'), create: { rowType: 'STRING' }, origin: false },
+  { type: 'SRVB', xml: captured('service-binding.xml'), create: { serviceDefinition: 'ZSD' }, origin: false },
 ];
 
 const sap = new StoredObject();

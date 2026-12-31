@@ -10,6 +10,7 @@ import {
   rewriteKtdDocument,
 } from '../../adt/ddic-xml.js';
 import { checkOperation, OperationType } from '../../adt/safety.js';
+import { serviceBindingServices } from '../../adt/service-binding-update.js';
 import { hasStoredEnvelope, readStoredRoot, requireStoredEnvelope } from '../../adt/stored-envelope.js';
 import { logger } from '../../server/logger.js';
 import { getCachedFeatures } from '../feature-cache.js';
@@ -54,6 +55,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     if (hasStoredEnvelope(type)) {
       const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
       if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
+      if (type === 'SRVB') merged._services = serviceBindingServices(name, root, getMetadataWriteProperties(args));
       merged._stored = requireStoredEnvelope(type, name, root, { cloud, language: config.language });
     }
     const body = buildCreateXml(

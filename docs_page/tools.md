@@ -854,7 +854,7 @@ the operation stops.
 | `bindingType` | string | No | SRVB: binding type (default `ODATA`) |
 | `odataVersion` | string | No | SRVB OData protocol version, `V2` (default) or `V4`; overrides the value inferred from `bindingType`. |
 | `category` | string | No | SRVB: binding category (`0` = UI, `1` = Web API; default `0`) |
-| `version` | string | No | SRVB: service version for binding metadata (default `0001`) |
+| `version` | string | No | SRVB: service version for binding metadata (default `0001` on create). On update it names the stored version to change, required when there are several; ARC-1 does not add or rename versions. |
 | `refObjectType` | string | No | Required for SKTD/KTD create: parent ADT type/subtype such as `DDLS/DF`, `BDEF/BDO`, `SRVD/SRV`, `DEVC/K`, `SMBC/TYP` (Business Configuration Maintenance Object), `RONT/ROT` (SAP Object Type, where SAP supports KTDs on this parent), or `SOD1`/`SOD2` (API package / API package assignment). |
 | `refObjectName` | string | No | SKTD/KTD create: documented parent name; defaults to `name`. |
 | `refObjectDescription` | string | No | SKTD/KTD create: optional parent description. Omitted or blank values leave the XML attribute unset. |
@@ -910,6 +910,11 @@ This writes the BCMO’s KTD. Read the parent’s native JSON with
 **KTD node routing:** Copy a node name from the SAPRead index into a `## <node>` section or `shortTexts[].node`. Exact full IDs take precedence; case-insensitive IDs and names must identify one element. If several elements match, use the exact full ID printed in the error or index. An update merges only the addressed nodes. Create/update responses list changed nodes and headings kept as prose. Use `dryRun=true` to inspect that report before writing. Duplicate-ID documents remain readable through SAPRead, grep, and SAPContext; their read context explains that writes are unavailable because the elements cannot be addressed separately.
 
 Keep edits above the read-only metadata marker in a complete SAPRead result. For a root-only H2 edit, keep that context so the root heading is distinguishable from a visible Markdown title. When only the root has documentation, a bare body without its routing H2 also works. Ordinary unmatched headings remain prose and are reported; a node-shaped typo aborts the update. Prefix a reserved prose heading with one backslash (`\## …`) to keep it inside the current node.
+
+DOMA, DTEL, SRVB and TTYP updates keep SAP's original language and ABAP language version, and the origin
+system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value,
+and when the original language is not the one of the session (`SAP_LANGUAGE`): it would store translated texts as
+the original ones.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,
 read the current editable metadata after acquiring the SAP lock, then merge and
