@@ -87,6 +87,27 @@ dopo una DELETE già confermata da SAP (`SAPWrite delete`, `delete_package`).
 - La risposta si rifiuta dopo aver salvato i cookie: la sessione SAP aperta da quella risposta si chiude.
 - Un invio bloccato non conta più nel limite di `attemptBudget`.
 
+## 5. Una lettura che riceve un rinvio o una pagina non è una risposta
+
+Con la sessione finita a metà, una lettura poteva dire «zero righe», «nessun uso», «non esiste», «nessun errore» o dare
+HTML come sorgente. Ora è un errore, sulle due vie, e la chiamata successiva rifà l'accesso.
+
+| Risposta | Risultato |
+|---|---|
+| Ogni 3xx tranne 304 | errore (via diretta: il GET segue il rinvio, e la pagina di arrivo è un errore) |
+| Pagina di accesso, con qualunque tipo o senza | errore 401 |
+| Altra pagina HTML, anche se comincia con un commento | errore |
+| Corpo vuoto su data preview e where-used | errore |
+| File UI5/BSP, dump, errore Gateway, XSLT in HTML | leggibili; la pagina di errore del dispatcher no |
+| 304 | il sorgente in cache, come prima |
+
+Prove: 31 letture per 5 forme sulle due vie in `http-non-adt-answer.test.ts`. Sei attese esistenti sono
+cambiate, tutte con una pagina al posto della risposta: ENHO su 7.58 e su 7.50, gruppo di tipi, metadati e sorgente PCFN
+(resta un errore, con un altro testo) e le estensioni BDEF (resta «incomplete», ma la ricerca si ferma alla prima pagina).
+
+Controprova di questa parte: senza il controllo dei 3xx 43 rosse, delle pagine 50, della pagina di accesso 8, del corpo
+vuoto 4, dei veri file HTML 2, della pagina del dispatcher 2, del rinnovo dell'accesso 11, dell'arresto delle estensioni una.
+
 ## Controprova
 
 Tolta una correzione alla volta, le prove diventano rosse: rifiuto della risposta 77, rinvii seguiti da `fetch` 28,

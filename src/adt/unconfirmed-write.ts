@@ -1,5 +1,5 @@
 /** Answers to a write (POST, PUT, DELETE) that neither confirm it nor say that SAP rejected it. */
-import { AdtApiError, AdtNetworkError } from './errors.js';
+import { AdtNetworkError } from './errors.js';
 import type { AdtRequestOptions } from './http-deadline.js';
 
 export type UnconfirmedWriteCode = 'SECOND_SEND_BLOCKED' | 'WRITE_REDIRECTED';
@@ -45,21 +45,3 @@ export async function refuseUnconfirmedWrite(
   await response.body?.cancel();
   throw new UnconfirmedWriteError(redirected ? 'WRITE_REDIRECTED' : 'SECOND_SEND_BLOCKED', response.status);
 }
-
-/**
- * HTTP 200 with a logon page outside ADT paths, whose own check is in AdtHttpClient.handleResponse. OData never
- * answers a write with an HTML document; any other service may, so there only the marks of a logon form count.
- */
-export function isLogonAnswer(path: string, response: { statusCode: number; body: string }): boolean {
-  if (response.statusCode !== 200 || path.startsWith('/sap/bc/adt/')) return false;
-  const start = response.body.trimStart().slice(0, 4096);
-  if (!/^<(!doctype html|html)/i.test(start)) return false;
-  return path.startsWith('/sap/opu/') || /sap-system-login|sapsystemlogin|logonform|SAMLRequest/i.test(start);
-}
-
-export const logonAnswerError = (path: string) =>
-  new AdtApiError(
-    'SAP answered the write with its logon page (HTTP 200): authentication required, the write was not carried out.',
-    401,
-    path,
-  );

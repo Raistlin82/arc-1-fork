@@ -167,8 +167,8 @@ export class ExtensionDiscoverySession {
         error instanceof AdtResponseLimitError ||
         error instanceof AdtRequestBudgetError ||
         error instanceof ExtensionProtocolError ||
-        (error instanceof AdtApiError &&
-          ([401, 403, 429].includes(error.statusCode) || (error.statusCode >= 300 && error.statusCode < 400))) ||
+        // Below 400: a redirect, a page or no document in the place of the provider's answer.
+        (error instanceof AdtApiError && ([401, 403, 429].includes(error.statusCode) || error.statusCode < 400)) ||
         Date.now() >= this.options.deadline! ||
         this.options.attemptBudget?.authorizationFailureObserved
       ) {
@@ -259,7 +259,8 @@ export class ExtensionDiscoverySession {
     if (error instanceof ExtensionProtocolError) return 'invalid_provider_response';
     if (error instanceof AdtCsrfBootstrapError) return 'csrf_bootstrap_failed';
     if (error instanceof AdtSafetyError) return 'hidden_read_denied';
-    if (error instanceof AdtApiError) return `http_${error.statusCode}`;
+    if (error instanceof AdtApiError)
+      return error.statusCode < 300 ? 'invalid_provider_response' : `http_${error.statusCode}`;
     if (error instanceof ExtensionStoppedError) return 'optional_phase_stopped';
     return 'provider_read_failed';
   }

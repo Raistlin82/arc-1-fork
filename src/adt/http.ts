@@ -35,19 +35,14 @@ import {
 import { parseRetryAfter } from './http-retry-after.js';
 import { prepareDataPreviewWireBody } from './http-wire-body.js';
 import { legacyContentHandlerFallback, rejectEmptyAdtHtmlResponse } from './legacy-content-handler.js';
+import { isLogonAnswer, rejectNonAdtAnswer } from './non-adt-answer.js';
 import { assertNoUrlDotSegments } from './path-safety.js';
 import { fetchWithAttemptBudget } from './request-attempt-budget.js';
 import { isPinnedTransportAllowed, type MultiTargetWritePolicy } from './safety.js';
 import { hasSecuritySessionCookie, SecuritySessionGate } from './security-session-gate.js';
 import type { Semaphore } from './semaphore.js';
 import { type SessionSystem, sessionSystemOf } from './session-system.js';
-import {
-  isLogonAnswer,
-  isRedirectedWrite,
-  logonAnswerError,
-  refuseUnconfirmedWrite,
-  UnconfirmedWriteError,
-} from './unconfirmed-write.js';
+import { refuseUnconfirmedWrite, UnconfirmedWriteError } from './unconfirmed-write.js';
 import { resolveSapUserAgent } from './user-agent.js';
 
 export type { AdtRequestOptions } from './http-deadline.js';
@@ -479,12 +474,7 @@ export class AdtHttpClient {
         throw new AdtSafetyError('CTS request is not allowed by both server and destination transport policies.');
     }
     throwIfRequestCancelled(options);
-    const send = async () => {
-      const response = await this.requestInner(method, path, body, contentType, extraHeaders, options);
-      if (!isModifyingMethod(method) || !isLogonAnswer(path, response)) return response;
-      this.renewLogon();
-      throw logonAnswerError(path);
-    };
+    const send = () => this.requestInner(method, path, body, contentType, extraHeaders, options);
     const execute = async () => {
       try {
         if (this.config.semaphore) return await this.config.semaphore.run(send, requestBudgetSignal(options));
@@ -549,7 +539,6 @@ export class AdtHttpClient {
   ): Promise<AdtResponse> {
     throwIfRequestCancelled(options);
     const auditPath = options?.auditPath ?? path;
-    const expectBody = method !== 'HEAD';
     // Auto-fetch CSRF token for modifying requests
     if (isModifyingMethod(method) && !this.csrfToken) {
       await this.fetchCsrfToken(withoutResponseBudget(options));
@@ -715,13 +704,7 @@ export class AdtHttpClient {
 
           const retryResp = await this.doFetch(url, method, headers, wireBody, options);
           const retryBody = await readResponseText(retryResp, options);
-          const retryResult = this.handleResponse(
-            retryResp.status,
-            retryResp.headers,
-            retryBody,
-            auditPath,
-            expectBody,
-          );
+          const retryResult = this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
 
           logger.emitAudit({
             timestamp: new Date().toISOString(),
@@ -776,7 +759,7 @@ export class AdtHttpClient {
           errorBody: `503 retry completed (${retryResp.status})`,
         });
 
-        return this.handleResponse(retryResp.status, retryResp.headers, retryBody, auditPath, expectBody);
+        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
       }
 
       // Handle 429 Too Many Requests — emitted by SAP Web Dispatcher, BTP API
@@ -816,7 +799,7 @@ export class AdtHttpClient {
           errorBody: `429 retry completed (${retryResp.status})`,
         });
 
-        return this.handleResponse(retryResp.status, retryResp.headers, retryBody, auditPath, expectBody);
+        return this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
       }
 
       // Handle 401 session timeout — reset session and retry once.
@@ -979,13 +962,7 @@ export class AdtHttpClient {
           const retryResp = await this.doFetch(url, method, fallbackHeaders, wireBody, options);
           const retryBody = await readResponseText(retryResp, options);
 
-          const retryResult = this.handleResponse(
-            retryResp.status,
-            retryResp.headers,
-            retryBody,
-            auditPath,
-            expectBody,
-          );
+          const retryResult = this.handleResponse(method, retryResp.status, retryResp.headers, retryBody, auditPath);
 
           const currentContentType = contentType ?? headers['Content-Type'];
           const negotiated: { accept?: string; contentType?: string } = {};
@@ -1016,7 +993,7 @@ export class AdtHttpClient {
         // No meaningful header change — fall through to normal error handling
       }
 
-      const result = this.handleResponse(response.status, response.headers, responseBody, auditPath, expectBody);
+      const result = this.handleResponse(method, response.status, response.headers, responseBody, auditPath);
 
       logger.emitAudit({
         timestamp: new Date().toISOString(),
@@ -1107,18 +1084,11 @@ export class AdtHttpClient {
   }
 
   /** Handle response: throw on error status, return normalized response */
-  private handleResponse(status: number, headers: Headers, body: string, path: string, expectBody = true): AdtResponse {
+  private handleResponse(method: string, status: number, headers: Headers, body: string, path: string): AdtResponse {
     const contentType = headers.get('content-type')?.toLowerCase();
-    const isDiscovery = ['/sap/bc/adt/core/discovery', '/sap/bc/adt/discovery'].includes(path.split('?', 1)[0]!);
-    if (
-      status === 200 &&
-      path.startsWith('/sap/bc/adt/') &&
-      (contentType?.startsWith('text/html') || isDiscovery) &&
-      looksLikeLoginPage(body)
-    ) {
-      if (this.isCookieAuthMode()) {
-        this.clearCookiesAndMark();
-      }
+    if (isLogonAnswer(status, contentType, body, path, isModifyingMethod(method))) {
+      if (this.isCookieAuthMode()) this.clearCookiesAndMark();
+      else this.renewLogon();
       this.notifyUnauthorized(path);
       throw new AdtApiError(
         'ADT call returned HTML login page — authentication required. If using cookies, they may have expired. If using Basic auth, credentials may be invalid or not authorized for ADT (S_ADT_RES missing). If on an SSO-only system, try SAP_DISABLE_SAML=true or see docs/enterprise-auth.md. Re-run arc-1 after fixing.',
@@ -1128,7 +1098,10 @@ export class AdtHttpClient {
       );
     }
 
-    if (expectBody) rejectEmptyAdtHtmlResponse(status, contentType, body, path);
+    if (method !== 'HEAD') {
+      rejectEmptyAdtHtmlResponse(status, contentType, body, path);
+      rejectNonAdtAnswer(method, status, contentType, body, path);
+    }
 
     if (status >= 400) {
       if (status === 401) {
@@ -1218,7 +1191,7 @@ export class AdtHttpClient {
       const inspectBody = method === 'GET' && !options?.discardResponseBody;
       if (inspectBody && response.status === 200 && !usableCsrfToken(response)) {
         // Discarded bodies cannot be classified; a usable token is still required below.
-        this.handleResponse(response.status, response.headers, await response.text(), path, false);
+        this.handleResponse('HEAD', response.status, response.headers, await response.text(), path);
       }
       // Optional analyses account for control bodies in the same streamed allowance.
       if (options?.responseBudget?.countAllResponses && !response.bodyUsed) await response.arrayBuffer();
@@ -1326,12 +1299,12 @@ export class AdtHttpClient {
   }
 
   /**
-   * SAP redirected a write, maybe because its session ended: the write is not repeated, the next call logs on again.
+   * SAP redirected a request, maybe because its session ended: it is not repeated, the next call logs on again.
    * A stateful session stays as it is, because the unlock needs it; its owner renews when the session closes.
    */
   private renewLogon(): void {
-    this.logonExpired = this.config.sessionType === 'stateful';
-    if (this.logonExpired) return;
+    this.logonExpired = true;
+    if (this.config.sessionType === 'stateful') return;
     // Only a cookie file can be read again: a redirect alone does not prove that SAP_COOKIE_STRING is expired.
     if (this.config.cookieFile) this.clearCookiesAndMark();
     else this.resetSession();
@@ -1531,7 +1504,8 @@ export class AdtHttpClient {
           if (token && token !== 'Required') this.csrfToken = token;
           // Reset before releasing waiters; a slow 401 body must not clear their new session.
           if (resetOnUnauthorized && response.status === 401) this.resetSession();
-          if (isRedirectedWrite(response, isModifyingMethod(method), options)) this.renewLogon();
+          // Without this a read keeps sending the ended session, and is redirected for ever.
+          if (response.status >= 300 && response.status < 400 && response.status !== 304) this.renewLogon();
         } else if (fetchingCsrf) {
           await response.body?.cancel();
           throw new AdtNetworkError('SAP session changed during CSRF bootstrap. Retry the request.');
@@ -1694,25 +1668,4 @@ function isModifyingMethod(method: string): boolean {
 function usableCsrfToken(response: Response): string | undefined {
   const token = response.headers.get('x-csrf-token')?.trim();
   return response.ok && token && token.toLowerCase() !== 'required' ? token : undefined;
-}
-
-/**
- * Distinguish a real SAP logon page from a legitimate HTML response payload.
- *
- * SAP logon pages are full HTML documents that begin with `<!DOCTYPE` / `<html>`
- * or embed a recognizable logon form. Several ADT endpoints (e.g. gateway
- * error log detail at `/sap/bc/adt/gw/errorlog/{type}/{tx}`, dump summaries,
- * dump formatted output) legitimately return HTML *fragments* that start with
- * `<h4>`, `<table>`, `<div>`, etc. — those must not be treated as login
- * redirects.
- */
-function looksLikeLoginPage(body: string): boolean {
-  if (!body) return false;
-  const trimmed = body.trimStart().slice(0, 2048);
-  if (!trimmed) return false;
-  const lower = trimmed.toLowerCase();
-  if (lower.startsWith('<!doctype html') || lower.startsWith('<html')) return true;
-  // Classic SAP logon form markers (SICF logon / Fiori logon).
-  if (/sap-system-login|logonform|sap-ui-bootstrap|sapsystemlogin|sap-logon/i.test(trimmed)) return true;
-  return false;
 }

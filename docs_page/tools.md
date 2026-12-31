@@ -881,6 +881,12 @@ with the SAP logon page is an error 401 too. Reads by POST follow the same rules
 keep their own redirect error.
 The deliberate retries of ARC-1 (session/CSRF, 406/415, and 429/503 where a tool allows them) are unchanged.
 
+**An answer that is not SAP's is an error:** when the session ends or a dispatcher answers in the place of SAP, ARC-1
+used to read a redirect, an HTML page without the HTML type, or an empty query result as "no rows", "no usages", "not
+found" or source code. These are now errors (`SAP sent a redirect (HTTP 302)…`, `SAP sent an HTML page…`, `SAP sent an
+empty body…`), and the next call logs on again. UI5/BSP files, dumps, gateway errors and XSLT sources, which can be
+HTML, stay readable; a UI5 file that contains a SAP logon form is reported as a logon page.
+
 <a id="pre-write-syntax-checks"></a>
 **Pre-write syntax checks.** Pass `checkBeforeWrite=true` to see the outcome, including in
 a preview. ARC-1 checks proposed source on supported `update`, `edit_method`, `edit_unit`,

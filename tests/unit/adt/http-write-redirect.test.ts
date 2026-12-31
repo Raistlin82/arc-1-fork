@@ -113,10 +113,10 @@ describe.each([
     });
   });
 
-  it('a read is unchanged: followed on the direct route only', async () => {
+  it('a read is followed on the direct route only, and is never a success', async () => {
     reply = (_req, res) => void res.writeHead(302, { location: LOCATION }).end();
     if (route === 'direct') await expect(client().get(PATH)).rejects.toMatchObject({ statusCode: 401 });
-    else expect((await client().get(PATH)).statusCode).toBe(302);
+    else await expect(client().get(PATH)).rejects.toMatchObject({ name: 'AdtApiError', statusCode: 302 });
   });
 
   describe('the logon is renewed by the next call, never the write', () => {

@@ -1534,6 +1534,13 @@ A 304 is not a redirect: server-driven saves handle it.
 Test the forward proxy too: undici's proxy agents rewrite the handler they get.
 A new write action needs a row in `write-redirect-table.test.ts`.
 
+### Answers that are not SAP's: redirects, pages and empty bodies (fork)
+
+`src/adt/non-adt-answer.ts` (`isLogonAnswer`, `rejectNonAdtAnswer`), called by `handleResponse` in `src/adt/http.ts`; `tests/unit/adt/http-non-adt-answer.test.ts`.
+Every 3xx except 304, and an HTML page with any content type or none, is an error for reads and writes on `/sap/bc/adt/`, `/sap/opu/` and gCTS; an empty body is one for data preview and where-used.
+Real HTML stays readable on the paths in `HTML_CONTENT` (one UI5/BSP file, dump, gateway error, XSLT); their lists are not in it. A new endpoint that answers with HTML must be added there.
+Direct GETs still follow redirects; the Connectivity route never does. A redirect also renews the logon for the next call, or an ended session is redirected for ever.
+
 ### Nova SAP-note download extension (fork, ADR-0012)
 
 `src/extensions/nova-sap-notes/`, `docs/extensions/nova-sap-notes/abap/` (documentation sample, never installed by ARC-1), `docs_page/nova-sap-notes.md`, `tests/unit/extensions/` — core must never import `src/extensions/`; download only, ≤20 notes, `$`-package check before every call
