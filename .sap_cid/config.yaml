@@ -1,8 +1,8 @@
 ---
 # Job of SAP Continuous Integration and Delivery for Nova ARC-1 (pipeline "Cloud Foundry Environment" 3.0,
-# configuration mode "Source Repository"). It checks and builds the .mtar and leaves it as a DRAFT release of the
-# company copy, which a person checks and publishes. No deployment and no transport node, and of a credential only
-# its name (tests/unit/workflows/sap-cid.test.ts).
+# configuration mode "Source Repository"). It checks and builds the .mtar and uploads it to SAP Cloud Transport
+# Management (product owner, 31/12/2026), instead of the draft release of 22/12/2026. No deployment, and of a credential
+# only its name (tests/unit/workflows/sap-cid.test.ts).
 # Study and decisions: docs/plans/2026-12-22-nova-arc1-package-publication.md.
 stages:
   build:
@@ -16,18 +16,17 @@ stages:
     runFirst:
       command: "npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run lint -- --vcs-enabled=false && npm run validate:policy && npm run check:sizes"
     runLast:
-      command: "node scripts/ci/nova-draft-release.mjs prepare"
+      command: "node scripts/ci/nova-draft-release.mjs check"
   malwareScan:
     # Off: the archive holds only this repository's compiled code (no node_modules), and a scan that times out
     # uses up the 10 build hours per 30 days of the free plan.
     scan: false
   release:
-    # The token is asked for here and not in the build stage, where npm runs the code of the dependencies.
-    _additional:
-      credentialVariables:
-        - name: "NOVA_ARC1_RELEASE_TOKEN"
-          valueSource: "novaarc1release"
-    # The script runs only if it is the one of this commit: earlier stages can leave files in the folder. After a change of
-    # the script, `sha256sum scripts/ci/nova-draft-release.mjs` gives the new value (checked by the test).
-    runFirst:
-      command: "echo '8e7260d4ffa3b96901bbc2629de4fe0ed0cded29bdd5b8433e9e2d94d93d653a  scripts/ci/nova-draft-release.mjs' | sha256sum -c - && node scripts/ci/nova-draft-release.mjs upload"
+    # Puts the .mtar in the queue of the first node in SAP Cloud Transport Management (subaccount nova-devops), as the job of
+    # Nova WOLF does. No deployment here: a person imports it, node by node.
+    cloudTransportManagement:
+      nodeOperation: "upload"
+      # one node per installed Nova ARC-1 (its space and its .mtaext); this one is ours and forwards to the others
+      nodeName: "ARC1_PROVA"
+      # the NAME of the Service Key credential in SAP Continuous Integration and Delivery, never its value
+      credential: "tms-nova-devops-export"

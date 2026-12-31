@@ -204,7 +204,7 @@ describe('shipped mta.yaml resolves through the config parser', () => {
       const staged = readdirSync(join(root, STAGED), { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile())
         .map((entry) => relative(join(root, STAGED), join(entry.parentPath, entry.name)).replaceAll('\\', '/'));
-      expect(staged.sort()).toEqual([...wanted, 'README.md'].sort());
+      expect(staged.sort()).toEqual([...wanted, 'dist/build.json', 'README.md'].sort());
       rmSync(join(root, 'dist'), { recursive: true });
       expect(() => stage(root)).toThrow(/npm run build/);
     } finally {

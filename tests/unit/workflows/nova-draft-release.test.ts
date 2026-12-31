@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isGenerated, prepare, TOKEN_VARIABLE, upload } from '../../../scripts/ci/nova-draft-release.mjs';
+import { check, isGenerated, prepare, TOKEN_VARIABLE, upload } from '../../../scripts/ci/nova-draft-release.mjs';
 
 const TOKEN = ['github', 'pat', 'notARealToken'].join('_');
 const HEAD = 'a'.repeat(40);
@@ -45,6 +45,7 @@ const SERVER = {
   'bin/': '',
   'bin/arc1.js': 'x',
   'bin/start-cf.sh': 'x',
+  'dist/build.json': '{}',
   'dist/index.js': 'x',
   LICENSE: 'x',
   'package.json': '{}',
@@ -180,6 +181,22 @@ describe('prepare', () => {
     writeFileSync(join(root, 'arc1-mcp.mtar'), MTAR);
     prepare(root, log);
     expect(readdirSync(join(root, 'cloudcitransfer'))).toEqual(['arc1-mcp.mtar']);
+  });
+});
+
+describe('check, the gate before the transport', () => {
+  it('says the size and sha256 of a good archive and copies nothing', () => {
+    check(root, log);
+    expect(lines.join('\n')).toContain(SHA256);
+    expect(existsSync(join(root, 'cloudcitransfer'))).toBe(false);
+  });
+
+  it('stops without an archive, and on one that does not say its sources', () => {
+    rmSync(join(root, 'mta_archives'), { recursive: true, force: true });
+    expect(() => check(root, log)).toThrow(/il \.mtar non c’è/);
+    const { 'dist/build.json': _, ...unsaid } = SERVER;
+    writeFileSync(join(root, 'arc1-mcp.mtar'), archive(unsaid));
+    expect(() => check(root, log)).toThrow(/manca dist\/build\.json/);
   });
 });
 

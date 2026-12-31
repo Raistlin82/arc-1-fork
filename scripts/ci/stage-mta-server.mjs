@@ -5,9 +5,10 @@
  * what a CI job writes next to the sources, cannot reach the archive. A new runtime file must be added here.
  * Run by mbt (`before-all` of mta.yaml) after `npm run build`; plain Node, so it is the same on Windows.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { fingerprint } from './build-fingerprint.mjs';
 
 export const STAGED = 'mta-server';
 /** The only file of that folder in the repository; `ignore` in mta.yaml leaves it out of the archive. */
@@ -26,6 +27,8 @@ export function stage(root) {
     if (LAUNCHER.test(file)) cpSync(join(root, 'bin', file), join(target, 'bin', file));
   }
   cpSync(join(root, 'dist'), join(target, 'dist'), { recursive: true });
+  // which sources this package comes from: /health says it (build-fingerprint.mjs)
+  writeFileSync(join(target, 'dist/build.json'), `${JSON.stringify({ fingerprint: fingerprint(root) })}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) stage(process.cwd());

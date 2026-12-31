@@ -1,5 +1,9 @@
 # Nova ARC-1: dove si pubblica il pacchetto e come lo installa nova-install
 
+> **Superato il 31/12/2026 (product owner: «Sì, prova interna»).** Il job non crea più la bozza di release: carica il `.mtar` in SAP
+> Cloud Transport Management, nodo `ARC1_PROVA`. Il token GitHub non serve più. Lo script della bozza resta nel repository, non usato
+> dal job. La procedura è nella guida di Nova WOLF, `docs/deploy/cicd-tms-nova-devops-2026-12-19.md`, §5.7.
+
 Studio del 22/12/2026, per il PO. Decisioni prese: build unica in SAP Continuous Integration and Delivery (CI/CD), niente
 TMS, niente deploy dalla pipeline; il 22/12 il PO ha scelto la **strada A** di questo foglio, scritta in
 `scripts/ci/nova-draft-release.mjs` e `.sap_cid/config.yaml`. La bozza vera, con il token, non è ancora stata provata.

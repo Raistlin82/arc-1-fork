@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /**
  * Used only by the SAP Continuous Integration and Delivery job (.sap_cid/config.yaml), with plain Node and no dependency:
- *   prepare  last command of the Build stage: puts the .mtar in `cloudcitransfer`, the folder SAP hands to later stages;
- *   upload   Release stage, the only one that receives the token: creates a DRAFT release in the company copy.
+ *   check    last command of the Build stage: stops the job on an archive that is not there or holds anything unexpected,
+ *            before the Release stage hands it to SAP Cloud Transport Management;
+ *   prepare, upload   the draft release of 22/12/2026, which the job does not use since 31/12/2026 (transport instead):
+ *            prepare puts the .mtar in `cloudcitransfer`, upload creates a DRAFT release in the company copy with a token.
  * It never publishes and never changes a release, a tag or an asset that exists: a person checks the draft and publishes it.
  * The messages are in Italian because the product owner reads them in the build log.
  *
@@ -27,7 +29,7 @@ const PLACEHOLDER = 'da-creare';
 const MAX_BYTES = 10 * 1024 * 1024;
 const SERVER = 'arc1-mcp-server/data.zip';
 const OUTER = new Set(['META-INF/MANIFEST.MF', 'META-INF/mtad.yaml', 'xs-security.json', SERVER]);
-const NEEDED = ['bin/start-cf.sh', 'dist/index.js', 'package.json', 'package-lock.json'];
+const NEEDED = ['bin/start-cf.sh', 'dist/build.json', 'dist/index.js', 'package.json', 'package-lock.json'];
 /** The files of the server: compiled code, launchers and package data. Anything else stops the job. */
 const ALLOWED = /^(LICENSE|package\.json|package-lock\.json|plugin\.json|prepare\.mjs|bin\/[\w-]+\.(js|sh)|dist\/.+)$/;
 const PRIVATE = /(^|\/)\.|service-key|\.(key|pem|p12|pfx|pse|jks|keystore|mtaext)$/i;
@@ -102,6 +104,15 @@ function checkContent(bytes) {
   refuse([...server.keys()].filter((name) => !ALLOWED.test(name) || PRIVATE.test(name)));
   for (const name of NEEDED) if (!server.has(name)) throw new Error(`nel pacchetto manca ${name}`);
   return server.size;
+}
+
+/** The gate before the transport: unlike `prepare`, no archive is an error, and nothing is copied (one .mtar for SAP to find). */
+export function check(root, log = console.error) {
+  const path = archives(root);
+  if (!path) throw new Error('alla fine dello stage Build il .mtar non c’è: niente da trasportare');
+  const bytes = readFileSync(path);
+  const count = checkContent(bytes);
+  log(`Pacchetto ${basename(path)}: ${bytes.length} byte, sha256 ${digest('sha256', bytes)}, ${count} file controllati`);
 }
 
 export function prepare(root, log = console.error) {
@@ -325,9 +336,9 @@ export async function upload(root, { env = process.env, fetchImpl = fetch, log =
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const action = { prepare, upload }[process.argv[2]];
+  const action = { check, prepare, upload }[process.argv[2]];
   try {
-    if (!action) throw new Error('uso: nova-draft-release.mjs prepare|upload');
+    if (!action) throw new Error('uso: nova-draft-release.mjs check|prepare|upload');
     await action(process.cwd());
   } catch (error) {
     console.error(`ERRORE: ${error.message}`);
