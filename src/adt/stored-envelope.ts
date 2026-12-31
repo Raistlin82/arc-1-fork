@@ -100,3 +100,32 @@ export function requireStoredEnvelope(
     ...(abapLanguageVersion ? { abapLanguageVersion } : {}),
   };
 }
+
+const TEXT_FIELDS = ['description', 'shortLabel', 'mediumLabel', 'longLabel', 'headingLabel'];
+
+/** The call gives a text that SAP would file under the original language. */
+export function hasTexts(args: Record<string, unknown>): boolean {
+  const values = Array.isArray(args.fixedValues) ? (args.fixedValues as Array<{ description?: unknown }>) : [];
+  return TEXT_FIELDS.some((field) => !!args[field]) || values.some((value) => !!value?.description);
+}
+
+/**
+ * Before anything is written: the caller says in which language its texts are, when it is not evident. A text in another
+ * language would become the original one, and translators start from it.
+ */
+export function requireTextLanguage(
+  type: string,
+  name: string,
+  originalLanguage: string,
+  args: Record<string, unknown>,
+  sameAsSession: boolean,
+): void {
+  const original = normalizeAdtLanguage(originalLanguage);
+  const declared = typeof args.language === 'string' ? args.language : undefined;
+  if (declared ? declared === original : sameAsSession || !hasTexts(args)) return;
+  throw new Error(
+    `Cannot update ${type} ${name}: it has original language ${original}, and the texts of this call ` +
+      `${declared ? `are in ${declared}` : 'do not say theirs'}. They would become the original texts. ` +
+      `Nothing was written. Send them in ${original} with language="${original}", or leave the texts out.`,
+  );
+}

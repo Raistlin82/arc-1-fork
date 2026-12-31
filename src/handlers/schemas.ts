@@ -1,10 +1,5 @@
 import { extensionReadFields, validateExtensionReadInput } from './extension-input.js';
-import {
-  batchMessageClassFields,
-  messageClassFields,
-  messageLanguage,
-  validateMessageClassInput,
-} from './message-class-input.js';
+import { batchMessageClassFields, messageClassFields, validateMessageClassInput } from './message-class-input.js';
 
 /**
  * Zod v4 input schemas for all 12 MCP tools.
@@ -872,7 +867,6 @@ export const SAPWriteSchema = z
     deactivateInputHistory: looseOptionalBoolean,
     changeDocument: looseOptionalBoolean,
     ...messageClassFields,
-    language: messageLanguage,
     serviceDefinition: z.string().optional(),
     bindingType: z.string().optional(),
     odataVersion: z.enum(['V2', 'V4']).optional(),

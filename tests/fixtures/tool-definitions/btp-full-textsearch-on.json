@@ -660,6 +660,10 @@
           "type": "boolean",
           "description": "DTEL: enable change document flag"
         },
+        "language": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$"
+        },
         "messages": {
           "type": "array",
           "description": "MSAG: create; update merges by number",

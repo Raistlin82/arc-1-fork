@@ -18,6 +18,7 @@ import {
   OriginalLanguageError,
   readStoredRoot,
   requireStoredEnvelope,
+  requireTextLanguage,
 } from '../../adt/stored-envelope.js';
 import { logger } from '../../server/logger.js';
 import { getCachedFeatures } from '../feature-cache.js';
@@ -57,18 +58,20 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       };
     }
     const cloud = resolveWriteSystemType(config, current) === 'btp';
-    if (cloud && language) throw new Error('MSAG language requires a single on-premise target.');
+    if (cloud && language && type === 'MSAG') throw new Error('MSAG language requires a single on-premise target.');
     const merged = await mergeMetadataWriteProperties(current, type, name, getMetadataWriteProperties(args), cloud);
     if (hasStoredEnvelope(type)) {
       const root = await readStoredRoot(current.http, current.safety, type, objectUrl);
       if (type === 'DOMA') requireDomainFields(name, root, getMetadataWriteProperties(args));
       if (type === 'DTEL') requireDataElementFields(name, root, getMetadataWriteProperties(args));
       if (type === 'SRVB') merged._services = serviceBindingServices(name, root, getMetadataWriteProperties(args));
-      merged._stored = requireStoredEnvelope(type, name, root, {
+      const stored = requireStoredEnvelope(type, name, root, {
         cloud,
         // Nothing but SAP's answer proves that it accepted another language for this session.
         language: originalLanguage ? undefined : normalizeAdtLanguage(config.language),
       });
+      requireTextLanguage(type, name, stored.masterLanguage, args, true);
+      merged._stored = stored;
     }
     const body = buildCreateXml(
       type,
@@ -138,6 +141,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     if (!(error instanceof OriginalLanguageError)) throw error;
     // Nothing was written and the lock is free: do it all again as ADT does, in the language of the object.
     const { originalLanguage } = error;
+    requireTextLanguage(type, name, originalLanguage, args, false);
     return client.withStatefulSession((current) => update(current, originalLanguage), originalLanguage);
   }
 }

@@ -850,7 +850,7 @@ the operation stops.
 | `deactivateInputHistory` | boolean | No | DTEL: `true` disables SAP GUI input history for fields using the data element; `false` does not suppress it |
 | `changeDocument` | boolean | No | DTEL: change document flag |
 | `messages` | array | No | MSAG: message entries (`[{number, shortText}]`) for `create`, `update`, or each `batch_create` entry — `number` is a string of 1–3 digits (`000`–`999`, e.g., `"001"`; SAP pads shorter values to 3 digits) and any other value is refused before the first SAP call, `shortText` is the message text (max 73 chars). On `update` the entries are merged by number: they add or overwrite, and never delete omitted messages |
-| `language` | string | No | Single-target on-premise MSAG only. Uppercase language code such as `DE` or `EN`. Sets the original language on `create` or the text language on a messages-only `update`. Omit to use `SAP_LANGUAGE`. |
+| `language` | string | No | Language of the texts in the call, uppercase such as `DE`. MSAG (single-target on-premise): sets the original language on `create` or the text language on a messages-only `update`; omit to use `SAP_LANGUAGE`. DOMA, DTEL, TTYP and SRVB `update`: required when the call has texts and the original language of the object is not `SAP_LANGUAGE`; it must be that original language. |
 | `deleteMessages` | string[] | No | MSAG update only. Deletes existing message numbers (1–3 digits). Can be combined with `messages` when the numbers are disjoint. |
 | `serviceDefinition` | string | No | SRVB: referenced service definition name (SRVD). Required for SRVB create. |
 | `bindingType` | string | No | SRVB: binding type (default `ODATA`) |
@@ -938,7 +938,9 @@ Keep edits above the read-only metadata marker in a complete SAPRead result. For
 DOMA, DTEL, SRVB and TTYP updates keep SAP's original language and ABAP language version, and the origin
 system where the document carries it. ARC-1 refuses the update when it cannot read or write back a stored value.
 When the original language is not `SAP_LANGUAGE`, ARC-1 updates the object in a session of its original language, as ADT
-does, and says so in the answer: write new texts in that language. It refuses when SAP does not answer in it.
+does. If the call has texts (description, labels, texts of fixed values), it must say with `language` that they are in the
+original language; otherwise ARC-1 refuses before it writes, because they would become the original texts. It also
+refuses when SAP does not answer in that language.
 A domain with fixed value appends (`appendExists: true`) is not updated: SAP does not say which values are its own.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,

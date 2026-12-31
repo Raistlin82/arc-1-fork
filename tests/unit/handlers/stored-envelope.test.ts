@@ -34,17 +34,18 @@ beforeEach(() => {
 });
 
 describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) => {
-  const update = (stored: string, config = {}) => {
+  const update = (stored: string, config = {}, change: Record<string, unknown> = {}) => {
     sap.xml = stored;
     return handleToolCall(createClient(), { ...DEFAULT_CONFIG, username: 'WRITER', ...config }, 'SAPWrite', {
       action: 'update',
       type,
       name: 'ZOBJ',
       description: 'New text',
+      ...change,
     });
   };
-  const refused = async (stored: string, reason: string, config = {}) => {
-    const result = await update(stored, config);
+  const refused = async (stored: string, reason: string, config = {}, change = {}) => {
+    const result = await update(stored, config, change);
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toContain(reason);
     expect(result.content[0]!.text).toContain('Nothing was written');
@@ -72,7 +73,7 @@ describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) =>
       .replace('adtcore:language="EN"', 'adtcore:language="DE"')
       .replace(/(<\w+:(?:text|shortFieldLabel)>)[^<]+/, '$1Deutscher Text');
     sap.byLanguage = { DE: own };
-    const result = await update(german);
+    const result = await update(german, {}, { language: 'DE' });
     expect(result.isError, result.content[0]!.text).toBeUndefined();
     expect(result.content[0]!.text).toContain('original language DE');
     // Nothing is written in the first session; lock, read, write and unlock of the second one are all German.
@@ -89,10 +90,37 @@ describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) =>
   });
 
   it('refuses when SAP does not work in the original language', async () => {
-    await refused(german, 'original language DE');
+    await refused(german, 'original language DE', {}, { language: 'DE' });
     expect(sap.languages.slice(-2)).toEqual(['LOCK DE', 'UNLOCK DE']);
     // Without the language in the answer nothing proves which texts were read.
-    await refused(german.replace(/ adtcore:language="\w+"/, ''), 'original language DE');
+    await refused(german.replace(/ adtcore:language="\w+"/, ''), 'original language DE', {}, { language: 'DE' });
+  });
+
+  it('asks for the language of the texts before it writes them as the originals', async () => {
+    const own = german.replace('adtcore:language="EN"', 'adtcore:language="DE"');
+    sap.byLanguage = { DE: own };
+    await refused(german, 'language="DE"');
+    await refused(german, 'original language DE', {}, { language: 'EN' });
+    // Also from a session of that language: the caller says that the texts are not in it.
+    await refused(own, 'original language DE', { language: 'DE' }, { language: 'EN' });
+    expect(sap.languages).not.toContain('LOCK DE');
+    // On SAP Cloud too.
+    const cloud = { systemType: 'btp' };
+    await refused(german, 'language="DE"', cloud);
+    expect((await update(german, cloud, { language: 'DE' })).isError).toBeUndefined();
+  });
+
+  it('needs no language for a change without texts', async () => {
+    sap.byLanguage = { DE: german.replace('adtcore:language="EN"', 'adtcore:language="DE"') };
+    const change = {
+      DOMA: { length: 2 },
+      DTEL: { length: 2 },
+      TTYP: { rowType: 'INT4' },
+      SRVB: { category: '0' },
+    }[type];
+    const result = await update(german, {}, { ...change, description: undefined });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(rootAttributes(sap.puts[0]!)['adtcore:masterLanguage']).toBe('DE');
   });
 
   it('writes in the original language when the session has it', async () => {
@@ -127,5 +155,31 @@ describe.each(TYPES)('SAPWrite update $type', ({ type, xml, create, origin }) =>
     expect(root).toMatchObject({ 'adtcore:masterLanguage': 'DE', 'adtcore:responsible': 'WRITER' });
     expect(root['adtcore:masterSystem']).toBe(origin ? 'H00' : undefined);
     expect(root).not.toHaveProperty('adtcore:abapLanguageVersion');
+  });
+});
+
+describe('language of the texts', () => {
+  it.each([
+    ['DTEL', 'dataelement-metadata.xml', { shortLabel: 'Short' }],
+    ['DTEL', 'dataelement-metadata.xml', { headingLabel: 'Head' }],
+    ['DOMA', 'domain-with-fixvalues.xml', { fixedValues: [{ low: 'X', description: 'Value' }] }],
+  ])('%s: counts every text of the call (%s)', async (type, file, change) => {
+    sap.xml = captured(file).replace('masterLanguage="EN"', 'masterLanguage="DE"');
+    const args = { action: 'update', type, name: 'ZOBJ', ...change };
+    const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPWrite', args);
+    expect(result.content[0]!.text).toContain('language="DE"');
+    expect(sap.puts).toHaveLength(0);
+  });
+
+  it.each([
+    ['create', 'DOMA'],
+    ['delete', 'DTEL'],
+    ['update', 'TABL'],
+  ])('is not an input of %s %s', async (action, type) => {
+    const args = { action, type, name: 'ZOBJ', language: 'DE', source: 'x', dataType: 'CHAR', length: 1 };
+    const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPWrite', args);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('language requires');
+    expect(sap.calls).toEqual([]);
   });
 });
