@@ -6,17 +6,17 @@ can confirm.
 
 ## 1. Switch and permissions
 
-| Need | Reads (section 2) | `check_ui5`, `deploy_ui5`, `undeploy_ui5` |
+| Need | Reads (section 2) | `upload_ui5`, `check_ui5`, `deploy_ui5`, `undeploy_ui5` |
 |---|---|---|
 | `SAP_ALLOW_UI5_DEPLOY=true` (default `false`) | no | yes |
 | `SAP_ALLOW_WRITES=true`, `SAP_ALLOW_TRANSPORT_WRITES=true` | no | yes, also for `$TMP` |
 | Scopes | `read` | `write` and `transports` |
 | `SAP_ALLOWED_PACKAGES`, per-user package list | no | yes, on the real package |
 | `SAP_ALLOWED_TRANSPORTS` | no | yes |
-| `ARC1_MAX_HTTP_REQUEST_BYTES` | no | raise it (default 100 KiB, maximum 16 MiB) |
+| `ARC1_MAX_HTTP_REQUEST_BYTES` | no | raise it for useful parts: 6 MiB (`6291456`) carries parts of 4 MiB. Default 100 KiB, maximum 16 MiB |
 
 The check without saving is a **write** for permissions. `unattended-writer` has the needed scopes;
-`unattended-reader` does not. Multi-target routes refuse the three actions. With the switch off, the tool
+`unattended-reader` does not. Multi-target routes refuse the four actions. With the switch off, the tool
 list is unchanged and the actions answer `ui5_deploy_disabled`.
 
 ## 2. Reads
@@ -33,7 +33,7 @@ list is unchanged and the actions answer `ui5_deploy_disabled`.
 `sha256` and `size` are those of the bytes received from SAP; nothing is decoded or normalised. A folder answers
 `{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. **`entries[].path` starts with a slash**
 (`/Component.js`); the `path` of a file answer and the paths in an archive do not. `include` takes both forms. A file above
-16 MiB is an error, never a shortened file. An SAP logon page in place of a file is an error, never content.
+16 MiB is an error, never a shortened file: a caller that must save the whole app first cannot do it, so it must not publish and delivers the package by hand. An SAP logon page in place of a file is an error, never content.
 
 ### Service and app state: `SAPRead(type="BSP_DEPLOY", name, format="structured")`
 
@@ -58,23 +58,54 @@ Without `format`, both types answer exactly as before.
 | `mode` — `create` or `update` | required | required | not accepted |
 | `package` | required | required | required |
 | `description` — up to 60 characters | with `create` only | with `create` only | not accepted |
-| `archive` — ZIP, base64, files at the root | required | required | not accepted |
-| `archiveSha256` — of the decoded ZIP | required | required | not accepted |
+| `uploadId` — an archive sent before with `upload_ui5` | this or `archive` | this or `archive` | not accepted |
+| `archive` — small ZIP in the call itself, base64, at most 11 MiB decoded | this or `uploadId` | this or `uploadId` | not accepted |
+| `archiveSha256` — of the whole ZIP, always | required | required | not accepted |
 | `transport` — `SIDK123456` | outside `$` packages | outside `$` packages | outside `$` packages |
 
 `create`: the app must be absent; `package` is where it goes. `update`: the app must exist and `package`
 must equal the one SAP returns; the description stays SAP's. The object type is always `WAPA`.
 There is no argument for SafeMode, retry or force.
 
+### Large archives: `upload_ui5`, up to 100 MiB
+
+The ZIP travels in parts, in order, and waits in a temporary file of the instance. Nothing reaches SAP.
+
+| Argument | First part | Next parts |
+|---|---|---|
+| `name`, `package` | required; checked against the allowed packages before anything is stored | not accepted |
+| `archiveSize` (bytes), `archiveSha256` | required, of the whole ZIP | not accepted |
+| `uploadId` | not accepted | required, from the first answer |
+| `offset` | `0` | the `received` of the last answer |
+| `chunk` — base64, at most 8 MiB decoded | required | required |
+| `chunkSha256` — of the decoded part | required | required |
+
+```json
+{"action":"upload_ui5","app":"ZAPP","outcome":"uploading","changed":"no","code":"ok","sent":false,
+ "uploadId":"…","received":4194304,"archiveSize":73400320,"maxChunkBytes":8388608,"expiresInSeconds":900}
+```
+
+- With the last part `outcome` is `uploaded`: size, hash and content of the ZIP have been checked. If they are wrong,
+  the upload is thrown away and starts again from the first part.
+- **Lost answer:** send the same part again. A part that is already there is confirmed, not added twice.
+- Then call `check_ui5` and `deploy_ui5` with `uploadId`, the same `name`, `package` and `archiveSha256`. The check keeps
+  the archive; a deployment that was sent to SAP discards it, whatever the result. A refusal before the send keeps it.
+- An upload belongs to the caller that started it. It ends after 15 minutes without a call, 60 minutes in all, or when
+  the instance restarts. The same caller may start a new one, which replaces the old.
+- **One at a time per instance.** While one caller uploads, checks, publishes or removes, everyone else is told `busy` at
+  once, with `retryAfterSeconds`, and nothing is stored.
+- **One application instance.** The file is local: with several instances a part can reach another one and get
+  `upload_not_found`.
+
 ## 4. Answers
 
-Every answer is one JSON object in one text block. `isError` is true unless `outcome` is `deployed`,
-`removed` or `checked`.
+Every answer is one JSON object in one text block. `isError` is true only when `outcome` is
+`refused` or `unknown`.
 
 | Field | Meaning |
 |---|---|
 | `action`, `app`, `mode` | what was asked |
-| `outcome` | `deployed`, `removed`, `checked`, `refused`, `unknown` |
+| `outcome` | `deployed`, `removed`, `checked`, `uploading`, `uploaded`, `refused`, `unknown` |
 | `changed` | **the field to decide on**: `yes` SAP confirmed; `no` nothing was saved; `unknown` reread before anything else |
 | `code` | see section 5; `ok` on success |
 | `message` | one sentence |
@@ -118,7 +149,13 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `package_not_allowed`, `transport_not_allowed` | outside the allowed lists |
 | `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
 | `archive_invalid` | not base64, not a ZIP, unsafe path, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside |
-| `archive_hash_mismatch`, `archive_too_large` | |
+| `archive_hash_mismatch`, `archive_too_large` | also an archive that unpacks to more than section 6 allows |
+| `busy` | another upload, check, deployment or removal is running or open; `retryAfterSeconds` |
+| `upload_not_found` | unknown, expired, of another caller, or sent to another instance: start again |
+| `upload_incomplete` | `check_ui5` or `deploy_ui5` before the last part; `received` |
+| `upload_out_of_order` | wrong `offset`; go on from `received` |
+| `chunk_invalid` | the part is empty, too large, not base64 or not the one of `chunkSha256`; the upload stays as it was |
+| `upload_failed` | the instance could not write or read its temporary file |
 | `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` |
 | `package_mismatch`, `package_unreadable` | the first carries `foundPackage`, the real one |
 | `transport_required`, `transport_not_applicable` | |
@@ -153,14 +190,26 @@ outcome is unknown.
 
 | What | Value |
 |---|---|
-| Archive | 11 MiB decoded, 10,000 entries. In base64 it fits the 16 MiB request maximum |
-| All request bodies in flight | 32 MiB per instance: one large archive at a time |
+| Archive in parts | 100 MiB |
+| Archive inside the call | 11 MiB decoded, if `ARC1_MAX_HTTP_REQUEST_BYTES` allows it |
+| One part | 8 MiB decoded; in base64, with the rest of the call, it must fit `ARC1_MAX_HTTP_REQUEST_BYTES` |
+| Files in the archive | 50,000 |
+| Unpacked | 500 MiB in all, 100 MiB per file, and at most 200 times the packed size for a file over 1 MiB. ARC-1 unpacks to count, not to store |
 | Single file read | 16 MiB |
 | Write request to SAP | 7 minutes. **The caller should wait 10 minutes** |
 | Reads before and after | 60 seconds each |
 
-Cloud Connector, Web Dispatcher and SAP have limits of their own, not known here. An archive between
-11 MiB and the caller's own 35 MB cannot go through this path: say so before the approval.
+**Why parts.** One request of 100 MB would be read in full before ARC-1 knows who is calling, and it does not fit the
+512 MB instance. Peak memory measured on this code, one publication, no other load:
+
+| Archive | (a) one large request | (b) parts, temporary file, body to SAP as a stream (prototype of the send) |
+|---|---|---|
+| 11 MiB | 243 MiB | 77 MiB |
+| 35 MiB | 425 MiB | — |
+| 100 MiB | 1,064 MiB (784 with the heap capped at 384) | 78 MiB |
+
+Cloud Connector, Web Dispatcher and SAP have limits of their own, not known here: a large archive can still be refused
+there, and the answer is then `unknown`.
 
 ## 7. Requests to SAP
 
@@ -202,7 +251,7 @@ authorizations already in use. Confirm the minimum with a trace.
 6. Whether the file store returns bytes as uploaded: trailing spaces, lines over 254, CRLF, non-UTF-8, long
    paths, and its media type for `.html`.
 7. Whether an update removes files that are no longer in the archive.
-8. Duration, size limits, and what SAP does after a timeout.
+8. Duration, size limits of Cloud Connector, ICM and SAP with 35 and 100 MB, and what SAP does after a timeout.
 9. Which objects land in the request, and whether the transport check knows an app's lock.
 10. Minimum authorizations; antivirus refusal; the effect of a customer BAdI.
 11. A classic BSP application with the same name: is it reported as absent.
