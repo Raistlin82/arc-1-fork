@@ -3,19 +3,16 @@ import type { DomainInfo } from './types.js';
 
 type StoredAttributes = Pick<DomainInfo, 'outputStyle' | 'ampmFormat' | 'appendExists'>;
 
-/** Attributes without a write input. A missing or unknown value stays absent: an update must not guess it. */
+/** Attributes without a write input. A missing or unknown value is null: an update must not guess it. */
 export function storedDomainAttributes(
   output: Record<string, unknown>,
   values: Record<string, unknown>,
 ): StoredAttributes {
-  const flag = (value: unknown) => (value === 'true' ? true : value === 'false' ? false : undefined);
-  const style = typeof output.style === 'string' && /^\d{2}$/.test(output.style) ? output.style : undefined;
-  const ampmFormat = flag(output.ampmFormat);
-  const appendExists = flag(values.appendExists);
+  const flag = (value: unknown) => (value === 'true' ? true : value === 'false' ? false : null);
   return {
-    ...(style !== undefined ? { outputStyle: style } : {}),
-    ...(ampmFormat !== undefined ? { ampmFormat } : {}),
-    ...(appendExists !== undefined ? { appendExists } : {}),
+    outputStyle: typeof output.style === 'string' && /^\d{2}$/.test(output.style) ? output.style : null,
+    ampmFormat: flag(output.ampmFormat),
+    appendExists: flag(values.appendExists),
   };
 }
 
@@ -28,9 +25,9 @@ export function requireStoredDomainAttributes(
   { outputStyle, ampmFormat, appendExists }: StoredAttributes,
 ) {
   const unread = [
-    ...(outputStyle === undefined ? ['output style'] : []),
-    ...(ampmFormat === undefined ? ['AM/PM format'] : []),
-    ...(appendExists === undefined ? ['append flag'] : []),
+    ...(outputStyle === null ? ['output style'] : []),
+    ...(ampmFormat === null ? ['AM/PM format'] : []),
+    ...(appendExists === null ? ['append flag'] : []),
   ];
   if (unread.length > 0) {
     throw new Error(

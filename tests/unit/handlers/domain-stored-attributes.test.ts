@@ -78,6 +78,16 @@ describe('SAPWrite update DOMA', () => {
     expect(calls).toContain('UNLOCK');
   });
 
+  it('SAPRead always has the three fields, null when SAP does not send them', async () => {
+    stored = SET.replace(/<doma:(style|ampmFormat|appendExists)>[^<]*<\/doma:\1>/g, '');
+    const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });
+    expect(JSON.parse(read.content[0]!.text)).toMatchObject({
+      outputStyle: null,
+      ampmFormat: null,
+      appendExists: null,
+    });
+  });
+
   it('SAPRead shows what SAP stores', async () => {
     stored = SET;
     const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });
