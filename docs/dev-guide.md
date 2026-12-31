@@ -1525,6 +1525,32 @@ Work that exists only in `Raistlin82/arc-1-fork`. Everything here is off or iner
 
 Gotchas: SAP ends **every** test run with 403; only message `/UI5/UI5_REP_LOAD/004` (good) or `/006` (errors) tells it from a refusal. A 404 means "app absent" only after the service document answered and only with an OData error body. The write uses `noReplay`, so its token is fetched from this service just before. `allowUi5Deploy` is optional in `SafetyConfig` and absent refuses, also in `unrestrictedSafetyConfig()`. Bytes need `bodySink` **and** a `responseBudget`: the unbudgeted Connectivity path decodes text. A `streamedBody` needs `noReplay` and always declares its length. Nothing after `request.sent` may answer `sent:false`. The exact read uses a label as `auditPath`, because the transport takes any HTML document under `/sap/bc/adt/` for a logon page. No live evidence yet (FEAT-112).
 
+### SAPRead CHANGED_AT and the ABAP language version (fork)
+
+`src/adt/object-change.ts`, `src/handlers/read.ts`, `tests/unit/handlers/read-changed-at.test.ts` — `abapLanguageVersion` is the raw attribute of the document root, never of a class part; an absent attribute stays absent (never "standard"). Same value as `parseClassMetadata`. Cases: `docs/audit/2026-12-31-versione-linguaggio-e-un-solo-invio.md`; live gaps: FEAT-111
+
+### Unconfirmed writes: `SECOND_SEND_BLOCKED` and `WRITE_REDIRECTED` (fork)
+
+`src/adt/unconfirmed-write.ts` (rules, `UnconfirmedWriteError`), `src/adt/request-attempt-budget.ts` (`singleSend`), `src/adt/http.ts` (`doFetch`, `renewLogon`), `src/handlers/{dispatch,write/batch-results}.ts` (texts); tests `tests/unit/adt/http-{single-send,single-send-callers,write-redirect}.test.ts`, `tests/unit/handlers/write-redirect-table.test.ts`.
+undici's fetch repeats a request by itself on 421 and follows redirects, below `noReplay`; a mocked fetch cannot show it, so test with a real local server.
+The answer is refused in `doFetch` after `storeCookies`, or a context opened by it is never closed.
+A redirect renews the logon for the next call, but a stateful session keeps its cookies: the unlock needs them; its owner renews when the session closes.
+Bounded reads (`attemptBudget`) keep `AdtApiError` with the 3xx status: `extension-discovery.ts` and the live-relations hint read it.
+A 304 on a write is `WRITE_NOT_CONFIRMED`, except where the caller sets `reportsNotModified` (server-driven saves, which add the state of the lock).
+Test the forward proxy too: undici's proxy agents rewrite the handler they get.
+A new write action needs a row in `write-redirect-table.test.ts`.
+
+### Answers that are not SAP's: redirects, pages and empty bodies (fork)
+
+`src/adt/non-adt-answer.ts` (`isLogonAnswer`, `rejectNonAdtAnswer`), called by `handleResponse` in `src/adt/http.ts`; `tests/unit/adt/http-non-adt-answer.test.ts`.
+Every 3xx except 304, and an HTML page with any content type or none, is an error for reads and writes on `/sap/bc/adt/`, `/sap/opu/` and gCTS; an empty body is one for data preview and where-used.
+Real HTML stays readable on the paths in `HTML_CONTENT` (a UI5 `.htm`/`.html` file, a gateway error detail, an XSLT source) and in a UI5 file whose type is not HTML. A new endpoint that answers with HTML must be added there.
+A logon form counts only in a body that begins with HTML and whose type is HTML or missing: sources quote such forms, and a false 401 clears the cookies.
+JSON where the `Accept` asks for something else, an HTML fragment without a type, and a document that begins with `<` in the place of an ABAP or CDS source are errors too. A plain text of a proxy in the place of a source cannot be told apart.
+`src/adt/expected-document.ts` (`documentOf`) is for a resource that always answers with an XML document: an empty body or another root is a `MissingDocumentError`, never "none". Use it per call, not in a parser: SAP does answer some reads with nothing (object transports, package tree, completion, activation).
+An empty source with HTTP 200 is possible in SAP: `handleSAPRead` adds a `[source]` block, `format="editable"` adds `emptySource`, `expand_includes` lists it.
+Direct GETs still follow redirects; the Connectivity route never does. A redirect also renews the logon for the next call, or an ended session is redirected for ever.
+
 ### Nova SAP-note download extension (fork, ADR-0012)
 
 `src/extensions/nova-sap-notes/`, `docs/extensions/nova-sap-notes/abap/` (documentation sample, never installed by ARC-1), `docs_page/nova-sap-notes.md`, `tests/unit/extensions/` — core must never import `src/extensions/`; download only, ≤20 notes, `$`-package check before every call

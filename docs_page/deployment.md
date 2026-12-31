@@ -258,6 +258,7 @@ For any deployment visible to a network, before you open the gate:
     ARC-1 feeds SAP-resident content (source, comments, error text) to the LLM, which then issues the next tool calls under the user's identity — a poisoned ABAP comment is an attack. `SAP_ALLOW_WRITES=false` and a tight `SAP_ALLOWED_PACKAGES` are the controls that hold *regardless of what the model decides*; enabling writes or `*` is a deliberate risk decision, not a convenience.
 
 - [ ] TLS terminated by a reverse proxy or platform (never HTTP on a public port)
+- [ ] `SAP_URL` (or the destination URL) is the final address of SAP: a fixed redirect (301, 302, 307, 308) in front of it, for example from HTTP to HTTPS or to another host, makes every POST, PUT and DELETE fail with `WRITE_REDIRECTED`, including reads that ADT does by POST
 - [ ] `ARC1_API_KEYS` or OIDC / XSUAA configured — never run HTTP mode without Layer A auth
 - [ ] `SAP_ALLOW_WRITES=false` unless you've deliberately enabled writes
 - [ ] `SAP_ALLOWED_PACKAGES` set to a specific allowlist, not `*`

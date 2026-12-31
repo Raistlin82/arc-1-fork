@@ -2,7 +2,9 @@
  * SAPRead type=CHANGED_AT: the last change of an object, one GET of its ADT object document, no source.
  * The undici mock + AdtClient + createClient live in ./setup-undici-mock.ts.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { parseClassMetadata } from '../../../src/adt/xml-parser.js';
 import { DEFAULT_CONFIG } from '../../../src/server/types.js';
 import { mockResponse } from '../../helpers/mock-fetch.js';
 import { createClient, mockFetch } from './setup-undici-mock.js';
@@ -173,5 +175,80 @@ describe('SAPRead type=CHANGED_AT', () => {
     expect(result.isError).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(2);
     mockFetch.mockReset();
+  });
+
+  describe('abapLanguageVersion: the value of SAP as it is, absent when SAP does not send it', () => {
+    const fixture = (path: string) => readFileSync(new URL(`../../fixtures/${path}`, import.meta.url), 'utf8');
+    const probed = (system: string, file: string): string =>
+      JSON.parse(fixture(`probe/${system}/responses/GET__sap_bc_adt_${file}.json`)).body;
+    const root = (attributes: string) =>
+      `<?xml version="1.0" encoding="utf-8"?><intf:abapInterface xmlns:intf="http://www.sap.com/adt/oo/interfaces" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZIF_X" adtcore:type="INTF/OI"${attributes}/>`;
+
+    it.each(['s4hana-2023-onprem-abap-trial', 'abap-platform-2025-onprem-trial'])(
+      'recorded documents of %s: CLAS, FUGR, DTEL and DOMA carry it',
+      (system) => {
+        for (const file of [
+          'oo_classes_CL_ABAP_TYPEDESCR',
+          'functions_groups_SUNI',
+          'ddic_dataelements_MANDT',
+          'ddic_domains_MANDT',
+        ])
+          expect(parseObjectChangeInfo(probed(system, file)).abapLanguageVersion, file).toBe('standard');
+      },
+    );
+
+    it('recorded documents without it (7.50, and an old include): the field is absent, never "standard"', () => {
+      for (const file of ['oo_classes_CL_ABAP_TYPEDESCR', 'functions_groups_SUNI', 'ddic_dataelements_MANDT'])
+        expect(parseObjectChangeInfo(probed('npl-750-sp02-dev-edition', file)), file).not.toHaveProperty(
+          'abapLanguageVersion',
+        );
+      for (const file of ['prog-metadata-npl.xml', 'incl-metadata-a4h.xml'])
+        expect(parseObjectChangeInfo(fixture(`extensions/source/${file}`)), file).not.toHaveProperty(
+          'abapLanguageVersion',
+        );
+    });
+
+    it('SAPRead CHANGED_AT gives it to the caller', async () => {
+      mockFetch.mockReset();
+      mockFetch.mockResolvedValueOnce(
+        mockResponse(200, root(' adtcore:version="active" adtcore:abapLanguageVersion="cloudDevelopment"')),
+      );
+      const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
+        type: 'CHANGED_AT',
+        name: 'ZIF_X',
+        objectType: 'INTF',
+      });
+      expect(JSON.parse(result.content[0]!.text).abapLanguageVersion).toBe('cloudDevelopment');
+    });
+
+    it('a value this server does not know, or an empty one, goes through unchanged', () => {
+      expect(parseObjectChangeInfo(root(' adtcore:abapLanguageVersion="5"')).abapLanguageVersion).toBe('5');
+      expect(parseObjectChangeInfo(root(' adtcore:abapLanguageVersion=""')).abapLanguageVersion).toBe('');
+    });
+
+    it('another prefix for the same namespace reads the same', () => {
+      const xml = root(' adtcore:abapLanguageVersion="keyUser"').replaceAll('adtcore', 'ns0');
+      expect(parseObjectChangeInfo(xml)).toMatchObject({ name: 'ZIF_X', abapLanguageVersion: 'keyUser' });
+    });
+
+    it('the version of a class part does not stand in for the one of the class', () => {
+      const xml =
+        '<class:abapClass xmlns:class="http://www.sap.com/adt/oo/classes" xmlns:adtcore="http://www.sap.com/adt/core" adtcore:name="ZCL_X">' +
+        '<class:include class:includeType="main" adtcore:abapLanguageVersion="cloudDevelopment"/></class:abapClass>';
+      expect(parseObjectChangeInfo(xml)).not.toHaveProperty('abapLanguageVersion');
+    });
+
+    it('gives the same value as the class metadata read', () => {
+      const xml = fixture('xml/class-metadata.xml');
+      for (const document of [
+        xml,
+        xml.replace('abapLanguageVersion="standard"', 'abapLanguageVersion="cloudDevelopment"'),
+        xml.replace('abapLanguageVersion="standard"', 'abapLanguageVersion=""'),
+        xml.replace('adtcore:abapLanguageVersion="standard"', ''),
+      ])
+        expect(parseObjectChangeInfo(document).abapLanguageVersion).toBe(
+          parseClassMetadata(document).abapLanguageVersion,
+        );
+    });
   });
 });

@@ -122,6 +122,8 @@ export class AdtApiError extends AdtError {
    * 7.50 omits the header; 7.58 and 8.16 send "+0".
    */
   notFoundMayBeReplayed?: boolean;
+  /** The 401 stands for a logon page sent with HTTP 200: unlike a real 401, it does not prove that nothing ran. */
+  logonPage?: boolean;
   /** SAP's cache lifetime on a 404, when supplied. */
   readonly sapCacheControl?: string | null;
   /** SAP answered with its CSRF challenge: the request was not processed. */

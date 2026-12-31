@@ -29,6 +29,7 @@ import {
   ui5ServiceMessage,
   uploadUi5App,
 } from '../adt/ui5-repository.js';
+import { UnconfirmedWriteError } from '../adt/unconfirmed-write.js';
 import { logger } from '../server/logger.js';
 import type { ServerConfig } from '../server/types.js';
 import { errorResult, type ToolResult, textResult, toolJson } from './shared.js';
@@ -257,9 +258,20 @@ async function prepare(
   return { description, transport, lockKnown };
 }
 
+/** SAP's own error status, not a page that came with HTTP 200 or a redirect. */
+const isSapRefusal = (error: AdtApiError): boolean => error.statusCode >= 400 && !error.logonPage;
+
 /** What a failed write request proves about SAP. */
 function writeFailure(error: unknown): { code: string; changed: 'no' | 'unknown'; message: string } {
   const unknown = 'Read the app back before doing anything else.';
+  // A redirect, 304 or 421, a page, or a document of another kind: an answer, but not to this request.
+  if (error instanceof UnconfirmedWriteError || (error instanceof AdtApiError && !isSapRefusal(error))) {
+    return {
+      code: 'unexpected_answer',
+      changed: 'unknown',
+      message: `The answer does not show what SAP did. ${unknown}`,
+    };
+  }
   if (!(error instanceof AdtApiError)) {
     const code = error instanceof AdtNetworkError ? 'no_answer' : 'unexpected_answer';
     return { code, changed: 'unknown', message: `SAP did not confirm the request and may still finish it. ${unknown}` };
@@ -545,7 +557,9 @@ async function write(client: AdtClient, config: ServerConfig, request: Request, 
     response = await send(client, request, prepared.description);
   } catch (error) {
     const raw = error instanceof AdtApiError ? (error.responseBody ?? '') : '';
-    const status = error instanceof AdtApiError ? { httpStatus: error.statusCode } : {};
+    const answered = error instanceof AdtApiError || error instanceof UnconfirmedWriteError;
+    const page = error instanceof AdtApiError && error.logonPage;
+    const status = answered ? { httpStatus: page ? 200 : error.statusCode } : {};
     // SAP ends a test run with 403, also when it went well: its own message tells it from a refusal.
     const checked = checking && error instanceof AdtApiError ? checkOutcome(request, config, raw, []) : undefined;
     if (checked) return { ...checked, ...status };

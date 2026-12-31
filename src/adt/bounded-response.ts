@@ -249,7 +249,10 @@ export async function connectivityProxyResponse(
     return new Response(null, { status: response.statusCode, headers });
   }
   if (!bounded) {
-    return new Response(await response.body.text(), { status: response.statusCode, headers });
+    const answer = new Response(await response.body.text(), { status: response.statusCode, headers });
+    // Response calls a text without a type text/plain; SAP, or what answered for it, did not say so.
+    if (!headers.has('content-type')) answer.headers.delete('content-type');
+    return answer;
   }
 
   const contentEncoding = headers.get('content-encoding')?.trim().toLowerCase();

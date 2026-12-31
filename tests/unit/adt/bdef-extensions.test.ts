@@ -177,12 +177,15 @@ describe.each([false, true])('bounded BDEF candidate verification, Connectivity=
     expect(result.providers[0]!.status).toBe('incomplete');
   });
 
-  it('reports an unverifiable HTTP 200 source body as partial coverage', async () => {
-    const { run } = await setup({ source: '<html>unexpected source response</html>' });
+  it.each([
+    ['source body', 'unexpected', 2],
+    ['page, which stops the search', '<html>unexpected source response</html>', 1],
+  ])('reports an unverifiable HTTP 200 %s as partial coverage', async (_label, source, sources) => {
+    const { run } = await setup({ source });
     const result = await run();
     expect(result.nodes).toEqual([]);
     expect(result.providers[0]!.status).toBe('incomplete');
-    expect(result.omissions).toMatchObject({ candidates: 2, sources: 2 });
+    expect(result.omissions).toMatchObject({ candidates: 2, sources });
   });
 
   it.each([401, 403, 429])('stops subsequent candidates after terminal HTTP %s', async (status) => {

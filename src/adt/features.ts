@@ -58,6 +58,13 @@ interface ProbeOutcome {
   reason?: string;
 }
 
+/** These resources always answer with a document: HTTP 200 with nothing is no proof of a feature or a permission. */
+function answeredProbe(body: string): ProbeOutcome {
+  return body.trim()
+    ? { available: true }
+    : { available: false, reason: 'cannot determine availability from an empty answer' };
+}
+
 /** Resolve a single feature based on its mode */
 function resolveFeature(mode: FeatureMode, probeOutcome: ProbeOutcome, id: string, description: string): FeatureStatus {
   if (mode === 'on') {
@@ -111,8 +118,9 @@ export async function probeFeatures(
     Promise.all(
       probesToRun.map(async (probe) => {
         try {
-          await client.get(probe.endpoint, undefined, { ...request, probe: true });
-          return classifyFeatureProbeStatus(probe.id, 200);
+          const { body } = await client.get(probe.endpoint, undefined, { ...request, probe: true });
+          const answered = answeredProbe(body);
+          return answered.available ? classifyFeatureProbeStatus(probe.id, 200) : { id: probe.id, ...answered };
         } catch (err) {
           if (err instanceof AdtApiError) {
             if (err.statusCode < 400)
@@ -497,9 +505,7 @@ async function probeSearchAccess(
       undefined,
       { ...request, probe: true },
     );
-    if (resp.statusCode < 400) {
-      return { available: true };
-    }
+    if (resp.statusCode < 400) return answeredProbe(resp.body);
     return classifyAuthProbeError(resp.statusCode, 'search');
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'statusCode' in err) {
@@ -518,9 +524,7 @@ async function probeTransportAccess(
       ...request,
       probe: true,
     });
-    if (resp.statusCode < 400) {
-      return { available: true };
-    }
+    if (resp.statusCode < 400) return answeredProbe(resp.body);
     return classifyAuthProbeError(resp.statusCode, 'transport');
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'statusCode' in err) {

@@ -45,44 +45,59 @@ export class RequestAttemptBudget {
 }
 
 /**
- * Dispatcher for one fetch that must reach SAP once. Fetch repeats a request by itself on 421 (Misdirected
- * Request), below every retry switch; the second send fails here, so the outcome stays "unknown".
+ * Let one send through. Fetch sends a request again by itself on 421 (Misdirected Request), below every retry
+ * switch of the client: a write (POST, PUT, DELETE) stops there, and `misdirected` gives SAP's first answer.
  */
-function singleSendDispatcher(base: Dispatcher): Dispatcher {
+function singleSend(base: Dispatcher): {
+  dispatcher: Dispatcher;
+  misdirected: (error: unknown) => Response | undefined;
+} {
+  const blocked = new Error('Second send of a write blocked.');
   let sent = false;
-  return base.compose((dispatch) => (options, handler) => {
-    if (sent) {
-      throw Object.assign(new Error('SAP answered 421 and the request was not sent again.'), {
-        code: 'SECOND_SEND_BLOCKED',
-      });
-    }
+  let first: Response | undefined;
+  const dispatcher = base.compose((dispatch) => (options, handler) => {
+    if (sent) throw blocked;
     sent = true;
-    return dispatch(options, handler);
+    // Plain, writable members: the proxy agents of undici replace onResponseStart on the handler they get.
+    const watched: Dispatcher.DispatchHandler = Object.create(handler);
+    watched.onResponseStart = function (...args) {
+      const [, status, headers] = args;
+      if (status === 421) {
+        first = new Response(null, { status });
+        for (const [key, value] of Object.entries(headers))
+          for (const item of [value ?? []].flat()) first.headers.append(key, item);
+      }
+      return handler.onResponseStart?.apply(this, args);
+    };
+    return dispatch(options, watched);
   });
-}
-
-/** The dispatcher option of one fetch; writes that must not be repeated get one that sends once. */
-export function sendDispatcher(
-  base: Dispatcher | undefined,
-  modifying: boolean,
-  options?: AdtRequestOptions,
-): { dispatcher?: Dispatcher } {
-  if (modifying && (options?.noReplay || options?.retryTransientErrors === false)) {
-    return { dispatcher: singleSendDispatcher(base ?? getGlobalDispatcher()) };
-  }
-  return base ? { dispatcher: base } : {};
+  const misdirected = (error: unknown) =>
+    error instanceof TypeError && error.cause === blocked ? (first ?? new Response(null, { status: 421 })) : undefined;
+  return { dispatcher, misdirected };
 }
 
 /** Count below Fetch's internal 421 replay; preserve the existing dispatcher/TLS configuration. */
-export async function fetchWithAttemptBudget(url: string, init: RequestInit, budget?: RequestAttemptBudget) {
-  if (!budget) return fetch(url, init);
-  const dispatcher = (init.dispatcher ?? getGlobalDispatcher()).compose((dispatch) => (options, handler) => {
-    budget.consume();
-    return dispatch(options, handler);
-  });
+export async function fetchWithAttemptBudget(
+  url: string,
+  init: RequestInit,
+  budget: RequestAttemptBudget | undefined,
+  modifying: boolean,
+) {
+  let dispatcher = init.dispatcher;
+  if (budget) {
+    dispatcher = (dispatcher ?? getGlobalDispatcher()).compose((dispatch) => (options, handler) => {
+      budget.consume();
+      return dispatch(options, handler);
+    });
+  }
+  // Outermost, so that a blocked second send is not charged to the budget.
+  const single = modifying ? singleSend(dispatcher ?? getGlobalDispatcher()) : undefined;
+  dispatcher = single?.dispatcher ?? dispatcher;
   try {
-    return await fetch(url, { ...init, dispatcher });
+    return await fetch(url, dispatcher ? { ...init, dispatcher } : init);
   } catch (error) {
+    const misdirected = single?.misdirected(error);
+    if (misdirected) return misdirected;
     // Fetch wraps dispatcher errors. Keep exhaustion typed and non-retryable for partial-result policy.
     if (error instanceof TypeError && error.cause instanceof AdtRequestBudgetError) throw error.cause;
     throw error;

@@ -333,7 +333,7 @@ describe('SAPWrite handler — DDIC writes', () => {
           if (method === 'POST' && String(url).includes('_action=LOCK')) {
             return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
           }
-          return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+          return Promise.resolve(mockResponse(200, '<domain name="ZDOMAIN"/>', { 'x-csrf-token': 'T' }));
         },
       );
 
@@ -978,7 +978,7 @@ describe('SAPWrite handler — DDIC writes', () => {
           if (method === 'POST' && String(url).includes('_action=LOCK')) {
             return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
           }
-          return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+          return Promise.resolve(mockResponse(200, '<wbobj name="ZSTATUS"/>', { 'x-csrf-token': 'T' }));
         },
       );
 
@@ -2723,7 +2723,7 @@ define role ZTEST_DCL {
           return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
         }
         if (method === 'PUT') putBody = String(opts?.body ?? '');
-        return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+        return Promise.resolve(mockResponse(200, '<wbobj name="ZSTATUS"/>', { 'x-csrf-token': 'T' }));
       });
 
       const result = await handleToolCall(createClient(), { ...DEFAULT_CONFIG, username: 'SRAHEMI' }, 'SAPWrite', {

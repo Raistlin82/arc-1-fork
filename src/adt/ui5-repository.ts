@@ -146,7 +146,7 @@ export function classifyUi5Refusal(error: AdtApiError): Ui5ServiceCode | undefin
   const plain = body.trim().toLowerCase();
   // "Access denied to system …" is verified in this repository, "… to resource …" is quoted by SAP KBAs.
   if (/^access denied to (?:system|resource) /.test(plain) && plain.includes('cloud connector')) return 'path_closed';
-  if (error.statusCode === 401) return 'not_authorized';
+  if (error.statusCode === 401 && !error.logonPage) return 'not_authorized';
   const sap = parseSapErrorBody(body);
   // One message of the repository is enough to know that the service was reached.
   if (sap?.messages.some((message) => message.code.startsWith('/UI5/'))) return undefined;

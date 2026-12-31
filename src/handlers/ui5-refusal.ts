@@ -25,7 +25,7 @@ export function invalid(message: string): never {
 
 /** Short reason of a failure: safe to return and to log, unlike the text of SAP or of the network stack. */
 export function causeOf(error: unknown): string {
-  if (error instanceof AdtApiError) return `HTTP ${error.statusCode}`;
+  if (error instanceof AdtApiError) return error.logonPage ? 'logon page' : `HTTP ${error.statusCode}`;
   if (error instanceof Ui5ServiceError) return error.code;
   if (error instanceof AdtNetworkError) {
     if (error.isTimeout) return 'timeout';

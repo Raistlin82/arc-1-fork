@@ -16,6 +16,8 @@ export interface AdtRequestOptions extends RequestDeadlineOptions {
   streamedBody?: StreamedBody;
   /** Scoped mutations must not replay for auth, CSRF, negotiation or availability errors. */
   noReplay?: boolean;
+  /** The caller reads the status of its write and reports a 304 itself, for example with the state of the lock. */
+  reportsNotModified?: boolean;
   /** Override the 120-second per-fetch cap for a known long-running ADT operation. */
   fetchTimeoutMs?: number;
   /** Optional ADT subresource: handled 404s may be logged at debug level. */

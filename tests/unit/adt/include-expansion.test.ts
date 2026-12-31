@@ -481,7 +481,7 @@ describe('expandIncludes', () => {
   });
 
   it('stops at the block limit', async () => {
-    const { read, reads } = reader({ Z1: '', Z2: '', Z3: '' });
+    const { read, reads } = reader({ Z1: 'x = 1.', Z2: '', Z3: '' });
     const result = await expandIncludes(prog('INCLUDE z1.\nINCLUDE z2.\nINCLUDE z3.'), read, {
       limits: { maxBlocks: 2 },
     });

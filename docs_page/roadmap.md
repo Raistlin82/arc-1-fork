@@ -1610,9 +1610,13 @@ verified only with mocks. For a class it gives the latest date of the class docu
 `class:include` parts. Unconfirmed: whether SAP sends a time (not only a date) on those dates, whether a program's or function group's moves when
 only an include changes, and which representation a plain GET of a DDIC table (TABL) returns on 750,
 758 and 816 (`blueSource` vs. the older table document). FUNC is not covered (its URL needs the group).
+It also returns `adtcore:abapLanguageVersion` as SAP sends it. Recorded 758/816 documents carry it for CLAS,
+FUGR, DTEL and DOMA; whether INTF, PROG, INCL, DDLS, DCLS, DDLX, BDEF, SRVD and structures (TABL/DS) carry it, and
+with which value for an ABAP Cloud object, is unconfirmed.
 
 **Resume with.** On a live system: change only a local include of a class and only an include of a
-program, activate, and compare `changedAt` before and after; read a TABL, DTEL and DOMA. Narrow the
+program, activate, and compare `changedAt` before and after; read a TABL, DTEL and DOMA. Read one ABAP Cloud
+and one standard object of each supported type and note `abapLanguageVersion`. Narrow the
 supported types or add the include documents if a change does not move the object's date.
 
 <a id="feat-98"></a>

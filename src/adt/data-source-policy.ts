@@ -17,6 +17,7 @@ import {
   IMPLICIT_DATA_FUNCTIONS,
   TABLE_INDEPENDENT_SQL_FUNCTIONS,
 } from './sql-source-analyzer.js';
+import { UnconfirmedWriteError } from './unconfirmed-write.js';
 
 const MAX_GRAPH_XML_CHARS = 5_000_000;
 const MAX_GRAPH_DEPTH = 64;
@@ -1093,7 +1094,7 @@ export function parseTableReplacement(
 
 function safeLineageFailureReason(error: unknown): string {
   if (error instanceof DataSourceLineageError) return error.message;
-  if (error instanceof AdtApiError) {
+  if (error instanceof AdtApiError || error instanceof UnconfirmedWriteError) {
     return `SAP metadata request failed with HTTP ${error.statusCode} during lineage resolution`;
   }
   if (error instanceof AdtNetworkError) {

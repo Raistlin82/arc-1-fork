@@ -331,7 +331,7 @@ approval. `SAPDiagnose` remains mixed and hyperfocused `SAP` remains unannotated
 | `ENHS` | Active BAdI enhancement spot and its definitions (`ENHS/XSB`). Returns each definition's interface and filters as structured metadata on systems with the ADT spot service. See [enhancement reads](#enhancement-reads). |
 | `VERSIONS` | Revision history for an ABAP object. Returns JSON: `{ object: { name, type }, revisions: [{ id, author, timestamp, transport?, uri }] }`. Optional `include` for CLAS and `group` for FUNC. On-prem only. |
 | `VERSION_SOURCE` | Source code at a specific revision. Pass `versionUri` from a VERSIONS response. Returns raw source text. On-prem only. |
-| `CHANGED_AT` | When an object was last changed: one GET of its ADT object document, no source. Returns JSON `{ name, type, changedAt, changedBy, version, objectType }` (empty strings when SAP does not send an attribute). `objectType`: CLAS, INTF, PROG, INCL, FUGR, DDLS, DCLS, DDLX, BDEF, SRVD, TABL, DTEL or DOMA (inferred from CL_/IF_/CX_, else PROG); FUNC is not covered. For a class, `changedAt` is the latest of the class document and of its parts (`class:include`: main, definitions, implementations, macros, testclasses). A TABL that is a structure is read from `/ddic/structures/` after the table URL answers 404. `version` is `inactive` when the document or any class part is inactive. `SAP_DENY_ACTIONS` `SAPRead.<type>` denies `CHANGED_AT` for that `objectType` too. Whether SAP sends those dates with a time, and whether they move when only a local include changes, is not verified live. On-prem only. |
+| `CHANGED_AT` | When an object was last changed: one GET of its ADT object document, no source. Returns JSON `{ name, type, changedAt, changedBy, version, abapLanguageVersion, objectType }` (empty strings when SAP does not send an attribute, except `abapLanguageVersion`). `abapLanguageVersion` is `adtcore:abapLanguageVersion` of the object exactly as SAP sends it (`standard`, `keyUser`, `cloudDevelopment`); when SAP does not send it the field is absent, which does not mean `standard`. Recorded documents of 7.58 and 8.16 carry it for CLAS, FUGR, DTEL and DOMA; recorded 7.50 documents do not; INTF, PROG, INCL, DDLS, DCLS, DDLX, BDEF, SRVD and structures are not verified. `objectType`: CLAS, INTF, PROG, INCL, FUGR, DDLS, DCLS, DDLX, BDEF, SRVD, TABL, DTEL or DOMA (inferred from CL_/IF_/CX_, else PROG); FUNC is not covered. For a class, `changedAt` is the latest of the class document and of its parts (`class:include`: main, definitions, implementations, macros, testclasses). A TABL that is a structure is read from `/ddic/structures/` after the table URL answers 404. `version` is `inactive` when the document or any class part is inactive. `SAP_DENY_ACTIONS` `SAPRead.<type>` denies `CHANGED_AT` for that `objectType` too. Whether SAP sends those dates with a time, and whether they move when only a local include changes, is not verified live. On-prem only. |
 | `DESD` | CDS Logical External Schema — **server-driven object** (generic AFF read). Returns JSON: parsed `blue:blueSource` metadata (name, type, description, package, language, version, …) + the AFF JSON source. SAP_BASIS 8.16+ (ABAP Platform 2025), discovery-gated. |
 | `EVTB` | RAP Event Binding — server-driven object. JSON metadata + AFF JSON source (`boName`, `boOperation`, `events[]`). Available on S/4HANA 2023 (758) **and** 8.16+. |
 | `EVTO` | RAP Event Object — server-driven object. 8.16+. |
@@ -877,6 +877,28 @@ requests, use `SAPTransport` to list and inspect the request before creating ano
 results retain unknown creation outcomes. Existing authentication/CSRF and MIME-rejection
 recovery remains; read requests retain their retry behavior. ARC-1 does not roll back or
 complete an uncertain creation automatically.
+
+**One send per write, and never a redirect as success:** the HTTP library would send a POST, PUT or DELETE again
+by itself on HTTP 421, and would follow a redirect and return the logon page as the answer. ARC-1 does neither, on
+direct connections and through the Connectivity proxy. The error names `SECOND_SEND_BLOCKED` (421) or
+`WRITE_REDIRECTED` (any 3xx; `WRITE_NOT_CONFIRMED` for 304) with the HTTP status, never the target of the redirect. The outcome is not known: read
+the state back before repeating the change. The next call logs on again; the write itself is never repeated. HTTP 200
+with the SAP logon page is an error 401 too. Reads by POST follow the same rules, except bounded analyses, which
+keep their own redirect error.
+The deliberate retries of ARC-1 (session/CSRF, 406/415, and 429/503 where a tool allows them) are unchanged.
+
+**An answer that is not SAP's is an error:** when the session ends or a dispatcher answers in the place of SAP, ARC-1
+used to read a redirect, an HTML page without the HTML type, or an empty query result as "no rows", "no usages", "not
+found" or source code. These are now errors (`SAP sent a redirect (HTTP 302)…`, `SAP sent an HTML page…`, `SAP sent an
+empty body…`), and the next call logs on again. So are JSON where
+ARC-1 asked for XML or source, an HTML fragment, and an XML document in the place of an ABAP or CDS source. UI5 `.html`
+files, gateway errors and XSLT sources stay readable; a UI5 page that contains a SAP logon form is reported as a logon
+page. A plain text sent by a proxy in the place of a source cannot be recognized.
+A read that SAP always answers with an XML document (syntax check, ABAP Unit, object search, ATC results and variants,
+transport check, layers and targets, API state, domains, data elements, function groups, `CHANGED_AT`, components, dumps
+and similar) is an error when the document is missing. An empty **source** can be real: the answer carries a second text
+block that starts with `[source]`, `format="editable"` adds `"emptySource": true`, and `expand_includes` names the
+include. `SAPManage probe` does not report a feature as available when SAP answers with nothing.
 
 <a id="pre-write-syntax-checks"></a>
 **Pre-write syntax checks.** Pass `checkBeforeWrite=true` to see the outcome, including in

@@ -104,7 +104,7 @@ describe('AdtHttpClient', () => {
 
   describe('GET requests', () => {
     it('makes a GET request to the correct URL with sap-client and sap-language', async () => {
-      mockFetch.mockResolvedValueOnce(mockResponse(200, '<source>REPORT zhello.</source>'));
+      mockFetch.mockResolvedValueOnce(mockResponse(200, 'REPORT zhello.'));
 
       const client = new AdtHttpClient(getDefaultConfig());
       const response = await client.get('/sap/bc/adt/programs/programs/ZHELLO/source/main');

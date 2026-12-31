@@ -27,6 +27,7 @@ import {
   formatUnknownColumnHint,
   isNotFoundError,
 } from '../adt/errors.js';
+import { MissingDocumentError } from '../adt/expected-document.js';
 import { detectAbapRelease, mapSapReleaseToAbaplintVersion } from '../adt/features.js';
 import { type FmParameter, type FmParameterKind, parseFmSignature } from '../adt/fm-signature.js';
 import { readIamDefinition } from '../adt/iam-definition.js';
@@ -289,6 +290,12 @@ export async function handleSAPRead(
     authInfo,
   );
   const type = normalizeObjectType(String(args.type ?? ''));
+  // SAP does answer 200 with no source (an empty include, a shell not yet written): said beside it, never an error.
+  if (!base.isError && captured.source?.trim() === '' && type !== 'DDLS')
+    base.content.push({
+      type: 'text',
+      text: '[source] SAP answered HTTP 200 with an empty source. The object can really be empty, or have only an inactive version: check version="inactive" or read again before relying on it.',
+    });
   if (
     !EXTENSION_READ_TYPES.has(type) ||
     args.action ||
@@ -1334,7 +1341,8 @@ async function handleSAPReadBase(
       try {
         const mcInfo = await client.getMessageClassInfo(name);
         return textResult(toolJson(mcInfo));
-      } catch {
+      } catch (err) {
+        if (err instanceof MissingDocumentError) throw err;
         // Fall back to legacy endpoint if messageclass endpoint unavailable
         return textResult(await client.getMessages(name));
       }

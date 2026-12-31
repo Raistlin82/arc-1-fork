@@ -96,7 +96,8 @@ describe('parseAtcResultList', () => {
 
   it('flags an unknown root instead of returning an empty clean list', () => {
     expect(parseAtcResultList('<somethingElse/>')).toEqual({ entries: [], recognized: false });
-    expect(parseAtcResultList('')).toEqual({ entries: [], recognized: true });
+    expect(parseAtcResultList('')).toEqual({ entries: [], recognized: false });
+    expect(parseAtcResultList('<resultList/>')).toEqual({ entries: [], recognized: true });
   });
 });
 

@@ -138,6 +138,7 @@ describe('SAPSearch / SAPQuery / SAPGit / SAPNavigate handlers', () => {
     });
 
     it('executes search', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPSearch', {
         query: 'ZCL_*',
       });
@@ -145,6 +146,7 @@ describe('SAPSearch / SAPQuery / SAPGit / SAPNavigate handlers', () => {
     });
 
     it('respects maxResults parameter', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPSearch', {
         query: 'Z*',
         maxResults: 10,
@@ -153,6 +155,7 @@ describe('SAPSearch / SAPQuery / SAPGit / SAPNavigate handlers', () => {
     });
 
     it('defaults maxResults to 100', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<objectReferences/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPSearch', {
         query: 'Z*',
       });

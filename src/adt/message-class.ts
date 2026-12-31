@@ -1,3 +1,4 @@
+import { documentOf } from './expected-document.js';
 import type { AdtHttpClient } from './http.js';
 import { checkOperation, OperationType, type SafetyConfig } from './safety.js';
 import { getNestedArray, parseMessageClass, parseXml } from './xml-parser.js';
@@ -47,7 +48,9 @@ export const supportsMessageLanguage = (language: string) => sprasByIso.has(lang
 
 export async function getMessageClass(http: AdtHttpClient, safety: SafetyConfig, name: string, language?: string) {
   checkOperation(safety, OperationType.Read, 'GetMessageClassInfo');
-  return parseMessageClass((await http.get(messageClassReadUrl(name, language))).body);
+  return parseMessageClass(
+    documentOf((await http.get(messageClassReadUrl(name, language))).body, 'message class', 'messageClass'),
+  );
 }
 export function messageClassReadUrl(name: string, language?: string) {
   const key = language === undefined ? undefined : sprasByIso.get(language);

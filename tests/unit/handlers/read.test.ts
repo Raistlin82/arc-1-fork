@@ -426,6 +426,9 @@ describe('SAPRead handler', () => {
     });
 
     it('reads a function group (FUGR)', async () => {
+      mockFetch.mockResolvedValue(
+        mockResponse(200, '<objectStructureElement name="ZGROUP" type="FUGR/F"/>', { 'x-csrf-token': 'T' }),
+      );
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
         type: 'FUGR',
         name: 'ZGROUP',
@@ -751,6 +754,7 @@ describe('SAPRead handler', () => {
     });
 
     it('reads system info (SYSTEM)', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<service/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
         type: 'SYSTEM',
       });
@@ -866,6 +870,7 @@ describe('SAPRead handler', () => {
     });
 
     it('reads installed components (COMPONENTS)', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<feed/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
         type: 'COMPONENTS',
       });
@@ -873,6 +878,7 @@ describe('SAPRead handler', () => {
     });
 
     it('reads message classes (MSAG)', async () => {
+      mockFetch.mockResolvedValue(mockResponse(200, '<messageClass name="ZMSGCLASS"/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
         type: 'MSAG',
         name: 'ZMSGCLASS',
@@ -885,6 +891,7 @@ describe('SAPRead handler', () => {
       // Per docs/research/abap-types/types/msag.md it is now a deprecated alias kept for
       // one minor release.
       const warnSpy = vi.spyOn(logger, 'warn');
+      mockFetch.mockResolvedValue(mockResponse(200, '<messageClass name="ZMSGCLASS"/>', { 'x-csrf-token': 'T' }));
       const result = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', {
         type: 'MESSAGES',
         name: 'ZMSGCLASS',

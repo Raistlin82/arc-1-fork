@@ -227,7 +227,9 @@ export function parseAtcResultHeader(record: Record<string, unknown>): AtcResult
 /** `resultList > result*`, or a bare `result` root; anything else is an unrecognized shape. */
 function resultRecords(xml: string): { records: Record<string, unknown>[]; recognized: boolean } {
   const parsed = parseXml(xml);
-  const list = nodeRecords(parsed.resultList ?? parsed.results);
+  const root = parsed.resultList ?? parsed.results;
+  if (root === '') return { records: [], recognized: true }; // `<resultList/>`: SAP has none.
+  const list = nodeRecords(root);
   if (list.length === 1) return { records: nodeRecords(list[0]!.result), recognized: true };
   const single = nodeRecords(parsed.result);
   if (single.length > 0 && nodeValues(parsed.result).length === single.length)
@@ -236,7 +238,6 @@ function resultRecords(xml: string): { records: Record<string, unknown>[]; recog
 }
 
 export function parseAtcResultList(xml: string): { entries: AtcResultHeader[]; recognized: boolean } {
-  if (!xml.trim()) return { entries: [], recognized: true };
   const { records, recognized } = resultRecords(xml);
   return { entries: records.map(parseAtcResultHeader), recognized };
 }

@@ -10,6 +10,7 @@ import {
   parseTableReplacement,
 } from '../../../src/adt/data-source-policy.js';
 import { AdtApiError } from '../../../src/adt/errors.js';
+import { UnconfirmedWriteError } from '../../../src/adt/unconfirmed-write.js';
 
 const fixturesDir = join(import.meta.dirname, '../../fixtures/xml');
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf8');
@@ -500,4 +501,13 @@ describe('enforceBlockedDataSources', () => {
     });
     expect(r.resolveDirectSource).not.toHaveBeenCalled();
   });
+});
+
+it('a metadata POST answered with 421 gives its status, not an unreachable backend', async () => {
+  const r = resolver({
+    resolveDirectSource: vi.fn(async () => {
+      throw new UnconfirmedWriteError('SECOND_SEND_BLOCKED', 421);
+    }),
+  });
+  await expect(enforceBlockedDataSources(['SCARR'], ['USR02'], r)).rejects.toThrow('failed with HTTP 421');
 });
