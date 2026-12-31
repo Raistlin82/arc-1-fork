@@ -25,6 +25,10 @@ export interface DomainCreateParams {
   conversionExit?: string;
   signExists?: boolean;
   lowercase?: boolean;
+  /** Stored values carried through an update; a new domain starts with SAP's initial ones. */
+  outputStyle?: string;
+  ampmFormat?: boolean;
+  appendExists?: boolean;
   fixedValues?: DomainFixedValue[];
   valueTable?: string;
   /** ADT master/original language (2-char, e.g. "DE"). Defaults to "EN" when unset. */
@@ -273,15 +277,15 @@ export function buildDomainXml(params: DomainCreateParams): string {
     </doma:typeInformation>
     <doma:outputInformation>
       <doma:length>${formatLength(params.outputLength ?? params.length, 6)}</doma:length>
-      <doma:style>00</doma:style>
+      <doma:style>${escapeXmlAttr(params.outputStyle ?? '00')}</doma:style>
       <doma:conversionExit>${escapeXmlAttr(params.conversionExit ?? '')}</doma:conversionExit>
       <doma:signExists>${boolToXml(params.signExists)}</doma:signExists>
       <doma:lowercase>${boolToXml(params.lowercase)}</doma:lowercase>
-      <doma:ampmFormat>false</doma:ampmFormat>
+      <doma:ampmFormat>${boolToXml(params.ampmFormat)}</doma:ampmFormat>
     </doma:outputInformation>
     <doma:valueInformation>
 ${valueTable ? `      <doma:valueTableRef adtcore:type="TABL/DT" adtcore:name="${escapeXmlAttr(valueTable)}"/>` : ''}
-      <doma:appendExists>false</doma:appendExists>
+      <doma:appendExists>${boolToXml(params.appendExists)}</doma:appendExists>
 ${fixValuesXml}
     </doma:valueInformation>
   </doma:content>

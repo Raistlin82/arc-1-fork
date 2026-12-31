@@ -946,6 +946,12 @@ export interface DomainInfo {
   conversionExit: string;
   signExists: boolean;
   lowercase: boolean;
+  /** Output style (DD01L-OUTPUTSTYLE, two digits). This and the next two are absent when SAP's answer lacks them. */
+  outputStyle?: string;
+  /** Times in 12-hour format (DD01L-AMPMFORMAT). */
+  ampmFormat?: boolean;
+  /** The fixed values have an append (DD01L-APPEXIST). */
+  appendExists?: boolean;
   valueTable: string;
   fixedValues: Array<{ low: string; high: string; description: string }>;
   package: string;

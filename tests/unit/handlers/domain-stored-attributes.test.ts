@@ -1,0 +1,98 @@
+/** A domain update replaces the whole XML: the three attributes without a SAPWrite input must keep SAP's values. */
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { mockResponse } from '../../helpers/mock-fetch.js';
+import { createClient, mockFetch } from './setup-undici-mock.js';
+
+const { DEFAULT_CONFIG } = await import('../../../src/server/types.js');
+const { handleToolCall } = await import('../../../src/handlers/dispatch.js');
+
+const LOCK =
+  '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR/><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
+/** Live capture with all three attributes at their initial values. */
+const CAPTURED = readFileSync(new URL('../../fixtures/xml/domain-with-fixvalues.xml', import.meta.url), 'utf8');
+const SET = CAPTURED.replace('<doma:style>00<', '<doma:style>03<')
+  .replace('<doma:ampmFormat>false<', '<doma:ampmFormat>true<')
+  .replace('<doma:appendExists>false<', '<doma:appendExists>true<');
+
+let stored = SET;
+let puts: string[] = [];
+let calls: string[] = [];
+beforeEach(() => {
+  puts = [];
+  calls = [];
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(async (url: string | URL, init?: { method?: string; body?: unknown }) => {
+    const action = /_action=(\w+)/.exec(String(url))?.[1];
+    calls.push(action ?? init?.method ?? 'GET');
+    if (init?.method === 'PUT') puts.push(String(init.body));
+    return mockResponse(200, action === 'LOCK' ? LOCK : stored, { 'x-csrf-token': 'T' });
+  });
+});
+
+const update = (extra: Record<string, unknown>) =>
+  handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPWrite', {
+    action: 'update',
+    type: 'DOMA',
+    name: 'BAPI_MTYPE',
+    ...extra,
+  });
+
+describe('SAPWrite update DOMA', () => {
+  it.each([
+    ['the description', { description: 'New text' }],
+    ['the length', { length: 2 }],
+    ['the fixed values', { fixedValues: [{ low: 'X', description: 'x' }] }],
+  ])('changing %s keeps output style, AM/PM format and append flag', async (_name, change) => {
+    stored = SET;
+    const result = await update(change);
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toContain('<doma:style>03</doma:style>');
+    expect(puts[0]).toContain('<doma:ampmFormat>true</doma:ampmFormat>');
+    expect(puts[0]).toContain('<doma:appendExists>true</doma:appendExists>');
+  });
+
+  it('sends initial values back as they are', async () => {
+    stored = CAPTURED;
+    await update({ description: 'New text' });
+    for (const field of ['<doma:style>00<', '<doma:ampmFormat>false<', '<doma:appendExists>false<']) {
+      expect(puts[0]).toContain(field);
+    }
+  });
+
+  it.each([
+    ['output style', '<doma:style>03</doma:style>', ''],
+    ['output style', '<doma:style>03</doma:style>', '<doma:style/>'],
+    ['output style', '<doma:style>03</doma:style>', '<doma:style>3x</doma:style>'],
+    ['AM/PM format', '<doma:ampmFormat>true</doma:ampmFormat>', ''],
+    ['AM/PM format', '<doma:ampmFormat>true</doma:ampmFormat>', '<doma:ampmFormat>X</doma:ampmFormat>'],
+    ['append flag', '<doma:appendExists>true</doma:appendExists>', ''],
+  ])('refuses when the %s cannot be read (%s -> "%s")', async (label, from, to) => {
+    stored = SET.replace(from, to);
+    const result = await update({ description: 'New text' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(label);
+    expect(result.content[0]!.text).toContain('Nothing was written');
+    expect(puts).toHaveLength(0);
+    expect(calls).toContain('UNLOCK');
+  });
+
+  it('SAPRead shows what SAP stores', async () => {
+    stored = SET;
+    const read = await handleToolCall(createClient(), DEFAULT_CONFIG, 'SAPRead', { type: 'DOMA', name: 'BAPI_MTYPE' });
+    expect(JSON.parse(read.content[0]!.text)).toMatchObject({
+      outputStyle: '03',
+      ampmFormat: true,
+      appendExists: true,
+    });
+  });
+});
+
+it('a new domain still starts with initial values', async () => {
+  const { buildDomainXml } = await import('../../../src/adt/ddic-xml.js');
+  const xml = buildDomainXml({ name: 'ZD', description: 'd', package: '$TMP', dataType: 'CHAR', length: 1 });
+  for (const field of ['<doma:style>00<', '<doma:ampmFormat>false<', '<doma:appendExists>false<']) {
+    expect(xml).toContain(field);
+  }
+});

@@ -324,6 +324,8 @@ describe('SAPWrite handler — DDIC writes', () => {
       const calls: Array<{ method: string; url: string; contentType?: string }> = [];
       const lockBody =
         '<asx:abap xmlns:asx="http://www.sap.com/abapxml"><asx:values><DATA><LOCK_HANDLE>H1</LOCK_HANDLE><CORRNR></CORRNR><IS_LOCAL>X</IS_LOCAL></DATA></asx:values></asx:abap>';
+      const domain =
+        '<doma:domain xmlns:doma="http://www.sap.com/dictionary/domain"><doma:content><doma:outputInformation><doma:style>00</doma:style><doma:ampmFormat>false</doma:ampmFormat></doma:outputInformation><doma:valueInformation><doma:appendExists>false</doma:appendExists></doma:valueInformation></doma:content></doma:domain>';
       mockFetch.mockReset();
       mockFetch.mockImplementation(
         (url: string | URL, opts?: { method?: string; headers?: Record<string, string> }) => {
@@ -333,7 +335,7 @@ describe('SAPWrite handler — DDIC writes', () => {
           if (method === 'POST' && String(url).includes('_action=LOCK')) {
             return Promise.resolve(mockResponse(200, lockBody, { 'x-csrf-token': 'T' }));
           }
-          return Promise.resolve(mockResponse(200, '<xml>ok</xml>', { 'x-csrf-token': 'T' }));
+          return Promise.resolve(mockResponse(200, domain, { 'x-csrf-token': 'T' }));
         },
       );
 

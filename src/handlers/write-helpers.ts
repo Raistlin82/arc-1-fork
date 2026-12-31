@@ -20,6 +20,7 @@ import {
   type ServiceBindingCreateParams,
 } from '../adt/ddic-xml.js';
 import { syntaxCheck } from '../adt/devtools.js';
+import { requireStoredDomainAttributes } from '../adt/domain-attributes.js';
 import {
   type BadiImplementationDefinition,
   buildBadiImplementationXml,
@@ -321,6 +322,7 @@ export async function mergeMetadataWriteProperties(
       conversionExit: provided.conversionExit ?? existing.conversionExit,
       signExists: provided.signExists ?? existing.signExists,
       lowercase: provided.lowercase ?? existing.lowercase,
+      ...requireStoredDomainAttributes(name, existing),
       fixedValues: provided.fixedValues ?? existing.fixedValues,
       valueTable: provided.valueTable ?? existing.valueTable,
     };
@@ -740,6 +742,9 @@ function buildCreateXmlBody(
         conversionExit: properties?.conversionExit ? String(properties.conversionExit) : undefined,
         signExists: toBoolean(properties?.signExists),
         lowercase: toBoolean(properties?.lowercase),
+        outputStyle: properties?.outputStyle as string | undefined,
+        ampmFormat: toBoolean(properties?.ampmFormat),
+        appendExists: toBoolean(properties?.appendExists),
         fixedValues,
         valueTable: properties?.valueTable ? String(properties.valueTable) : undefined,
         language: masterLanguage,
