@@ -177,6 +177,31 @@ describe.each(['direct', 'Connectivity'] as const)('%s', (route) => {
     const result = await call('SAPRead', { type: 'PROG', name: 'ZX', format: 'editable' });
     expect(JSON.parse(result.content[0]!.text!)).toMatchObject({ source: '', emptySource: true });
   });
+  it.each([
+    ['page', UNTYPED_PAGE, /Could not be read: zinc \(ZX line 2, HTTP (?:200|401)\)/],
+    ['redirect', REDIRECT, /Could not be read: zinc \(ZX line 2, HTTP (?:302|401)\)/],
+    ['empty body', [200, { 'content-type': 'text/plain' }, ''] as Answer, /empty source: zinc \(ZX line 2\)/],
+  ])('expand_includes: an include answered with a %s is named', async (_n, given, message) => {
+    const { call } = await session(route);
+    answerFor = (url) =>
+      url.includes('/includes/')
+        ? given
+        : [200, { 'content-type': 'text/plain' }, 'REPORT zx.\nINCLUDE zinc.\nWRITE 1.'];
+    const result = await call('SAPRead', { type: 'PROG', name: 'ZX', expand_includes: true });
+    expect(result.content[0]?.text).toMatch(message);
+  });
+  it.each([
+    ['page', UNTYPED_PAGE],
+    ['redirect', REDIRECT],
+    ['empty body', [200, {}, ''] as Answer],
+  ])('probe: a feature answered with a %s is not available', async (_n, given) => {
+    const { call } = await session(route);
+    answer = given;
+    const features = JSON.parse((await call('SAPManage', { action: 'probe' })).content[0]!.text!);
+    for (const id of ['hana', 'abapGit', 'gcts', 'rap', 'ui5', 'transport', 'ui5repo', 'flp'])
+      expect(features[id], id).toMatchObject({ available: false });
+    expect(features.authProbe).toMatchObject({ searchAccess: false, transportAccess: false });
+  });
   it('a page after an activation leaves the activated source in the cache, within the 120 seconds and after', async () => {
     const { call, cache } = await session(route);
     const now = Date.now();

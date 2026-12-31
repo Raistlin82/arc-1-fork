@@ -448,7 +448,7 @@ describe('Feature Detection', () => {
           if (url === '/sap/bc/adt/system/components') {
             return Promise.resolve({ statusCode: 200, body: componentsXml });
           }
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
     }
@@ -590,7 +590,7 @@ describe('Feature Detection', () => {
               body: options.syntaxConfigsBody ?? syntaxConfigurationsXml,
             });
           }
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
     }
@@ -685,9 +685,9 @@ describe('Feature Detection', () => {
             if (options.hanaEndpoint404) {
               return Promise.reject(new AdtApiError('Not Found', 404, url));
             }
-            return Promise.resolve({ statusCode: 200, body: '' });
+            return Promise.resolve({ statusCode: 200, body: '<ok/>' });
           }
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
     }
@@ -775,10 +775,10 @@ describe('Feature Detection', () => {
             if (hanainfoStatus >= 400) {
               return Promise.reject(new AdtApiError(`HTTP ${hanainfoStatus}`, hanainfoStatus, url));
             }
-            return Promise.resolve({ statusCode: hanainfoStatus, body: '' });
+            return Promise.resolve({ statusCode: hanainfoStatus, body: '<ok/>' });
           }
           // Other probes: return success so we can isolate the hana-status assertion.
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
     }
@@ -827,7 +827,7 @@ describe('Feature Detection', () => {
             });
           }
           if (url === '/sap/bc/adt/ddic/sysinfo/hanainfo') return Promise.reject(new Error('ECONNRESET'));
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
       const result = await probeFeatures(client, defaultConfig);
@@ -882,9 +882,9 @@ describe('Feature Detection', () => {
             if (options.hanaEndpoint404) {
               return Promise.reject(new AdtApiError('Not Found', 404, url));
             }
-            return Promise.resolve({ statusCode: 200, body: '' });
+            return Promise.resolve({ statusCode: 200, body: '<ok/>' });
           }
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
     }
@@ -939,7 +939,7 @@ describe('Feature Detection', () => {
           if (url === '/sap/bc/adt/ddic/sysinfo/hanainfo') {
             return Promise.reject(new AdtApiError('Unauthorized', status, url));
           }
-          return Promise.resolve({ statusCode: 200, body: '' });
+          return Promise.resolve({ statusCode: 200, body: '<ok/>' });
         }),
       } as unknown as AdtHttpClient;
       const result = await probeFeatures(client, defaultConfig);
@@ -1106,10 +1106,10 @@ describe('Feature Detection', () => {
             if (typeof result === 'number' && result >= 400) {
               return Promise.reject({ statusCode: result });
             }
-            return Promise.resolve({ statusCode: result, body: '' });
+            return Promise.resolve({ statusCode: result, body: '<ok/>' });
           }
         }
-        return Promise.resolve({ statusCode: 200, body: '' });
+        return Promise.resolve({ statusCode: 200, body: '<ok/>' });
       });
       return { get: getFn } as unknown as AdtHttpClient;
     }
