@@ -352,6 +352,8 @@ export interface TableTypeCreateParams {
   rowTypeDecimals?: string | number;
   language?: string;
   responsible?: string;
+  /** Update only: SAP's administrative attributes, instead of `language`. */
+  stored?: StoredEnvelope;
 }
 
 /**
@@ -362,8 +364,7 @@ export interface TableTypeCreateParams {
  * options not yet exposed). See docs/research/abap-types/types/ttyp.md.
  */
 export function buildTableTypeXml(params: TableTypeCreateParams): string {
-  const masterLanguage = normalizeAdtLanguage(params.language);
-  const responsibleAttr = adtResponsibleAttr(params.responsible);
+  const admin = adminAttributes(params);
   const rowType = params.rowType.trim().toUpperCase();
   // TTYP_BUILTIN_ROW_TYPES is a best-effort heuristic for AUTO-DETECTION ONLY (when the caller omits
   // rowTypeKind). It must not gate an EXPLICIT rowTypeKind: SAP adds built-in types over releases
@@ -408,7 +409,7 @@ export function buildTableTypeXml(params: TableTypeCreateParams): string {
                 adtcore:description="${escapeXmlAttr(params.description)}"
                 adtcore:name="${escapeXmlAttr(params.name)}"
                 adtcore:type="TTYP/DA"
-                adtcore:masterLanguage="${masterLanguage}"${responsibleAttr}>
+                adtcore:masterLanguage="${admin.masterLanguage}"${admin.rest}>
   <adtcore:packageRef adtcore:name="${escapeXmlAttr(params.package)}"/>
   <ttyp:rowType>${rowTypeXml}</ttyp:rowType>
   <ttyp:initialRowCount>00000</ttyp:initialRowCount>

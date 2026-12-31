@@ -19,7 +19,11 @@ export interface StoredEnvelope {
 }
 
 /** ADT media types of the documents; the DDIC readers of DOMA and DTEL leave the choice to discovery. */
-const ACCEPT: Record<string, string | undefined> = { DOMA: undefined, DTEL: undefined };
+const ACCEPT: Record<string, string | undefined> = {
+  DOMA: undefined,
+  DTEL: undefined,
+  TTYP: 'application/vnd.sap.adt.tabletype.v1+xml',
+};
 /** Types whose ARC-1 body names an origin system. */
 const WITH_ORIGIN = new Set(['DOMA', 'DTEL']);
 

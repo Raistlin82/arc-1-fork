@@ -773,6 +773,7 @@ function buildCreateXmlBody(
         rowTypeDecimals: properties?.rowTypeDecimals as string | number | undefined,
         language: masterLanguage,
         responsible: responsibleUser,
+        stored: properties?._stored as StoredEnvelope | undefined,
       });
     }
     case 'ENQU': {
