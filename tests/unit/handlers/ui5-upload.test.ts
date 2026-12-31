@@ -257,6 +257,13 @@ describe('upload_ui5', () => {
     expect(await manage(first(ZIP, 2000, { name: 'ZELSE' }))).toMatchObject(refused('busy'));
   });
 
+  it('says where to go on, and with which id, when the first part comes back in another size', async () => {
+    const { uploadId } = await manage(first());
+    const resume = { ...refused('upload_out_of_order'), uploadId, received: 2000 };
+    expect(await manage(first(ZIP, 3000))).toMatchObject(resume);
+    expect(await manage(next(uploadId, 2000))).toMatchObject({ outcome: 'uploaded' });
+  });
+
   it('gives its place to a new upload only to who names the old one', async () => {
     const { uploadId } = await manage(first());
     const other = buildZip({ 'manifest.json': manifest, 'other.js': 'x' }, { stored: true });

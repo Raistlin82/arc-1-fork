@@ -104,17 +104,19 @@ function progress(upload: Transfer<Upload>): Fields {
 
 async function addPart(upload: Transfer<Upload>, offset: number, bytes: Buffer): Promise<Fields> {
   const { file, data } = upload;
+  // The id too: a first part that goes on with an open upload does not know it.
+  const where = { uploadId: upload.id, received: file.size };
   if (offset + bytes.length > data.size) {
-    throw new Refusal('chunk_invalid', 'The part goes past "archiveSize".', { received: file.size });
+    throw new Refusal('chunk_invalid', 'The part goes past "archiveSize".', where);
   }
   if (offset === file.size) {
     await onDisk(() => file.append(bytes));
     data.hash.update(bytes);
   } else if (offset + bytes.length > file.size) {
-    throw new Refusal('upload_out_of_order', `Go on from ${file.size}.`, { received: file.size });
+    throw new Refusal('upload_out_of_order', `Go on from ${file.size}.`, where);
   } else if (!(await onDisk(() => file.read(offset, bytes.length))).equals(bytes)) {
     // The caller repeats a part when it lost the answer; another content there is a mistake.
-    throw new Refusal('chunk_invalid', 'Another part was already received at this offset.', { received: file.size });
+    throw new Refusal('chunk_invalid', 'Another part was already received at this offset.', where);
   }
   if (file.size === data.size && !data.content) {
     try {
