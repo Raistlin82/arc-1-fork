@@ -638,6 +638,66 @@ describe('archive', () => {
     expectNothingSent(await call(upload('deploy_ui5', 'create', {}, files as ZipFiles)), 'archive_invalid');
   });
 
+  const zipped = (zip: Buffer) => ({ archive: zip.toString('base64'), archiveSha256: sha256(zip) });
+  const many = Object.fromEntries(Array.from({ length: 10_000 }, (_, index) => [`f/${index}.js`, '']));
+  const MIB = 1024 * 1024;
+  it.each([
+    ['the same path twice', () => buildZip(FILES, { twice: 'index.html' }), 'archive_invalid', 'same path twice'],
+    ['paths that differ only in case', () => buildZip({ ...FILES, 'Index.html': 'x' }), 'archive_invalid', 'in case'],
+    ['an encrypted file', () => buildZip(FILES, { flags: 0x0801 }), 'archive_invalid', 'Encrypted'],
+    ['a symbolic link', () => buildZip(FILES, { modes: { 'index.html': 0o120777 } }), 'archive_invalid', 'link'],
+    ['more than 10,000 files', () => buildZip({ ...many, 'manifest.json': manifest() }), 'archive_too_large', '10000'],
+    [
+      'a file that unpacks to 400 times its size',
+      () => buildZip({ ...FILES, 'z.js': Buffer.alloc(8 * MIB) }),
+      'archive_too_large',
+      '200 times',
+    ],
+    [
+      'a file over 100 MiB',
+      () => buildZip(FILES, { stored: true, declared: { 'index.html': 100 * MIB + 1 } }),
+      'archive_too_large',
+      '100 MiB',
+    ],
+    [
+      'a file list that hides files',
+      () => buildZip({ ...FILES, '.Ui5RepositoryIgnore': 'x' }),
+      'archive_invalid',
+      '.Ui5RepositoryIgnore',
+    ],
+  ])('refuses %s', async (_name, zip, code, text) => {
+    const answer = await call(upload('deploy_ui5', 'create', zipped(zip())));
+    expectNothingSent(answer, code);
+    expect(answer.message).toContain(text);
+    expect(sap.calls).toEqual([]);
+  });
+
+  it('accepts folders, exactly 10,000 entries and executable files', async () => {
+    const { 'f/0.js': _a, 'f/1.js': _b, ...rest } = many;
+    const zip = buildZip(
+      { ...rest, 'manifest.json': manifest(), 'f/': '' },
+      { modes: { 'f/2.js': 0o100755, 'f/': 0o040755 } },
+    );
+    expect(await call(upload('check_ui5', 'create', zipped(zip)))).toMatchObject({
+      testResult: 'ok',
+      archiveFiles: 9999,
+    });
+  });
+
+  it('accepts the lists of text and binary types, which SAP documents for this service', async () => {
+    const lists = { '.Ui5RepositoryTextFiles': '^.*\\.foo$', '.Ui5RepositoryBinaryFiles': '^.*\\.bar$' };
+    sap.writeFault = () =>
+      sapError(403, '/UI5/UI5_REP_LOAD/004', 'ok', [
+        { code: '', message: '<![CDATA[. Create manifest.json<br />. Create a.foo]]>', severity: '' },
+      ]);
+    const files = { 'manifest.json': manifest(), 'a.foo': 'x', ...lists };
+    expect(await call(upload('check_ui5', 'create', {}, files))).toMatchObject({
+      archiveFiles: 2,
+      filesComplete: true,
+      controlFiles: Object.keys(lists),
+    });
+  });
+
   it('keeps long paths, CRLF and text that is not UTF-8', async () => {
     const files = {
       ...FILES,

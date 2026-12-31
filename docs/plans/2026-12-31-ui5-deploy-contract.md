@@ -136,7 +136,8 @@ type it does not recognise and says so in a warning. The caller compares the fil
 |---|---|
 | `testResult` | `ok` or `errors`. `ok` does not guarantee the upload (SAP documentation) |
 | `log` | SAP's log lines, up to 256 KiB; `logTruncated` |
-| `archiveFiles` | number of files in the archive |
+| `archiveFiles` | number of files in the archive, without the control files |
+| `controlFiles` | `.Ui5RepositoryTextFiles` and `.Ui5RepositoryBinaryFiles` at the root. SAP documents them for this service to recognise more file types; whether it also stores them is not documented, so do not expect them in the comparison |
 | `filesNotInLog` | archive files that the log does not name (first 200), `filesNotInLogCount` |
 | `filesComplete` | `true` only when every file has its own line, with its whole path, that says it is created or updated. SAP writes the log in the logon language and does not document its wording: a line ARC-1 does not understand counts as missing. When `false`, do not read the log as a full list |
 
@@ -149,7 +150,7 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `ui5_deploy_disabled`, `writes_disabled` | a switch or the caller's scope is missing |
 | `package_not_allowed`, `transport_not_allowed` | outside the allowed lists |
 | `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
-| `archive_invalid` | not base64, not a ZIP, unsafe path, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside |
+| `archive_invalid` | not base64, not a ZIP, unsafe path, encrypted, symbolic link, two paths equal or different only in case, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside, `.Ui5RepositoryIgnore` inside (SAP would leave files out silently) |
 | `archive_hash_mismatch`, `archive_too_large` | also an archive that unpacks to more than section 6 allows |
 | `busy` | another upload, check, deployment or removal is running or open; `retryAfterSeconds` |
 | `upload_not_found` | unknown, expired, of another caller, or sent to another instance: start again |

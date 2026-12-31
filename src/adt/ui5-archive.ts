@@ -10,6 +10,15 @@ import { createHash } from 'node:crypto';
 /** In base64 plus the JSON envelope this still fits the 16 MiB maximum of an MCP request. */
 export const MAX_UI5_ARCHIVE_BYTES = 11 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES = 10_000;
+const MIB = 1024 * 1024;
+const MAX_UNPACKED_BYTES = 500 * MIB;
+const MAX_UNPACKED_FILE_BYTES = 100 * MIB;
+/** Minified text rarely packs better than 20 to 1; a file of zeros reaches 1,000 to 1. */
+const MAX_FILE_RATIO = 200;
+const RATIO_FREE_BYTES = MIB;
+
+/** SAP reads these at the root of the archive to recognise more file types; it does not say whether it keeps them. */
+const TYPE_LISTS = new Set(['.ui5repositorytextfiles', '.ui5repositorybinaryfiles']);
 
 const END_OF_DIRECTORY = 0x06054b50;
 const DIRECTORY_ENTRY = 0x02014b50;
@@ -32,12 +41,31 @@ export class Ui5ArchiveError extends Error {
 export interface Ui5Archive {
   /** Canonical base64 of the exact bytes whose hash was checked. */
   base64: string;
-  /** File paths in the archive, without folder entries. */
+  /** Paths of the app's files, without folders and control files. */
   files: string[];
+  controlFiles: string[];
 }
 
 function invalid(message: string): never {
   throw new Ui5ArchiveError('archive_invalid', message);
+}
+
+function tooLarge(message: string): never {
+  throw new Ui5ArchiveError('archive_too_large', message);
+}
+
+/** On what the archive says of itself: SAP unpacks it, ARC-1 does not. */
+function checkUnpackedSize(packed: number, unpacked: number): void {
+  if (unpacked > MAX_UNPACKED_FILE_BYTES) {
+    tooLarge(`A file of the archive is larger than ${MAX_UNPACKED_FILE_BYTES / MIB} MiB.`);
+  }
+  if (unpacked > RATIO_FREE_BYTES && unpacked > packed * MAX_FILE_RATIO) {
+    tooLarge(`A file of the archive unpacks to more than ${MAX_FILE_RATIO} times its size.`);
+  }
+}
+
+function isSymbolicLink(externalAttributes: number): boolean {
+  return ((externalAttributes >>> 16) & 0o170000) === 0o120000;
 }
 
 function isUnsafePath(path: string): boolean {
@@ -69,11 +97,12 @@ export function listArchiveFiles(zip: Buffer): string[] {
   if (count === 0xffff || start === 0xffffffff || size === 0xffffffff) invalid('ZIP64 archives are not supported.');
   if (zip.readUInt16LE(end + 4) !== 0 || count !== zip.readUInt16LE(end + 8))
     invalid('Split archives are not supported.');
-  if (count > MAX_ARCHIVE_ENTRIES) invalid(`The archive has more than ${MAX_ARCHIVE_ENTRIES} entries.`);
+  if (count > MAX_ARCHIVE_ENTRIES) tooLarge(`The archive has more than ${MAX_ARCHIVE_ENTRIES} entries.`);
   if (start + size !== end) invalid('The archive directory is damaged.');
 
   const seen = new Set<string>();
   const files: string[] = [];
+  let unpacked = 0;
   let at = start;
   for (let index = 0; index < count; index += 1) {
     if (at + DIRECTORY_ENTRY_BYTES > end || zip.readUInt32LE(at) !== DIRECTORY_ENTRY) {
@@ -87,12 +116,16 @@ export function listArchiveFiles(zip: Buffer): string[] {
     if (isUnsafePath(name)) invalid('The archive has an unsafe path. Use relative paths with "/" only.');
     const local = zip.readUInt32LE(at + 42);
     if (local + 4 > start || zip.readUInt32LE(local) !== LOCAL_FILE) invalid('The archive has a missing file.');
-    if (seen.has(name)) invalid('The archive has the same path twice.');
-    seen.add(name);
+    if (isSymbolicLink(zip.readUInt32LE(at + 38))) invalid('The archive has a symbolic link.');
+    checkUnpackedSize(zip.readUInt32LE(at + 20), zip.readUInt32LE(at + 24));
+    unpacked += zip.readUInt32LE(at + 24);
+    if (seen.has(name.toLowerCase())) invalid('The archive has the same path twice, or two that differ only in case.');
+    seen.add(name.toLowerCase());
     if (!name.endsWith('/')) files.push(name);
     at = next;
   }
   if (at !== end) invalid('The archive directory is damaged.');
+  if (unpacked > MAX_UNPACKED_BYTES) tooLarge(`The archive unpacks to more than ${MAX_UNPACKED_BYTES / MIB} MiB.`);
   return files;
 }
 
@@ -126,5 +159,14 @@ export function readUi5Archive(base64: string, sha256: string): Ui5Archive {
   if (files.some((file) => file.toLowerCase().endsWith('.ui5repositoryuploadparameters'))) {
     invalid('The archive has a .Ui5RepositoryUploadParameters file, which can change the upload. Remove it.');
   }
-  return { base64: zip.toString('base64'), files };
+  // It makes SAP leave files out silently, and replaces SAP's own list: the caller approved every file.
+  if (files.some((file) => file.toLowerCase().endsWith('.ui5repositoryignore'))) {
+    invalid('The archive has a .Ui5RepositoryIgnore file, which hides files from the upload. Leave them out instead.');
+  }
+  const isControl = (file: string) => TYPE_LISTS.has(file.toLowerCase());
+  return {
+    base64: zip.toString('base64'),
+    files: files.filter((file) => !isControl(file)),
+    controlFiles: files.filter(isControl),
+  };
 }

@@ -416,6 +416,7 @@ function checkOutcome(request: Request, config: ServerConfig, raw: string, heade
         : 'SAP found errors in the test run. Nothing was saved.',
     testResult,
     archiveFiles: files.length,
+    controlFiles: request.archive?.controlFiles ?? [],
     filesComplete: files.length > 0 && notInLog.length === 0,
     filesNotInLogCount: notInLog.length,
     filesNotInLog: notInLog.slice(0, MAX_FILES_NOT_IN_LOG),

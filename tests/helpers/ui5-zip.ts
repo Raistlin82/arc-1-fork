@@ -4,11 +4,24 @@ import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export type ZipFiles = Record<string, Buffer | string>;
 
-export function buildZip(files: ZipFiles, options: { stored?: boolean; flags?: number } = {}): Buffer {
+export interface ZipOptions {
+  stored?: boolean;
+  flags?: number;
+  /** Unix mode by path, for the central directory. */
+  modes?: Record<string, number>;
+  /** Uncompressed size to declare by path, instead of the real one. */
+  declared?: Record<string, number>;
+  /** Written again at the end, under the same name. */
+  twice?: string;
+}
+
+export function buildZip(files: ZipFiles, options: ZipOptions = {}): Buffer {
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;
-  for (const [path, value] of Object.entries(files)) {
+  const list = Object.entries(files);
+  if (options.twice) list.push([options.twice, files[options.twice]!]);
+  for (const [path, value] of list) {
     const name = Buffer.from(path, 'utf8');
     const data = Buffer.isBuffer(value) ? value : Buffer.from(value, 'utf8');
     const packed = options.stored ? data : deflateRawSync(data);
@@ -18,10 +31,11 @@ export function buildZip(files: ZipFiles, options: { stored?: boolean; flags?: n
     common.writeUInt16LE(options.stored ? 0 : 8, 4);
     common.writeUInt32LE(crc32(data), 10);
     common.writeUInt32LE(packed.length, 14);
-    common.writeUInt32LE(data.length, 18);
+    common.writeUInt32LE(options.declared?.[path] ?? data.length, 18);
     common.writeUInt16LE(name.length, 22);
     const local = Buffer.concat([Buffer.from('504b0304', 'hex'), common, name, packed]);
     const tail = Buffer.alloc(14);
+    tail.writeUInt32LE(((options.modes?.[path] ?? 0) << 16) >>> 0, 6);
     tail.writeUInt32LE(offset, 10);
     // Central header: signature, made-by, the 26 shared bytes, comment/disk/attributes, local offset.
     directory.push(Buffer.concat([Buffer.from('504b0102', 'hex'), Buffer.from([20, 0]), common, tail, name]));
