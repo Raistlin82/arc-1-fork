@@ -204,3 +204,111 @@ it.each([
     expect(cookie).toContain('MYSAPSSO2=ticket');
   }
 });
+
+describe('texts of the fixed values', () => {
+  const english = captured('domain-with-fixvalues.xml');
+  const german = english
+    .replace('masterLanguage="EN"', 'masterLanguage="DE"')
+    .replace('adtcore:language="EN"', 'adtcore:language="DE"')
+    .replace('<doma:text>Success<', '<doma:text>Erfolg &amp; mehr<');
+  const update = (args: Record<string, unknown>, extra: { multi?: boolean } = {}) => {
+    const safety = {
+      ...unrestrictedSafetyConfig(),
+      ...(extra.multi && {
+        multiTargetWrite: {
+          target: 'T',
+          enabled: true,
+          allowedPackages: ['*'],
+          allowedTransports: ['*'],
+          serverAllowedTransports: [],
+        },
+      }),
+    };
+    const client = new AdtClient({ baseUrl: 'http://sap:8000', username: 'a', password: 'b', safety });
+    return handleToolCall(client, DEFAULT_CONFIG, 'SAPWrite', {
+      action: 'update',
+      type: 'DOMA',
+      name: 'ZOBJ',
+      ...args,
+    });
+  };
+  const textOf = (low: string) =>
+    new RegExp(`<doma:low>${low}</doma:low>\\s*<doma:high>[^<]*</doma:high>\\s*<doma:text>([^<]*)<`).exec(
+      sap.puts[0]!,
+    )?.[1];
+  const other = () => {
+    sap.xml = english.replace('masterLanguage="EN"', 'masterLanguage="DE"');
+    sap.byLanguage = { DE: german };
+  };
+
+  it('a value that comes without a text keeps the stored one, in the original language, and the answer counts it', async () => {
+    other();
+    const result = await update({ fixedValues: [{ low: 'S' }, { low: 'E' }] });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(textOf('S')).toBe('Erfolg &amp; mehr');
+    expect(textOf('E')).toBe('Error');
+    expect(result.content[0]!.text).toContain('Kept the stored text of 2 fixed values');
+  });
+
+  it('the same in the language of the session', async () => {
+    sap.xml = english;
+    const result = await update({ fixedValues: [{ low: 'S' }, { low: 'E', description: 'Failure' }, { low: 'Q' }] });
+    expect(textOf('S')).toBe('Success');
+    expect(textOf('E')).toBe('Failure');
+    // A new value without a text, where the caller can see it: as before.
+    expect(textOf('Q')).toBe('');
+    expect(result.content[0]!.text).toContain('Kept the stored text of 1 fixed value.');
+  });
+
+  it('an empty text is a deletion', async () => {
+    other();
+    const result = await update({ fixedValues: [{ low: 'S', description: '' }, { low: 'E' }] });
+    expect(result.isError, result.content[0]!.text).toBeUndefined();
+    expect(textOf('S')).toBe('');
+    expect(result.content[0]!.text).toContain('Kept the stored text of 1 fixed value.');
+  });
+
+  it.each([
+    ['a new value', { low: 'Q' }],
+    ['another interval', { low: 'S', high: 'T' }],
+  ])('%s without a text stops the update of an object in another language', async (_name, value) => {
+    other();
+    for (const language of [undefined, 'DE']) {
+      const result = await update({ fixedValues: [{ low: 'S' }, value], language });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain('high' in value ? 'S-T' : 'Q');
+      expect(result.content[0]!.text).toContain('original language DE');
+      expect(result.content[0]!.text).toContain('Nothing was written');
+    }
+    expect(sap.puts).toHaveLength(0);
+    expect(sap.languages.at(-1)).toBe('UNLOCK DE');
+    const empty = await update({ fixedValues: [{ low: 'S' }, { ...value, description: '' }] });
+    expect(empty.isError, empty.content[0]!.text).toBeUndefined();
+  });
+
+  it('labels of a data element that are not in the call stay in the original language', async () => {
+    const dtel = captured('dataelement-metadata.xml').replace('masterLanguage="EN"', 'masterLanguage="DE"');
+    const label = /<dtel:shortFieldLabel>([^<]+)</.exec(dtel)![1]!;
+    sap.xml = dtel;
+    sap.byLanguage = {
+      DE: dtel.replace('adtcore:language="EN"', 'adtcore:language="DE"').replace(`>${label}<`, '>Kurztext<'),
+    };
+    const args = { type: 'DTEL', longLabel: 'Langer Text', language: 'DE' };
+    expect((await update(args)).isError).toBeUndefined();
+    expect(sap.puts[0]).toContain('<dtel:shortFieldLabel>Kurztext<');
+    expect(sap.puts[0]).toContain('<dtel:longFieldLabel>Langer Text<');
+  });
+
+  it('does not propose language where the route refuses it', async () => {
+    for (const args of [{ description: 'Text' }, { fixedValues: [{ low: 'Q' }] }]) {
+      other();
+      const single = (await update(args)).content[0]!.text;
+      const multi = await update(args, { multi: true });
+      expect(single).toContain('language="DE"');
+      expect(multi.isError).toBe(true);
+      expect(multi.content[0]!.text).toContain('original language DE');
+      expect(multi.content[0]!.text).not.toContain('language="DE"');
+    }
+    expect(sap.puts).toHaveLength(0);
+  });
+});

@@ -118,14 +118,30 @@ export function requireTextLanguage(
   name: string,
   originalLanguage: string,
   args: Record<string, unknown>,
-  sameAsSession: boolean,
+  { sameAsSession, canDeclare }: { sameAsSession: boolean; canDeclare: boolean },
 ): void {
   const original = normalizeAdtLanguage(originalLanguage);
   const declared = typeof args.language === 'string' ? args.language : undefined;
   if (declared ? declared === original : sameAsSession || !hasTexts(args)) return;
   throw new Error(
     `Cannot update ${type} ${name}: it has original language ${original}, and the texts of this call ` +
-      `${declared ? `are in ${declared}` : 'do not say theirs'}. They would become the original texts. ` +
-      `Nothing was written. Send them in ${original} with language="${original}", or leave the texts out.`,
+      `${declared ? `are in ${declared}` : 'do not say theirs'}. They would become the original texts. Nothing was written. ` +
+      `${canDeclare ? `Send them in ${original} with language="${original}", or leave` : 'This route cannot declare their language: leave'} the texts out.`,
+  );
+}
+
+/** A new fixed value that says nothing about its text, in a language the caller did not see. */
+export function requireFixedValueTexts(
+  name: string,
+  originalLanguage: string,
+  withoutText: string[],
+  canDeclare: boolean,
+): void {
+  if (withoutText.length === 0) return;
+  const original = normalizeAdtLanguage(originalLanguage);
+  throw new Error(
+    `Cannot update DOMA ${name}: it has original language ${original}, and these new fixed values have no description: ` +
+      `${withoutText.slice(0, 20).join(', ')}${withoutText.length > 20 ? ', …' : ''}. Nothing was written. ` +
+      `${canDeclare ? `Send their descriptions in ${original} with language="${original}", or an` : 'Send an'} empty description if they have none.`,
   );
 }

@@ -66,3 +66,29 @@ export function requireDomainFields(
     );
   }
 }
+
+export interface FixedValue {
+  low: string;
+  high?: string;
+  description?: string;
+}
+
+const keyOf = (value: FixedValue): string => JSON.stringify([value.low.trimEnd(), (value.high ?? '').trimEnd()]);
+
+/**
+ * Texts for the fixed values of the caller, which replace the stored list. A value that SAP has already and that comes
+ * without a text keeps the stored one; an empty text is a deletion. `withoutText` names the new values that say nothing.
+ */
+export function keepFixedValueTexts(provided: FixedValue[], stored: FixedValue[]) {
+  const texts = new Map(stored.map((value) => [keyOf(value), value.description ?? '']));
+  const withoutText: string[] = [];
+  let kept = 0;
+  const values = provided.map((value) => {
+    if (value.description !== undefined) return value;
+    const text = texts.get(keyOf(value));
+    if (text === undefined) withoutText.push(value.high ? `${value.low}-${value.high}` : value.low);
+    else if (text) kept += 1;
+    return { ...value, description: text ?? '' };
+  });
+  return { values, kept, withoutText };
+}

@@ -17,6 +17,7 @@ import {
   hasStoredEnvelope,
   OriginalLanguageError,
   readStoredRoot,
+  requireFixedValueTexts,
   requireStoredEnvelope,
   requireTextLanguage,
 } from '../../adt/stored-envelope.js';
@@ -33,9 +34,16 @@ import {
 import type { SapWriteContext } from './context.js';
 import { verifySavedMessages } from './message-class.js';
 
+function keptTexts(count: unknown): string {
+  if (typeof count !== 'number' || count === 0) return '';
+  return ` Kept the stored text of ${count} fixed value${count === 1 ? '' : 's'}.`;
+}
+
 export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?: string): Promise<ToolResult> {
   const { client, args, config, type, name, objectUrl, transport, invalidateWrittenObject } = ctx;
   const language = args.language as string | undefined;
+  // Routes to several systems do not admit the argument (multi-target-write-surface.ts).
+  const canDeclare = !client.safety.multiTargetWrite && !config.targetId;
   const dryRun = type === 'SKTD' && args.dryRun === true;
   const prepare = async (current: AdtClient, originalLanguage?: string) => {
     if (type === 'SKTD') {
@@ -70,7 +78,10 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
         // Nothing but SAP's answer proves that it accepted another language for this session.
         language: originalLanguage ? undefined : normalizeAdtLanguage(config.language),
       });
-      requireTextLanguage(type, name, stored.masterLanguage, args, true);
+      requireTextLanguage(type, name, stored.masterLanguage, args, { sameAsSession: true, canDeclare });
+      if (originalLanguage && type === 'DOMA') {
+        requireFixedValueTexts(name, originalLanguage, merged._withoutText as string[], canDeclare);
+      }
       merged._stored = stored;
     }
     const body = buildCreateXml(
@@ -92,7 +103,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
       preserved,
       masterLanguage: merged._masterLanguage as string | undefined,
       result: textResult(
-        `Successfully updated ${type} ${name}.${originalLanguage ? ` Texts are in its original language ${originalLanguage}.` : ''}`,
+        `Successfully updated ${type} ${name}.${originalLanguage ? ` Texts are in its original language ${originalLanguage}.` : ''}${keptTexts(merged._keptTexts)}`,
       ),
     };
   };
@@ -141,7 +152,7 @@ export async function writeMetadataUpdate(ctx: SapWriteContext, existingPackage?
     if (!(error instanceof OriginalLanguageError)) throw error;
     // Nothing was written and the lock is free: do it all again as ADT does, in the language of the object.
     const { originalLanguage } = error;
-    requireTextLanguage(type, name, originalLanguage, args, false);
+    requireTextLanguage(type, name, originalLanguage, args, { sameAsSession: false, canDeclare });
     return client.withStatefulSession((current) => update(current, originalLanguage), originalLanguage);
   }
 }

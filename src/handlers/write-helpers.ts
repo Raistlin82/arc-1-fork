@@ -20,7 +20,7 @@ import {
   type ServiceBindingCreateParams,
 } from '../adt/ddic-xml.js';
 import { syntaxCheck } from '../adt/devtools.js';
-import { requireStoredDomainAttributes } from '../adt/domain-attributes.js';
+import { type FixedValue, keepFixedValueTexts, requireStoredDomainAttributes } from '../adt/domain-attributes.js';
 import {
   type BadiImplementationDefinition,
   buildBadiImplementationXml,
@@ -314,6 +314,8 @@ export async function mergeMetadataWriteProperties(
   }
   if (type === 'DOMA') {
     const existing = await client.getDomain(name);
+    const given = provided.fixedValues as FixedValue[] | undefined;
+    const fixed = given && keepFixedValueTexts(given, existing.fixedValues);
     return {
       _description: existing.description,
       _package: existing.package,
@@ -331,7 +333,9 @@ export async function mergeMetadataWriteProperties(
         ampmFormat: toBoolean(provided.ampmFormat) ?? existing.ampmFormat,
         appendExists: existing.appendExists,
       }),
-      fixedValues: provided.fixedValues ?? existing.fixedValues,
+      fixedValues: fixed ? fixed.values : existing.fixedValues,
+      _keptTexts: fixed ? fixed.kept : 0,
+      _withoutText: fixed ? fixed.withoutText : [],
       valueTable: provided.valueTable ?? existing.valueTable,
     };
   }

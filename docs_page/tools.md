@@ -940,7 +940,9 @@ system where the document carries it. ARC-1 refuses the update when it cannot re
 When the original language is not `SAP_LANGUAGE`, ARC-1 updates the object in a session of its original language, as ADT
 does. If the call has texts (description, labels, texts of fixed values), it must say with `language` that they are in the
 original language; otherwise ARC-1 refuses before it writes, because they would become the original texts. It also
-refuses when SAP does not answer in that language.
+refuses when SAP does not answer in that language. A fixed value that SAP already has (same `low` and `high`) and that comes
+without `description` keeps its stored text, and the answer says how many; `description: ""` deletes it. A new value without
+`description` is refused when the original language is another one.
 A domain with fixed value appends (`appendExists: true`) is not updated: SAP does not say which values are its own.
 
 Metadata updates for DOMA, DTEL, MSAG, SRVB and TTYP, and node edits for SKTD/KTD,
