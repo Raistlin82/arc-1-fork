@@ -244,9 +244,25 @@ describe('upload_ui5', () => {
     expect(await manage(first(), { auth: key('one') })).toMatchObject({ outcome: 'uploading' });
   });
 
-  it('a new upload of the same caller replaces the old one', async () => {
+  it('two jobs with the same key do not take the upload from each other', async () => {
     const { uploadId } = await manage(first());
-    const again = await manage(first());
+    // The same archive again: the answer of the first part was lost, or a second job sends the same.
+    expect(await manage(first())).toMatchObject({ outcome: 'uploading', uploadId, received: 2000 });
+    const other = buildZip({ 'manifest.json': manifest, 'other.js': 'x' }, { stored: true });
+    const busy = await manage(first(other, 50));
+    expect(busy).toMatchObject(refused('busy'));
+    expect(busy.retryAfterSeconds).toBeGreaterThan(0);
+    expect(await manage(next(uploadId, 2000))).toMatchObject({ outcome: 'uploaded' });
+    expect(await manage(first(other, 50))).toMatchObject(refused('busy'));
+    expect(await manage(first(ZIP, 2000, { name: 'ZELSE' }))).toMatchObject(refused('busy'));
+  });
+
+  it('gives its place to a new upload only to who names the old one', async () => {
+    const { uploadId } = await manage(first());
+    const other = buildZip({ 'manifest.json': manifest, 'other.js': 'x' }, { stored: true });
+    expect(await manage(first(other, 50, { uploadId: 'wrong' }))).toMatchObject(refused('upload_not_found'));
+    const again = await manage(first(other, 50, { uploadId }));
+    expect(again).toMatchObject({ outcome: 'uploading', received: 50 });
     expect(again.uploadId).not.toBe(uploadId);
     expect(closed(open[0]!)).toBe(true);
     const lost = await manage(next(uploadId, 2000));
@@ -408,6 +424,19 @@ describe('SAPRead of a large file in parts', () => {
     expect(await read({ downloadId, offset: 0 }, { auth: BRUNO })).toMatchObject({ code: 'download_not_found' });
     expect(await read({}, { auth: BRUNO })).toMatchObject({ kind: 'file_part' });
     expect(closed(open[0]!)).toBe(true);
+  });
+
+  it('two jobs with the same key do not take the file from each other', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { downloadId } = await read();
+    sap.apps.get(APP)!.files.set('more.bin', BIG);
+    expect(await read({ include: 'more.bin' })).toMatchObject({ code: 'busy' });
+    expect(await read()).toMatchObject({ code: 'busy' });
+    expect(await read({ downloadId, offset: 5, length: 1 })).toMatchObject({ kind: 'file_part' });
+    // The answer with the id can be lost: the same caller does not wait for the whole time limit.
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(await read({}, { auth: BRUNO })).toMatchObject({ code: 'busy' });
+    expect(await read({ include: 'more.bin' })).toMatchObject({ kind: 'file_part', path: 'more.bin' });
   });
 
   it('does not stop a deployment', async () => {

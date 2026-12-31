@@ -51,7 +51,8 @@ default). `nextOffset` is `null` with the last part. **Check `sha256` over all p
 - Same permission as every file read, checked at every call; the deployment switch is not needed. The first call can take 5 minutes.
 - The file belongs to the caller that read it. It ends after 15 minutes without a call, 60 in all, or with a restart.
 - One at a time per instance, apart from deployments: a reader never stops a publication. When every part has been
-  delivered another caller may take the place.
+  delivered another caller may take the place. Another large file of the same caller gets `busy` too, until two minutes
+  without a call (the answer with the `downloadId` may have been lost).
 - Errors are JSON: `{"kind":"error","code","message"}` with `busy` (and `retryAfterSeconds`), `download_not_found`,
   `file_too_large` (over 100 MiB), `download_failed`, `invalid_request`.
 - **Not known without a live system:** whether SAP's file store builds the whole answer in its own memory first. ARC-1
@@ -105,7 +106,7 @@ The ZIP travels in parts, in order, and waits in a temporary file of the instanc
 |---|---|---|
 | `name`, `package` | required; checked against the allowed packages before anything is stored | not accepted |
 | `archiveSize` (bytes), `archiveSha256` | required, of the whole ZIP | not accepted |
-| `uploadId` | not accepted | required, from the first answer |
+| `uploadId` | only to replace the caller's own open upload | required, from the first answer |
 | `offset` | `0` | the `received` of the last answer |
 | `chunk` — base64, at most 8 MiB decoded | required | required |
 | `chunkSha256` — of the decoded part | required | required |
@@ -121,7 +122,11 @@ The ZIP travels in parts, in order, and waits in a temporary file of the instanc
 - Then call `check_ui5` and `deploy_ui5` with `uploadId`, the same `name`, `package` and `archiveSha256`. The check keeps
   the archive; a deployment that was sent to SAP discards it, whatever the result. A refusal before the send keeps it.
 - An upload belongs to the caller that started it. It ends after 15 minutes without a call, 60 minutes in all, or when
-  the instance restarts. The same caller may start a new one, which replaces the old.
+  the instance restarts. 
+- **Two jobs with one credential are one caller for ARC-1**, so a new upload never replaces an open one by itself:
+  - the first part of the same archive for the same app and package goes on with the open upload and returns its `uploadId`
+    and `received` (the first answer was lost);
+  - the first part of another archive gets `busy`. To give up the old upload on purpose, send its `uploadId` with that first part.
 - **One at a time per instance.** While one caller uploads, checks, publishes or removes, everyone else is told `busy` at
   once, with `retryAfterSeconds`, and nothing is stored.
 - **One application instance.** The file is local: with several instances a part can reach another one and get
@@ -183,7 +188,7 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `ui5_deploy_disabled`, `writes_disabled` | a switch or the caller's scope is missing |
 | `package_not_allowed`, `transport_not_allowed` | outside the allowed lists |
 | `invalid_request` | name, mode, description or transport not accepted, or an argument that does not belong |
-| `archive_invalid` | not base64, not a ZIP, unsafe path, encrypted, symbolic link, two paths equal or different only in case, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside, `.Ui5RepositoryIgnore` inside (SAP would leave files out silently) |
+| `archive_invalid` | not base64, not a ZIP, unsafe path, encrypted, symbolic link, two paths equal or different only in case, a local header that contradicts the directory, no root `manifest.json`, `.Ui5RepositoryUploadParameters` inside, `.Ui5RepositoryIgnore` inside (SAP would leave files out silently) |
 | `archive_hash_mismatch`, `archive_too_large` | also an archive that unpacks to more than section 6 allows |
 | `busy` | another upload, check, deployment or removal is running or open; `retryAfterSeconds` |
 | `upload_not_found` | unknown, expired, of another caller, or sent to another instance: start again |
@@ -192,7 +197,7 @@ type it does not recognise and says so in a warning. The caller compares the fil
 | `chunk_invalid` | the part is empty, too large, not base64 or not the one of `chunkSha256`; the upload stays as it was |
 | `upload_failed` | the instance could not write or read its temporary file |
 | `app_exists` / `app_not_found` | contradicts `mode`, or nothing to remove. `app_exists` carries `foundPackage` (`null` when not known). For `create` ARC-1 also asks ADT (repository search and file store): it finds an app that the service does not show yet, and a classic BSP application of the same name |
-| `app_state_unclear` | `create`: ADT did not answer, so nothing confirms that the name is free |
+| `app_state_unclear` | `create`: ADT did not answer, so nothing confirms that the name is free. When only the file store answers, its 404 counts if it is ADT's own (`ExceptionResourceNotFound`) and fresh (SAP's cache header, missing on 7.50) |
 | `package_mismatch`, `package_unreadable` | the first carries `foundPackage`, the real one |
 | `transport_required`, `transport_not_applicable` | |
 | `transport_not_found`, `transport_not_modifiable`, `transport_unreadable` | |

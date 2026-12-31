@@ -37,6 +37,8 @@ export interface Transfer<T> {
   readonly file: TempFile;
   readonly data: T;
   readonly startedAt: number;
+  /** Last call that named it; attempts of others do not keep it alive. */
+  usedAt: number;
   /** Nothing is missing for its caller: another one may take the place. */
   finished: boolean;
 }
@@ -74,13 +76,21 @@ export class TransferPlace<T> {
 
   async hold(owner: string, file: TempFile, data: T): Promise<Transfer<T>> {
     await this.drop();
-    this.held = { id: randomUUID(), owner, file, data, startedAt: Date.now(), finished: false };
+    this.held = { id: randomUUID(), owner, file, data, startedAt: Date.now(), usedAt: Date.now(), finished: false };
     return this.held;
   }
 
   find(id: string, owner: string): Transfer<T> | undefined {
     const { held } = this;
-    return held && held.id === id && held.owner === owner && this.remainingMs(held) > 0 ? held : undefined;
+    if (!held || held.id !== id || held.owner !== owner || this.remainingMs(held) <= 0) return undefined;
+    held.usedAt = Date.now();
+    return held;
+  }
+
+  /** What is held for this caller. Two jobs can share one credential, so finding it is no leave to replace it. */
+  heldFor(owner: string): Transfer<T> | undefined {
+    const { held } = this;
+    return held?.owner === owner && !held.finished && this.remainingMs(held) > 0 ? held : undefined;
   }
 
   async drop(): Promise<void> {
@@ -98,6 +108,6 @@ export class TransferPlace<T> {
   }
 
   private remainingMs(transfer: Transfer<T>): number {
-    return Math.max(0, Math.min(IDLE_MS, transfer.startedAt + TOTAL_MS - Date.now()));
+    return Math.max(0, Math.min(transfer.usedAt + IDLE_MS, transfer.startedAt + TOTAL_MS) - Date.now());
   }
 }

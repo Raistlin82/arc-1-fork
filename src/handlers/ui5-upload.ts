@@ -24,7 +24,7 @@ import {
   sha256Arg,
   textArg,
 } from './ui5-refusal.js';
-import { MAX_PART_BYTES, type Transfer, TransferPlace } from './ui5-transfer.js';
+import { MAX_PART_BYTES, type Transfer, TransferBusy, TransferPlace } from './ui5-transfer.js';
 
 interface Upload {
   app: string;
@@ -139,13 +139,13 @@ export async function uploadPart(
 ): Promise<Fields> {
   checkSwitches(client, config, 'upload_ui5');
   const id = textArg(args, 'uploadId');
-  if (id) {
+  if (id && args.archiveSize === undefined) {
     onlyArgs('upload_ui5', args, ['uploadId', 'offset', 'chunk', 'chunkSha256']);
     const { offset, bytes } = readPart(args);
     return deployPlace.run(owner, async () => addPart(findUpload(id, owner), offset, bytes));
   }
   onlyArgs('upload_ui5', args, [
-    ...['name', 'package', 'archiveSize', 'archiveSha256'],
+    ...['name', 'package', 'archiveSize', 'archiveSha256', 'uploadId'],
     ...['offset', 'chunk', 'chunkSha256'],
   ]);
   const target = appAndPackage(args);
@@ -156,6 +156,15 @@ export async function uploadPart(
   if (offset !== 0) invalid('The first part has "offset" 0; the next ones need "uploadId".');
   return deployPlace.run(owner, async () => {
     await checkAllowedPackage(client, target.package);
+    // Two jobs can share one API key: only the same archive goes on, and only the id of the old upload replaces it.
+    const held = id ? undefined : deployPlace.heldFor(owner);
+    if (held) {
+      const { data } = held;
+      const same = data.sha256 === sha256 && data.app === target.app && data.package === target.package;
+      if (!same || data.size !== size) throw new TransferBusy('This caller already has another upload open.');
+      return addPart(findUpload(held.id, owner), offset, bytes);
+    }
+    if (id) findUpload(id, owner);
     const file = await onDisk(() => TempFile.create());
     const upload = await deployPlace.hold(owner, file, { ...target, size, sha256, hash: createHash('sha256') });
     try {

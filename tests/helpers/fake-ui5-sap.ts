@@ -35,11 +35,11 @@ export const icfInactive = (status = 403): Response =>
     headers: { 'content-type': 'text/html' },
   });
 
-export const pathClosed = (): Response =>
+export const pathClosed = (status = 403): Response =>
   new Response(
     'Access denied to resource /sap/opu/odata/UI5/ABAP_REPOSITORY_SRV on system virtual.example:443. ' +
       'In case this was a valid request, ensure to expose the resource correctly in your cloud connector.',
-    { status: 403, headers: { 'content-type': 'text/plain' } },
+    { status, headers: { 'content-type': 'text/plain' } },
   );
 
 /** A streamed body arrives with its declared length, and both must agree. */
@@ -48,6 +48,18 @@ async function bodyText(body: unknown): Promise<string> {
   const pieces: Buffer[] = [];
   for await (const piece of body as AsyncIterable<Uint8Array>) pieces.push(Buffer.from(piece));
   return Buffer.concat(pieces).toString('latin1');
+}
+
+/** ADT's own 404, with the header of 7.58 and later that says it is fresh. */
+export function missingResource(
+  name: string,
+  headers: Record<string, string> = { 'sap-cache-control': '+0' },
+): Response {
+  return new Response(
+    '<exc:exception xmlns:exc="http://www.sap.com/abapxml/types/communicationframework"><namespace id="com.sap.adt"/>' +
+      `<type id="ExceptionResourceNotFound"/><message lang="EN">The resource ${name} does not exist</message></exc:exception>`,
+    { status: 404, headers: { 'content-type': 'application/xml', ...headers } },
+  );
 }
 
 export class FakeUi5Sap {
@@ -71,8 +83,8 @@ export class FakeUi5Sap {
   skip = /\.unknown$/;
   /** The repository search does not answer. */
   searchBroken = false;
-  /** The ADT file store refuses the user. */
-  filesBroken = false;
+  /** Replaces every answer of the ADT file store. */
+  filesFault?: () => Response | undefined;
   /** BSP applications that are no UI5 app for the service, by package. */
   readonly classic = new Map<string, string>();
   contentType = (path: string): string => (path.endsWith('.html') ? 'text/html' : 'application/octet-stream');
@@ -231,9 +243,10 @@ export class FakeUi5Sap {
   }
 
   private readFile(key: string): Response {
-    if (this.filesBroken) return new Response('', { status: 403 });
+    const fault = this.filesFault?.();
+    if (fault) return fault;
     const name = [...this.apps.keys()].find((app) => key === app || key.startsWith(`${app}/`));
-    if (!name) return new Response('no app', { status: 404 });
+    if (!name) return missingResource(key);
     const path = key.slice(name.length + 1);
     const { files } = this.apps.get(name)!;
     const data = files.get(path);
@@ -241,7 +254,7 @@ export class FakeUi5Sap {
       return new Response(new Uint8Array(data), { status: 200, headers: { 'content-type': this.contentType(path) } });
     const prefix = path ? `${path}/` : '';
     const inside = [...files.keys()].filter((file) => file.startsWith(prefix));
-    if (inside.length === 0) return new Response('no file', { status: 404 });
+    if (inside.length === 0) return missingResource(key);
     const entries = new Map<string, string>();
     for (const file of inside) {
       const [first, ...rest] = file.slice(prefix.length).split('/');

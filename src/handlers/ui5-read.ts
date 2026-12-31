@@ -22,6 +22,8 @@ const SERVICE_STATE = {
   service_unclear: 'unknown',
 } as const;
 
+const LOST_ANSWER_MS = 2 * 60_000;
+
 interface Download {
   app: string;
   path: string;
@@ -62,7 +64,7 @@ async function partAnswer(download: Transfer<Download>, offset: number, length =
 
 function readFailure(error: unknown): ToolResult {
   if (error instanceof TransferBusy) {
-    return failed('busy', 'Another caller is reading a large file. Try again later.', {
+    return failed('busy', 'Another caller or job is reading a large file. Try again later.', {
       retryAfterSeconds: error.retryAfterSeconds,
     });
   }
@@ -109,6 +111,9 @@ export async function readBspStructured(
     const result = await readBspExact(client.http, client.safety, appName, path, () => {
       // Before the disk is used, not after: a second caller is told at once.
       leave = downloadPlace.enter(owner);
+      // Two jobs can share one credential. After two quiet minutes the id was probably lost with its answer.
+      const held = downloadPlace.heldFor(owner);
+      if (held && Date.now() - held.usedAt < LOST_ANSWER_MS) throw new TransferBusy('Another file is being read.');
       return TempFile.create();
     });
     if (result.kind === 'folder') return textResult(toolJson(result));
