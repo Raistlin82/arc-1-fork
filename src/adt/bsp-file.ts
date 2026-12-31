@@ -28,8 +28,19 @@ export type BspExactContent =
       contentBase64: string;
     };
 
-/** Markers of SAP logon pages. `sap-ui-bootstrap` is not one: every UI5 index.html has it. */
-const LOGON_PAGE = /sap-system-login|sapsystemlogin|name=["']sap-password["']|id=["']logonform["']/i;
+/**
+ * Markers of logon pages: SAP's own, SAML forms and identity providers. `sap-ui-bootstrap` is not one: every
+ * UI5 index.html has it.
+ */
+const LOGON_PAGE =
+  /sap-system-login|sapsystemlogin|name=["']sap-password["']|id=["']logonform["']|logon error message|name=["']SAML(?:Request|Response)["']|action=["'][^"']*\/saml2?\/|name=["']j_(?:username|password)["']/i;
+
+/** Why an HTML answer cannot be taken for the requested file; `undefined` when it can. */
+function notTheFile(path: string, html: string): string | undefined {
+  if (!/\.html?$/i.test(path)) return 'a web page instead of the file';
+  if (html.trim() === '') return 'an empty page, which can also be a failed logon';
+  return LOGON_PAGE.test(html) ? 'a logon page instead of the file' : undefined;
+}
 
 export async function readBspExact(
   http: AdtHttpClient,
@@ -56,8 +67,9 @@ export async function readBspExact(
   if (contentType.toLowerCase().startsWith('application/atom+xml')) {
     return { kind: 'folder', app, path: path ?? '', entries: parseBspFolderListing(bytes.toString('utf8'), app) };
   }
-  if (contentType.toLowerCase().startsWith('text/html') && LOGON_PAGE.test(resp.body)) {
-    throw new AdtError('SAP answered with a logon page instead of the file. Nothing was read.');
+  if (contentType.toLowerCase().startsWith('text/html')) {
+    const problem = notTheFile(path ?? '', resp.body);
+    if (problem) throw new AdtError(`SAP answered with ${problem}. Nothing was read.`);
   }
   return {
     kind: 'file',

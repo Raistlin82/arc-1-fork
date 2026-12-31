@@ -57,13 +57,27 @@ describe('SAPRead BSP format=structured', () => {
     expect(Buffer.from(file.contentBase64, 'base64').toString()).toBe(page);
   });
 
-  it('never returns a logon page as a file', async () => {
-    sap.addApp('ZAPP', 'ZPKG', {
-      'index.html': '<html><form id="loginForm"><input name="sap-password"></form></html>',
-    });
-    const answer = await exact('index.html');
+  const saml =
+    '<html><body onload="document.forms[0].submit()"><form method="post" action="https://idp.example/sso">' +
+    '<input type="hidden" name="SAMLRequest" value="x"/></form></body></html>';
+  it.each([
+    ['the SAP logon form', 'index.html', '<html><form id="loginForm"><input name="sap-password"></form></html>'],
+    ['a SAML form in place of a script', 'Component.js', saml],
+    ['a SAML form in place of a page', 'index.html', saml],
+    ['the logon error page', 'index.html', '<html><head><title>Logon Error Message</title></head></html>'],
+    [
+      'an identity provider page',
+      'a.htm',
+      '<html><form action="/saml2/idp/sso"><input name="j_username"></form></html>',
+    ],
+    ['any page in place of another type', 'manifest.json', '<html><body>Maintenance</body></html>'],
+    ['an empty page: it proves nothing', 'index.html', ''],
+  ])('never returns as a file: %s', async (_name, path, page) => {
+    sap.addApp('ZAPP', 'ZPKG', { [path]: page });
+    sap.contentType = () => 'text/html; charset=utf-8';
+    const answer = await exact(path);
     expect(answer.isError).toBe(true);
-    expect(answer.text).toContain('logon page');
+    expect(answer.text).toContain('Nothing was read');
   });
 
   it('lists a folder', async () => {

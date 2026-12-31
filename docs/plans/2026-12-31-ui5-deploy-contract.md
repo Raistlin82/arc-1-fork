@@ -33,7 +33,7 @@ list is unchanged and the actions answer `ui5_deploy_disabled`.
 `sha256` and `size` are those of the bytes received from SAP; nothing is decoded or normalised. A folder answers
 `{"kind":"folder","app","path","entries":[{"name","path","type","etag"}]}`, one level only. **`entries[].path` starts with a slash**
 (`/Component.js`); the `path` of a file answer and the paths in an archive do not. `include` takes both forms. A file above
-16 MiB is an error, never a shortened file: a caller that must save the whole app first cannot do it, so it must not publish and delivers the package by hand. An SAP logon page in place of a file is an error, never content.
+16 MiB is an error, never a shortened file: a caller that must save the whole app first cannot do it, so it must not publish and delivers the package by hand. An HTML answer is an error, never content, when the path does not end in `.html` or `.htm`, when it is a logon page (SAP, SAML, identity provider), and when it is empty: an empty page can be a failed logon, so an app with a really empty HTML file cannot be saved this way.
 
 ### Service and app state: `SAPRead(type="BSP_DEPLOY", name, format="structured")`
 
