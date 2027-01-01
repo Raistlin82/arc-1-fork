@@ -695,7 +695,7 @@ credentials in the record.
 | GitHub Dependency Review (PR diff) | `.github/workflows/dependency-review.yml` | `Dependency security` fails on newly introduced `high` / `critical` advisories in any dependency scope; `Dependency licenses` fails on denied licenses |
 | CodeQL SAST (JavaScript/TypeScript, Actions, Python) | GitHub Default Setup | findings on the Security tab and the PR |
 | Trivy container scan — dev push | `.github/workflows/docker.yml` | non-gating; SARIF uploaded to Security tab |
-| Trivy container scan — scheduled | `.github/workflows/security-scan.yml` | fails the scheduled run on `HIGH` / `CRITICAL` for amd64 + arm64; SARIF uploaded. It builds a fresh image, so it says nothing about an image you already deployed |
+| Trivy container scan — scheduled | `.github/workflows/security-scan.yml` | fails the scheduled run on `HIGH` / `CRITICAL` for amd64 + arm64; SARIF uploaded, or listed in the run summary when the repository is private (code scanning there needs a GitHub Code Security license). It builds a fresh image, so it says nothing about an image you already deployed |
 | Trivy container scan — release | `.github/workflows/release.yml` | scan and SARIF upload are non-gating; neither can strand the Docker artifact |
 | Explicit `GITHUB_TOKEN` permissions | all workflows, per workflow or per job | write scopes only where a job publishes or uploads |
 | Third-party action SHA pinning | `googleapis/release-please-action`, `docker/*`, `aquasecurity/trivy-action` | mitigates the `tj-actions/changed-files` 2025 supply-chain compromise class; most GitHub-owned actions stay on version tags |

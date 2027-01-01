@@ -117,7 +117,13 @@ describe('container security workflows', () => {
     });
     expect(scan.env?.TRIVY_PLATFORM).toBe(githubExpression('matrix.platform'));
     expect(scan.with?.['image-ref']).toBe(githubExpression('matrix.image'));
-    expect(upload.if).toBe("always() && steps.build.outcome == 'success'");
+    // a private repository has no code scanning without a paid license: there the findings go in the run summary
+    const repo = namedStep(scheduled, 'trivy-release-gate-preview', 'Check whether the repository is private');
+    const list = namedStep(scheduled, 'trivy-release-gate-preview', 'List Trivy findings in the run summary');
+    expect(repo.run).toContain('--jq .private');
+    expect(upload.if).toBe("always() && steps.build.outcome == 'success' && steps.repo.outputs.private == 'false'");
+    expect(list.if).toBe("always() && steps.build.outcome == 'success' && steps.repo.outputs.private == 'true'");
+    expect(list.run).toContain('GITHUB_STEP_SUMMARY');
     expect(upload.with?.category).toBe(githubExpression('matrix.sarif_category'));
 
     const smoke = namedStep(scheduled, 'trivy-release-gate-preview', 'Verify runtime packages and native addon');

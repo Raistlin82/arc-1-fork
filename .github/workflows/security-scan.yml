@@ -21,7 +21,7 @@ on:
 # takes effect once merged to main.
 permissions:
   contents: read
-  # Trivy uploads SARIF findings to the Security tab.
+  # Trivy uploads SARIF findings to the Security tab (public repository only, see below).
   security-events: write
 
 concurrency:
@@ -69,6 +69,15 @@ jobs:
           docker run --rm --platform "${{ matrix.platform }}" "${{ matrix.image }}" \
             sh -c 'apk list --installed libcrypto3 libssl3 && node -e "require(\"better-sqlite3\")(\":memory:\").close()"'
 
+      # Code scanning takes SARIF from public repositories, and from private ones only with a
+      # GitHub Code Security license: without it the upload fails and hides a clean scan.
+      # Asked to the API: a scheduled event does not carry the repository.
+      - name: Check whether the repository is private
+        id: repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" >> "$GITHUB_OUTPUT"
+
       # Scheduled readiness gate: HIGH,CRITICAL + limit-severities-for-sarif so the
       # exit-code honors the severity filter (without it, format=sarif evaluates
       # exit-code across ALL severities and fires on MEDIUM/LOW too).
@@ -84,8 +93,23 @@ jobs:
           limit-severities-for-sarif: true
           exit-code: '1'
 
+      # Private repository: the findings are read in the summary of the run. The gate is the scan itself.
+      - name: List Trivy findings in the run summary
+        if: always() && steps.build.outcome == 'success' && steps.repo.outputs.private == 'true'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          {
+            echo "### Trivy HIGH/CRITICAL, $PLATFORM"
+            if [ ! -s trivy-results.sarif ]; then
+              echo "The scan left no results: see its step."
+            else
+              jq -r '[.runs[].results[]?] | if length == 0 then "No findings." else .[] | "- \(.ruleId): \(.message.text | gsub("\\s*\n\\s*"; "; "))" end' trivy-results.sarif
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Trivy SARIF
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && steps.repo.outputs.private == 'false'
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: trivy-results.sarif

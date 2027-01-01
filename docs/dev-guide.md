@@ -1042,6 +1042,7 @@ Grouping + ignore rules in-file.
 Trivy advisory in `docker.yml` + `release.yml`, scheduled native amd64/arm64 HIGH/CRITICAL maintenance gate in `security-scan.yml` (Mon/Wed/Fri), SARIF via `github/codeql-action/upload-sarif@v4`.
 The Dockerfile's named `runtime` stage runs `apk upgrade`; every CI build sets `pull: true` + `no-cache-filters: runtime` so repository-only package updates cannot be hidden by the GHA cache.
 Release scan + SARIF steps are explicitly non-blocking; keep the scheduled matrix red on real findings with `fail-fast: false`.
+A private repository without GitHub Code Security refuses SARIF: there the scheduled scan lists its findings in the run summary and skips the upload.
 Tests: `tests/unit/workflows/container-security.test.ts`.
 
 ### Release npm SBOM
